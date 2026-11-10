@@ -5,6 +5,10 @@ nothing changes.
 Kinds:
 - `frozen`: the encoder loaded from --init is frozen. It always runs in eval mode (no dropout, no gradient), and its
   output goes to the projector unchanged. This is the control for the other two.
+- `frozen_core`: as `frozen`, but the per-session read-in (`embedder.read_in.*`, the input layer) stays trainable and
+  its gradient passes through the frozen rest of the encoder (eval mode, no dropout). An init without a read-in for
+  Stage 2's features (the SSL core) starts it fresh, as arm B does; one with it (arm C's Stage 1) starts from it. Every
+  other encoder tensor must come from --init, and they are checked unchanged after training.
 - `phoneme_bottleneck`: the frozen encoder is arm A's CTC phoneme model. Its CTC read-out (decoder.bin: Linear 384 ->
   41, then log-softmax) gives per-frame log-posteriors over BIT's 41 classes (blank, 39 phonemes, SIL). They are
   floored at log(floor) and standardized per class with fixed train-split statistics. These 41 numbers per frame are
@@ -13,6 +17,9 @@ Kinds:
 - `phoneme_erasure`: the frozen encoder's output passes a fixed LEACE eraser (Belrose et al. 2023), then the
   projector. scripts/prepare_ablations.py fits the eraser on the train split, with frame labels from CTC forced
   alignment with arm A's model (bit_experiments.phoneme_frames).
+- `phoneme_adversarial`: the same, with a fixed non-linear eraser instead: a residual MLP per token, trained against
+  contextual phoneme adversaries with a preservation term (bit_experiments.adversarial_eraser;
+  `prepare_ablations.py adversarial`; docs/RETRAINING_ABLATIONS.md §10).
 
 Mechanics:
 - The model's `prepare_neural_embeds` is replaced on the instance, as stage2.fix_padding replaces `merge_embeds`. This
@@ -40,7 +47,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 REGISTRY = ROOT / "configs" / "ablations.yaml"
-KINDS = ("frozen", "phoneme_bottleneck", "phoneme_erasure")
+KINDS = ("frozen", "frozen_core", "phoneme_bottleneck", "phoneme_erasure", "phoneme_adversarial")
+READ_IN = "embedder.read_in."  # the per-session input layer, trainable under `frozen_core`
 FEATURES = ("log_posterior", "posterior", "one_hot")
 N_VOCAB = 41
 READ_OUT = "read_out.readout_dict.{}."  # NDT DecoderWrapper -> ReadOut (n_outputs = vocab) for one dataset index
@@ -73,6 +81,11 @@ def state_digest(state: dict) -> str:
 
 def file_digest(path: Path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def encoder_digest(enc: nn.Module, kind: str) -> str:
+    """state_digest of what `kind` keeps fixed: the whole encoder, or for `frozen_core` all but the read-in."""
+    return state_digest({k: v for k, v in enc.state_dict().items() if kind != "frozen_core" or not k.startswith(READ_IN)})
 
 
 # ---------------------------------------------------------------- modules between encoder and projector
@@ -142,6 +155,35 @@ class LinearEraser(nn.Module):
     def forward(self, h, mask):
         with torch.autocast(h.device.type, enabled=False):
             return F.linear(h.float(), self.A, self.b)
+
+
+def residual_mlp(h: torch.Tensor, mu: torch.Tensor, sd: torch.Tensor, weights, biases) -> torch.Tensor:
+    """h + sd * MLP((h - mu) / sd), GELU (exact) between the Linear layers: the adversarial eraser's map, per token."""
+    x = (h - mu) / sd
+    for i, (w, b) in enumerate(zip(weights, biases)):
+        x = F.linear(x, w, b)
+        if i < len(weights) - 1:
+            x = F.gelu(x)
+    return h + sd * x
+
+
+class ResidualMLPEraser(nn.Module):
+    """A fixed residual-MLP eraser (from `adversarial_eraser`) in float32; its tensors are non-persistent buffers."""
+
+    def __init__(self, mu: torch.Tensor, sd: torch.Tensor, weights, biases):
+        super().__init__()
+        self.register_buffer("mu", mu.float(), persistent=False)
+        self.register_buffer("sd", sd.float(), persistent=False)
+        self.n_layers = len(weights)
+        for i, (w, b) in enumerate(zip(weights, biases)):
+            self.register_buffer(f"w{i}", w.float(), persistent=False)
+            self.register_buffer(f"b{i}", b.float(), persistent=False)
+
+    def forward(self, h, mask):
+        ws = [getattr(self, f"w{i}") for i in range(self.n_layers)]
+        bs = [getattr(self, f"b{i}") for i in range(self.n_layers)]
+        with torch.autocast(h.device.type, enabled=False):
+            return residual_mlp(h.float(), self.mu, self.sd, ws, bs)
 
 
 # ---------------------------------------------------------------- LEACE
@@ -214,15 +256,38 @@ def ablated_prepare_neural_embeds(self, spikes, spikes_mask, spikes_timestamp, d
     return self.neural_ablation(h, mask), mask
 
 
-def _check_from_init(enc: nn.Module, init: Path) -> dict:
-    """Every encoder tensor comes from init/encoder.bin (a frozen random read-in would be meaningless)."""
+def core_frozen_prepare_neural_embeds(self, spikes, spikes_mask, spikes_timestamp, dataset_name=None, day_idx=None):
+    """As ablated_prepare_neural_embeds, with gradients: only the read-in requires them (`frozen_core`)."""
+    enc = self.neural_encoder.encoder
+    was = enc.training
+    enc.eval()
+    try:
+        h, mask, _, _, _ = enc(spikes, spikes_mask, spikes_timestamp, dataset_name, force_mask=False)
+    finally:
+        enc.train(was)
+    return self.neural_ablation(h, mask), mask
+
+
+def _check_from_init(enc: nn.Module, init: Path, core_only: bool = False) -> dict:
+    """Every encoder tensor comes from init/encoder.bin (a frozen random read-in would be meaningless). core_only: every
+    tensor but the read-in, which is reported as from the init (all its tensors equal) or fresh (none in the init with
+    the right shape: stage2.load_init skips a TX-only read-in)."""
     state = torch.load(init / "encoder.bin", map_location="cpu", weights_only=True)
     own = enc.state_dict()
-    missing = sorted(k for k in own if k not in state)
-    differ = sorted(k for k in own if k in state and not torch.equal(own[k].cpu(), state[k].to(own[k].dtype)))
+    check = [k for k in own if not (core_only and k.startswith(READ_IN))]
+    missing = sorted(k for k in check if k not in state)
+    differ = sorted(k for k in check if k in state and not torch.equal(own[k].cpu(), state[k].to(own[k].dtype)))
     if missing or differ:
         raise RuntimeError(f"frozen encoder not fully loaded from {init}: missing {missing[:5]}, differ {differ[:5]}")
-    return {"encoder_from_init": True, "n_tensors": len(own)}
+    rep = {"encoder_from_init": True, "n_tensors": len(check)}
+    if core_only:
+        read_in = [k for k in own if k.startswith(READ_IN)]
+        loadable = [k for k in read_in if k in state and state[k].shape == own[k].shape]
+        same = [k for k in loadable if torch.equal(own[k].cpu(), state[k].to(own[k].dtype))]
+        if len(same) != len(loadable) or same and len(same) != len(read_in):
+            raise RuntimeError(f"{init}: read-in partly loaded ({len(same)} of {len(read_in)} tensors)")
+        rep["read_in"] = {"from_init": bool(same), "n_tensors": len(read_in)}
+    return rep
 
 
 def projector_in_features(proj: nn.Module) -> int:
@@ -252,7 +317,7 @@ def resize_projector_input(model, in_features: int, seed: int) -> dict:
 def build_module(e: dict) -> tuple[nn.Module, str | None, dict]:
     """The module between encoder and projector for registry entry `e`, the digest of the encoder its artifacts were
     fit on (None for `frozen`), and a report of the artifacts (file, sha256, ...)."""
-    if e["kind"] == "frozen":
+    if e["kind"] in ("frozen", "frozen_core"):
         return Passthrough(), None, {}
     if e["kind"] == "phoneme_bottleneck":
         stats = torch.load(resolve(e["stats"]), map_location="cpu", weights_only=True)
@@ -265,6 +330,16 @@ def build_module(e: dict) -> tuple[nn.Module, str | None, dict]:
         return module, stats["encoder_digest"], {"stats": {"file": e["stats"], "sha256": file_digest(resolve(e["stats"])),
                                                            "n_frames": stats["n_frames"]}}
     eraser = torch.load(resolve(e["eraser"]), map_location="cpu", weights_only=True)
+    if e["kind"] == "phoneme_adversarial":
+        if eraser.get("kind") != "residual_mlp":
+            raise ValueError(f"{e['eraser']}: not an adversarial (residual MLP) eraser")
+        if int(eraser["context"]) != int(e.get("context", 2)):
+            raise ValueError(f"{e['eraser']}: trained with context {eraser['context']}, the entry has {e.get('context')}")
+        return ResidualMLPEraser(eraser["mu"], eraser["sd"], eraser["weights"], eraser["biases"]), \
+            eraser["encoder_digest"], {"eraser": {
+                "file": e["eraser"], "sha256": file_digest(resolve(e["eraser"])), "kind": "residual_mlp",
+                "context": eraser["context"], "n_frames": eraser["n_frames"], "chosen": eraser.get("chosen"),
+                "gate_pass": eraser.get("gate_pass")}}
     if list(eraser["offsets"]) != list(e.get("offsets", [0])):
         raise ValueError(f"{e['eraser']}: fit for offsets {eraser['offsets']}, the entry has {e.get('offsets')}")
     return LinearEraser(eraser["A"], eraser["b"]), eraser["encoder_digest"], {
@@ -285,9 +360,9 @@ def apply(model, name: str, init: Path | None, seed: int) -> dict:
         source = resolve(e.get("phoneme_model") or e["encoder"])
         if Path(init).resolve() != source.resolve():
             raise ValueError(f"--ablation {name} expects --init {source}, got {init}")
-        rep |= _check_from_init(enc, Path(init))
-    for p in enc.parameters():
-        p.requires_grad_(False)
+        rep |= _check_from_init(enc, Path(init), core_only=e["kind"] == "frozen_core")
+    for k, p in enc.named_parameters():
+        p.requires_grad_(e["kind"] == "frozen_core" and k.startswith(READ_IN))
     module, expect, artifacts = build_module(e)
     rep |= artifacts
     device = next(enc.parameters()).device
@@ -295,13 +370,19 @@ def apply(model, name: str, init: Path | None, seed: int) -> dict:
     width = module.out_features if isinstance(module, PhonemeReadout) else enc.hidden_size
     if projector_in_features(model.projector) != width:
         rep["projector_resized"] = resize_projector_input(model, width, seed)
-    model.prepare_neural_embeds = types.MethodType(ablated_prepare_neural_embeds, model)
-    model._ablation = {"name": name, "expect_encoder_digest": expect,
-                       "encoder_digest_at_start": state_digest(enc.state_dict()) if init is not None else None}
+    hook = core_frozen_prepare_neural_embeds if e["kind"] == "frozen_core" else ablated_prepare_neural_embeds
+    model.prepare_neural_embeds = types.MethodType(hook, model)
+    model._ablation = {"name": name, "kind": e["kind"], "expect_encoder_digest": expect,
+                       "encoder_digest_at_start": encoder_digest(enc, e["kind"]) if init is not None else None}
+    if e["kind"] == "frozen_core" and init is not None:
+        model._ablation["read_in_digest_at_start"] = state_digest(
+            {k: v for k, v in enc.state_dict().items() if k.startswith(READ_IN)})
     if init is not None and expect is not None and model._ablation["encoder_digest_at_start"] != expect:
         raise ValueError(f"{name}: the artifacts were fit on a different encoder than {init}")
     rep["encoder_digest"] = model._ablation["encoder_digest_at_start"]
     rep["trainable"] = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    if e["kind"] == "frozen_core":
+        rep["trainable_encoder"] = sum(p.numel() for p in enc.parameters() if p.requires_grad)
     rep["projector_in_features"] = width
     return rep
 
@@ -310,8 +391,10 @@ def verify(model) -> dict:
     """After a checkpoint is loaded: the encoder is still frozen and is the one the artifacts were fit on (and, after
     training, the one training started from)."""
     info, enc = model._ablation, model.neural_encoder.encoder
-    digest = state_digest(enc.state_dict())
-    rep = {"encoder_digest": digest, "frozen": not any(p.requires_grad for p in enc.parameters())}
+    kind = info.get("kind", "frozen")
+    digest = encoder_digest(enc, kind)
+    rep = {"encoder_digest": digest, "frozen": not any(p.requires_grad for k, p in enc.named_parameters()
+                                                       if kind != "frozen_core" or not k.startswith(READ_IN))}
     for key in ("expect_encoder_digest", "encoder_digest_at_start"):
         if info[key] is not None:
             rep[key.replace("_digest", "") + "_matches"] = info[key] == digest
@@ -319,4 +402,9 @@ def verify(model) -> dict:
                 raise RuntimeError(f"ablation {info['name']}: encoder digest {digest[:12]} != {key} {info[key][:12]}")
     if not rep["frozen"]:
         raise RuntimeError(f"ablation {info['name']}: encoder parameters became trainable")
+    if kind == "frozen_core":
+        read_in = {k: v for k, v in enc.state_dict().items() if k.startswith(READ_IN)}
+        rep["read_in_trainable"] = all(p.requires_grad for k, p in enc.named_parameters() if k.startswith(READ_IN))
+        if info.get("read_in_digest_at_start") is not None:
+            rep["read_in_changed"] = state_digest(read_in) != info["read_in_digest_at_start"]
     return rep
