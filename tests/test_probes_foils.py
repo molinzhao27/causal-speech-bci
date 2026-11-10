@@ -172,6 +172,122 @@ def test_foil_rules():
     assert _rule(fo.foil_number_name, "two dogs", lex=lex)[0] in ("three dogs", "four dogs")  # same syllable count
 
 
+def test_tense_rule():
+    tense = fo.foil_tense
+    assert _rule(tense, "he is here") == ("he was here", {"variant": "to_past", "position": 1, "from": "is", "to": "was"})
+    assert _rule(tense, "i was here")[0] == "i am here"
+    assert _rule(tense, "we were here")[0] == "we are here"
+    assert _rule(tense, "i'm here")[0] == "i was here"
+    assert _rule(tense, "he went home")[0] == "he goes home"  # agrees with the subject
+    assert _rule(tense, "they went home")[0] == "they go home"
+    assert _rule(tense, "i want to go")[0] == "i wanted to go"
+    assert _rule(tense, "do you know")[0] == "did you know"
+    assert _rule(tense, "did he leave")[0] == "does he leave"
+    assert _rule(tense, "i was tired")[0] == "i am tired"  # a state shifts cleanly
+    for sentence in ("what should i do", "if i were rich", "it's been fun", "he's never gone", "have you made it",
+                     "where'd you get it", "we bought it last year", "it was done two years ago", "i was raised here",
+                     "i wish i had it", "time we made it", "i went home and got it"):
+        assert _rule(tense, sentence) is None, sentence
+    assert _rule(tense, "what is it called")[0] == "what was it called"  # the copula, not "what is it calls"
+    assert _rule(tense, "it is expected next week") is None
+    assert _rule(tense, "right now i'm busy") is None
+
+
+def test_sentence_type_rule():
+    kind = fo.foil_sentence_type
+    assert _rule(kind, "he is here")[0] == "is he here"
+    assert _rule(kind, "is he here") == ("he is here", {"variant": "to_statement", "position": 0, "from": "is he here",
+                                                        "to": "he is here"})
+    assert _rule(kind, "don't you know")[0] == "you don't know"
+    assert _rule(kind, "you don't know")[0] == "don't you know"  # second person stays
+    assert _rule(kind, "i have got it")[0] == "have i got it"
+    assert _rule(kind, "the dog is here")[0] == "is the dog here"
+    assert _rule(kind, "is the dog here")[0] == "the dog is here"
+    for sentence in ("i'm concerned", "it's been fun", "do you know", "did you see it", "i have a dog", "dogs bark",
+                     "i don't think so", "we don't go there", "is there any left",
+                     "this is good isn't it", "my name is pat and i live here"):
+        assert _rule(kind, sentence) is None, sentence
+    out, _ = fo.foil_sentence_type("is he here".split(), TABLES, np.random.default_rng(0), None)
+    assert sorted(out) == sorted("is he here".split())  # a pure reordering
+
+
+def test_antonym_rule():
+    opposite = fo.foil_antonym
+    assert _rule(opposite, "a good dog") == ("a bad dog", {"variant": "sentiment", "position": 1, "from": "good",
+                                                           "to": "bad"})
+    assert _rule(opposite, "the little dog")[1]["variant"] == "opposite"
+    assert _rule(opposite, "an early walk")[0] == "a late walk"  # the article follows the new word
+    assert _rule(opposite, "a late walk")[0] == "an early walk"
+    assert _rule(opposite, "i like it")[0] == "i hate it"
+    assert _rule(opposite, "that old car")[0] == "that new car"  # things are new, people young
+    assert _rule(opposite, "not that old")[0] == "not that young"
+    assert _rule(opposite, "for more jobs")[0] == "for fewer jobs"
+    assert _rule(opposite, "donate more money")[0] == "donate less money"
+    assert _rule(opposite, "she is more famous")[0] == "she is less famous"  # -ous is not a plural
+    for sentence in ("good morning", "a little dog", "three years old", "right now", "more and more", "for the most part",
+                     "just like it", "a year long program", "slow down", "old fashioned", "right next to me",
+                     "many a time", "some more stuff", "he worked hard", "the full decision", "would you like it",
+                     "read it out loud"):
+        assert _rule(opposite, sentence) is None, sentence
+    assert _rule(opposite, "more expensive")[0] == "less expensive"  # "more" moves, never "more cheap"
+
+
+def test_concept_rule():
+    lex = fake_lexicon()
+    concept = fo.foil_concept
+    assert _rule(concept, "the dog", lex=lex) == ("the cat", {"variant": "pet", "position": 1, "from": "dog",
+                                                              "to": "cat"})  # same syllable count
+    assert _rule(concept, "my mother", lex=lex)[0] == "my father"
+    for sentence in ("go to school", "her high school", "late at night", "the white house", "a potato farmer",
+                     "it passed the house", "my sister and my brother"):
+        assert _rule(concept, sentence, lex=lex) is None, sentence
+    categories = [set(ws) for ws in TABLES["concepts"].values()]
+    assert all(not a & b for i, a in enumerate(categories) for b in categories[i + 1:])  # a word has one category
+
+
+def test_older_rules_after_the_review():
+    assert _rule(fo.foil_synonym, "a choice")[0] == "an option"  # the article follows the new word
+    assert _rule(fo.foil_negation, "i don't see any of that") is None  # no stranded "any"
+    assert _rule(fo.foil_negation, "i don't see it")[0] == "i do see it"
+
+
+def test_meaning_pair_uses_one_word_for_both_foils():
+    same = _rule(fo.foil_same_meaning, "a big dog here")
+    other = _rule(fo.foil_opposite_meaning, "a big dog here")
+    assert same[0] == "a large dog here" and other[0] == "a small dog here"
+    assert same[1]["position"] == other[1]["position"] == 1
+    assert (same[1]["variant"], other[1]["variant"]) == ("same_meaning", "opposite_meaning")
+    assert _rule(fo.foil_same_meaning, "the dog is here") is None
+    assert _rule(fo.foil_same_meaning, "a good dog")[0] == "a fine dog"  # pair_synonyms, for these pairs only
+    assert _rule(fo.foil_synonym, "a good dog") is None
+
+
+def test_pair_contrast_recovers_a_planted_difference():
+    rows = []
+    for trial in range(40):
+        for variant, real in (("same_meaning", 0.1), ("opposite_meaning", 1.1)):
+            for cond, margin in (("real", real + 0.01 * trial), ("null_shuffled", 0.01 * trial)):
+                rows.append({"trial": trial, "type": "meaning_pair", "variant": variant, "foil": f"{variant}{trial}",
+                             "phon_dist": 0.2, "condition": cond, "score_true": margin, "score_foil": 0.0})
+    out = fo.pair_contrast(pd.DataFrame(rows), n_boot=200)
+    assert out["difference"] == pytest.approx(1.0) and out["n_trials"] == 40
+    assert out["ci"][0] == pytest.approx(1.0) and out["ci"][1] == pytest.approx(1.0)
+    assert fo.pair_contrast(pd.DataFrame(rows).assign(type="other"), n_boot=10) is None
+
+
+def test_limit_cuts_the_labels_like_the_dataset():
+    run_pf = _script("run_probes_foils")
+    labels = {"train": {"labels": [1, 2, 3], "tokens": [4, 5, 6], "phonemes": [7, 8, 9], "sentences": ["a", "b", "c"]},
+              "val": {"labels": [1], "tokens": [2], "phonemes": [3], "sentences": ["a"]}}
+    cut = run_pf.limit_labels(labels, 2)
+    assert cut["train"] == {"labels": [1, 2], "tokens": [4, 5], "phonemes": [7, 8], "sentences": ["a", "b"]}
+    assert cut["val"] == labels["val"]
+
+
+def test_foil_types_only_ever_grow_at_the_end():
+    assert fo.TYPES[:5] == ("paraphrase", "sound_alike", "order_swap", "negation", "number_name")  # their index seeds them
+
+
 def test_build_is_deterministic_and_tables_are_checked():
     lex = fake_lexicon()
     sents = ["the big cat is here", "they will not go", "i don't know", "two thousand dogs", "two dogs"]

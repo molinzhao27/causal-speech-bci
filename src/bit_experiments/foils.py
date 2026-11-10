@@ -14,6 +14,15 @@ changes no other foil; tables in configs/foils.yaml):
 - `negation`: the first negation removed, or else "not" inserted after the first copula / modal.
 - `number_name`: a number word, or a day / month / place / first name, replaced by another of its category with the
   same number of syllables where possible.
+- `tense`: one verb moved between present and past ("he is" -> "he was"). The event changes in time, not in kind.
+- `sentence_type`: subject and auxiliary inverted, statement <-> question ("he is here" <-> "is he here"). A pure
+  reordering: no word is added or expanded, and unlike `order_swap` the foil is grammatical.
+- `antonym`: one word replaced by its opposite ("good" -> "bad"). The sound changes about as much as for a synonym,
+  and the meaning flips. Variants `sentiment` (positive <-> negative) and `opposite` (hot <-> cold).
+- `concept`: one noun replaced by another of its category ("dog" -> "cat"), same syllable count where possible.
+- `meaning_pair`: two foils at the same word of the same sentence, one keeping the meaning ("big" -> "large") and one
+  reversing it ("big" -> "small"). The sentence, the position and the sound distance are about equal, so the paired
+  difference is the closest this set comes to meaning alone (`pair_contrast`).
 
 Each row records what changed and the sentence-level phoneme edit distance (CMU dictionary), so effects can be
 compared at matched phonetic distance.
@@ -55,7 +64,9 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-TYPES = ("paraphrase", "sound_alike", "order_swap", "negation", "number_name")
+# Append only: a type's index seeds its foils, so moving one would change them.
+TYPES = ("paraphrase", "sound_alike", "order_swap", "negation", "number_name", "tense", "sentence_type", "antonym",
+         "concept", "meaning_pair")
 SPLIT_CODE = {"train": 0, "val": 1, "test": 2}
 SUFFIXES = ("s", "es", "ed", "d", "ing", "er", "ers", "est", "ly", "'s", "n", "en", "y")
 COLUMNS = ("split", "trial", "type", "variant", "reference", "foil", "position", "from", "to", "n_words_ref",
@@ -155,8 +166,8 @@ def foil_synonym(words, t, rng, lex=None):
     i = _pick(rng, pos)
     if i is None:
         return None
-    return words[:i] + [syn[words[i]]] + words[i + 1:], {"variant": "synonym", "position": i, "from": words[i],
-                                                         "to": syn[words[i]]}
+    return _replace(words, i, syn[words[i]]), {"variant": "synonym", "position": i, "from": words[i],
+                                               "to": syn[words[i]]}
 
 
 def foil_contraction(words, t, rng, lex=None):
@@ -213,6 +224,8 @@ def foil_negation(words, t, rng, lex=None):
     pos = [i for i, w in enumerate(words) if w in remove]
     if pos:
         i = pos[0]
+        if set(words[i + 1:]) & set(t["npi_words"]):
+            return None  # "i don't see any" -> "i do see any" fails on grammar, whatever the neural data
         new = words[:i] + ([remove[words[i]]] if remove[words[i]] else []) + words[i + 1:]
         if new:
             return new, {"variant": "remove", "position": i, "from": words[i], "to": remove[words[i]]}
@@ -260,6 +273,184 @@ def foil_number_name(words, t, rng, lex):
     return words[:i] + [v] + words[i + 1:], {"variant": f"{variant}:{c}", "position": i, "from": w, "to": v}
 
 
+def _replace(words, i, new):
+    """words with position i replaced, "a" / "an" before it following the new word ("an early walk" -> "a late walk")."""
+    out = list(words)
+    out[i] = new
+    if i and words[i - 1] in ("a", "an"):
+        out[i - 1] = "an" if new[0] in "aeiou" else "a"
+    return out
+
+
+def _phrase(words, phrases) -> bool:
+    """One of the phrases occurs in the sentence, as whole words."""
+    text = f" {' '.join(words)} "
+    return any(f" {p} " in text for p in phrases)
+
+
+def foil_tense(words, t, rng, lex=None):
+    be, short, verbs = t["tense_be"], t["tense_contractions"], t["tense_verbs"]
+    subjects, third, blockers = set(t["subject_pronouns"]), set(t["third_person"]), set(t["tense_blockers"])
+    inverted, irrealis, joiners = set(t["tense_inverted_after"]), set(t["tense_irrealis"]), set(t["tense_coordinators"])
+    past = {v[0]: k for k, v in verbs.items()}
+    third_form = {v[1]: k for k, v in verbs.items()}
+    forms = set(verbs) | set(past) | set(third_form)
+    to_past_ok, to_present_ok = not _phrase(words, t["present_time"]), not _phrase(words, t["past_time"])
+
+    def present(base, subject):
+        return verbs[base][1] if subject in third else base
+
+    def coordinated(i):  # "i went home and got it": one verb alone would split the pair
+        return any(w in joiners and n in forms for w, n in zip(words[i + 1:], words[i + 2:]))
+
+    options = []
+    for i, w in enumerate(words):
+        prev, nxt = (words[i - 1] if i else None), (words[i + 1] if i + 1 < len(words) else None)
+        unreal = set(words[:i]) & irrealis  # "i wish i had": not past time
+        if w in short and nxt not in t["perfect_s_before"]:
+            if to_past_ok:
+                options.append((i, short[w].split(), "to_past"))
+        elif w in be and not (w == "were" and "if" in words[:i]):  # "if i were" is not past
+            if w in ("was", "were"):
+                if to_present_ok and not unreal and nxt not in t["tense_eventive"]:  # "i was raised" is one event
+                    options.append((i, ["am" if prev == "i" else be[w]], "to_present"))
+            elif to_past_ok:
+                options.append((i, [be[w]], "to_past"))
+        elif i == 0 and w in ("do", "does") and nxt in subjects:  # "do you know" -> "did you know"
+            if to_past_ok:
+                options.append((i, ["did"], "to_past"))
+        elif i == 0 and w == "did" and nxt in subjects:
+            if to_present_ok:
+                options.append((i, [present("do", nxt)], "to_present"))
+        elif (prev in subjects and not set(words[max(0, i - 4):i - 1]) & blockers  # not "should i do", "did you go"
+              and (i < 2 or words[i - 2] not in inverted) and not coordinated(i)):  # not "have you made"
+            if w in verbs and prev not in third:
+                if to_past_ok:
+                    options.append((i, [verbs[w][0]], "to_past"))
+            elif w in third_form and prev in third:
+                if to_past_ok:
+                    options.append((i, [verbs[third_form[w]][0]], "to_past"))
+            elif w in past and to_present_ok and not unreal:
+                options.append((i, [present(past[w], prev)], "to_present"))
+    o = _pick(rng, options)
+    if o is None:
+        return None
+    i, new, variant = o
+    return words[:i] + new + words[i + 1:], {"variant": variant, "position": i, "from": words[i], "to": " ".join(new)}
+
+
+def foil_sentence_type(words, t, rng, lex=None):
+    if len(words) < 3:
+        return None
+    subjects = set(t["subject_pronouns"]) | set(t["demonstrative_subjects"])
+    aux, ask, dets = set(t["inversion_aux"]), set(t["question_aux"]), set(t["noun_determiners"])
+    perfect, joiners, npi = set(t["perfect_aux"]), set(t["clause_joiners"]), set(t["npi_words"])
+    if words[-2].endswith("n't") and words[-1] in subjects:
+        return None  # already a tag question: "this is good isn't it"
+    if any(w in joiners and n in subjects for w, n in zip(words, words[1:])):
+        return None  # two clauses: inverting the first alone reads badly
+    w0, w1, w2 = words[:3]
+    w3 = words[3] if len(words) > 3 else None
+
+    def inverts(a, nxt):
+        return a in aux and (a not in perfect or nxt in t["contract_have_before"])
+
+    def asks(a):
+        return a in ask and (a.endswith("n't") or not set(words) & npi)  # not "you did see any of those"
+
+    if asks(w0) and w1 in subjects:
+        new, variant = [w1, w0] + words[2:], "to_statement"
+    elif asks(w0) and w1 in dets and w2 not in ask | subjects and w3 is not None:
+        new, variant = [w1, w2, w0] + words[3:], "to_statement"
+    elif w0 in subjects and inverts(w1, w2) and not (w0 in t["first_person"] and w1.endswith("n't")):
+        new, variant = [w1, w0] + words[2:], "to_question"  # not "don't i think so": that changes the claim too
+    elif w3 is not None and w0 in dets and w1 not in aux and inverts(w2, w3):
+        new, variant = [w2, w0, w1] + words[3:], "to_question"
+    else:
+        return None
+    return new, {"variant": variant, "position": 0, "from": " ".join(words[:3]), "to": " ".join(new[:3])}
+
+
+def _antonym_positions(words, t) -> list[int]:
+    pairs = {w for table in t["antonyms"].values() for w in table}
+    subjects, degree = set(t["subject_pronouns"]), set(t["antonym_no_degree"])
+
+    def eligible(i, w):
+        if w not in pairs:
+            return False
+        prev, nxt = (words[i - 1] if i else None), (words[i + 1] if i + 1 < len(words) else None)
+        if prev in degree or (w in t["antonym_verbs"] and (prev not in subjects or words[max(0, i - 2)] == "would")):
+            return False  # not "more cheap"; "i like it", not "just like it" or the polite "would you like"
+        return prev not in t["antonym_skip_after"].get(w, ()) and nxt not in t["antonym_skip_before"].get(w, ())
+
+    return [i for i, w in enumerate(words) if eligible(i, w)]
+
+
+def _antonym_of(words, i, t) -> tuple[str, str]:
+    """(variant, opposite) of words[i], in context: "old car" -> "new car", "more jobs" -> "fewer jobs"."""
+    w = words[i]
+    variant, v = next((c, table[w]) for c, table in t["antonyms"].items() if w in table)
+    nxt = words[i + 1] if i + 1 < len(words) else None
+    if nxt is not None and nxt not in t["stopwords"]:
+        v = t["antonym_before_noun"].get(w, v)
+        if nxt in t["plural_nouns"] or (nxt.endswith("s") and not nxt.endswith(("ss", "ous"))):
+            v = t["antonym_before_plural"].get(w, v)
+    return variant, v
+
+
+def foil_antonym(words, t, rng, lex=None):
+    i = _pick(rng, _antonym_positions(words, t))
+    if i is None:
+        return None
+    variant, v = _antonym_of(words, i, t)
+    return _replace(words, i, v), {"variant": variant, "position": i, "from": words[i], "to": v}
+
+
+def foil_concept(words, t, rng, lex=None):
+    category = {w: c for c, ws in t["concepts"].items() for w in ws}
+    before, after, whole = t["concept_skip_before"], t["concept_skip_after"], t["concept_skip_sentence"]
+    dets, bare = set(t["noun_determiners"]), set(t["concept_need_determiner"])
+    pos = [i for i, w in enumerate(words) if w in category
+           and (i + 1 == len(words) or words[i + 1] not in before.get(w, ()))
+           and (i == 0 or words[i - 1] not in after.get(w, ()))
+           and (w not in bare or (i > 0 and words[i - 1] in dets))
+           and not set(words) & set(whole.get(w, ()))]
+    i = _pick(rng, pos)
+    if i is None:
+        return None
+    w = words[i]
+    c = category[w]
+    cands = [v for v in t["concepts"][c] if v not in words]  # not "my brother ... than my brother"
+    same = [v for v in cands if lex is not None and lex.syllables(v) is not None and lex.syllables(v) == lex.syllables(w)]
+    v = _pick(rng, same or cands)
+    if v is None:
+        return None
+    return _replace(words, i, v), {"variant": c, "position": i, "from": w, "to": v}
+
+
+def _pair_position(words, t) -> int | None:
+    """The first word that has both a synonym and an antonym here: both foils of a pair use the same one."""
+    synonyms = t["synonyms"] | t["pair_synonyms"]
+    pos = [i for i in _antonym_positions(words, t) if words[i] in synonyms and words[i] not in t["stopwords"]]
+    return pos[0] if pos else None
+
+
+def foil_same_meaning(words, t, rng, lex=None):
+    i = _pair_position(words, t)
+    if i is None:
+        return None
+    v = (t["synonyms"] | t["pair_synonyms"])[words[i]]
+    return _replace(words, i, v), {"variant": "same_meaning", "position": i, "from": words[i], "to": v}
+
+
+def foil_opposite_meaning(words, t, rng, lex=None):
+    i = _pair_position(words, t)
+    if i is None:
+        return None
+    v = _antonym_of(words, i, t)[1]
+    return _replace(words, i, v), {"variant": "opposite_meaning", "position": i, "from": words[i], "to": v}
+
+
 def check_tables(t: dict) -> dict:
     """Every word in the tables is a string (YAML 1.1 reads bare yes / no / on / off as booleans)."""
     bad = []
@@ -277,7 +468,14 @@ def check_tables(t: dict) -> dict:
             bad.append((path, x))
 
     for key in ("stopwords", "synonyms", "contractions", "has_before", "contract_have_before", "negation_remove",
-                "negation_insert_after", "numbers", "names", "ordinal_after", "name_not_after", "blocklist"):
+                "negation_insert_after", "numbers", "names", "ordinal_after", "name_not_after", "blocklist",
+                "subject_pronouns", "third_person", "tense_be", "tense_contractions", "tense_verbs", "tense_blockers",
+                "demonstrative_subjects", "inversion_aux", "question_aux", "perfect_aux", "noun_determiners",
+                "antonyms", "antonym_verbs", "antonym_skip_after", "antonym_skip_before", "concepts",
+                "concept_skip_before", "concept_skip_after", "concept_need_determiner", "concept_skip_sentence",
+                "perfect_s_before", "npi_words", "first_person", "clause_joiners", "tense_inverted_after",
+                "tense_irrealis", "tense_coordinators", "tense_eventive", "past_time", "present_time",
+                "antonym_no_degree", "antonym_before_noun", "antonym_before_plural", "plural_nouns", "pair_synonyms"):
         walk(t.get(key, []), key)
     if bad:
         raise ValueError(f"non-string entries in the foil tables (quote them): {bad[:5]}")
@@ -285,7 +483,9 @@ def check_tables(t: dict) -> dict:
 
 
 RULES = {"paraphrase": (foil_synonym, foil_contraction), "sound_alike": (foil_sound_alike,),
-         "order_swap": (foil_order_swap,), "negation": (foil_negation,), "number_name": (foil_number_name,)}
+         "order_swap": (foil_order_swap,), "negation": (foil_negation,), "number_name": (foil_number_name,),
+         "tense": (foil_tense,), "sentence_type": (foil_sentence_type,), "antonym": (foil_antonym,),
+         "concept": (foil_concept,), "meaning_pair": (foil_same_meaning, foil_opposite_meaning)}
 
 
 def build(sentences: list[str], split: str, tables: dict, lex: Lexicon, seed: int = 0) -> list[dict]:
@@ -541,6 +741,23 @@ def neural_evidence_table(scores, null: str = "null_shuffled"):
                       values="margin").reset_index()
     w["evidence"] = w["real"] - w[null]
     return w
+
+
+def pair_contrast(scores, null: str = "null_shuffled", n_boot: int = 2000, seed: int = 0) -> dict | None:
+    """meaning_pair: per trial, the neural evidence against the opposite-meaning foil minus that against the
+    same-meaning foil (same sentence, same word), with a trial-bootstrap 95% CI. Above 0: the neural data separate the
+    two more than a shared word and sound would explain. Trials without both foils are left out."""
+    pairs = scores[scores.type == "meaning_pair"]
+    if pairs.empty:
+        return None
+    wide = neural_evidence_table(pairs, null).pivot_table(index="trial", columns="variant", values="evidence").dropna()
+    if wide.empty:
+        return None
+    diff = (wide["opposite_meaning"] - wide["same_meaning"]).to_numpy()
+    rng = np.random.default_rng(seed)
+    boot = [diff[rng.integers(0, len(diff), len(diff))].mean() for _ in range(n_boot)]
+    return {"null": null, "n_trials": int(len(diff)), "difference": float(diff.mean()),
+            "ci": np.percentile(boot, [2.5, 97.5]).tolist()}
 
 
 def type_effects(scores, null: str = "null_shuffled", reference: str = "sound_alike", n_boot: int = 2000,

@@ -123,20 +123,23 @@ def probe_logits(probe: dict, x) -> torch.Tensor:
 def score_probe(probe: dict, x, y, trials=None, n_boot: int = 1000, seed: int = 0) -> dict:
     """Accuracy, balanced accuracy, log-loss and information gain (bits / frame) on (x, y); cluster-bootstrap 95% CIs
     of accuracy and information over `trials` (trial id per frame)."""
+    logp = F.log_softmax(probe_logits(probe, x).float(), -1).cpu().numpy()
+    return score_logp(logp, y, probe["prior"], trials, n_boot, seed)
+
+
+def score_logp(logp: np.ndarray, y, prior: np.ndarray, trials=None, n_boot: int = 1000, seed: int = 0) -> dict:
+    """score_probe's scores from log-probabilities [n, C] and the train class frequencies `prior`."""
     y = np.asarray(y)
-    logits = probe_logits(probe, x)
-    logp = F.log_softmax(logits.float(), -1).cpu().numpy()
     pred = logp.argmax(1)
     correct = pred == y
     nll = -logp[np.arange(len(y)), y]
-    prior = np.clip(probe["prior"], 1e-12, None)
-    prior_nll = -np.log(prior[y])
+    prior_nll = -np.log(np.clip(prior, 1e-12, None)[y])
     classes = np.unique(y)
     res = {"n_frames": int(len(y)), "accuracy": float(correct.mean()),
            "balanced_accuracy": float(np.mean([correct[y == c].mean() for c in classes])),
            "log_loss": float(nll.mean()), "prior_log_loss": float(prior_nll.mean()),
            "info_bits": float((prior_nll.mean() - nll.mean()) / LOG2),
-           "majority": float((y == int(np.argmax(probe["prior"]))).mean())}
+           "majority": float((y == int(np.argmax(prior))).mean())}
     if trials is not None and n_boot:
         trials = np.asarray(trials)
         ids, inv = np.unique(trials, return_inverse=True)
