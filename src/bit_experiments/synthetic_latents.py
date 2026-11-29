@@ -42,12 +42,17 @@ def filter_external_sentences(external_sents: Iterable[str], forbidden_eval_sent
         raise ValueError("held-out prompts are required for decontamination")
     seen = set(forbidden)
     heldout = [_features(s) for s in forbidden]
+    short_refs = {tuple(s.split()) for s in forbidden if len(s.split()) < 4}
+    short_lengths = {len(ref) for ref in short_refs}
     kept = []
     for sentence in external_sents:
         keys = {_canonical(sentence), clean_for_ctc(sentence)}
         if "" in keys or seen.intersection(keys):
             continue
         seen.update(keys)
+        if any(tuple(words[i:i + n]) in short_refs for words in map(str.split, keys)
+               for n in short_lengths for i in range(len(words) - n + 1)):
+            continue
         if not any(_near(features, other) for features in map(_features, keys) for other in heldout):
             kept.append(sentence)
     return kept
