@@ -21,7 +21,7 @@ def parse_perturbation(spec):
         return spec, 0.
     kind, _, raw = spec.partition(":")
     value = float(raw)
-    upper = {"noise": np.inf, "chdrop": 1., "rot4x": 180.}
+    upper = {"noise": np.inf, "chdrop": 1., "rot4x": 720.}
     if kind not in upper or not np.isfinite(value) or not 0 <= value <= upper[kind]:
         raise ValueError(f"invalid perturbation: {spec}")
     return kind, value
@@ -34,8 +34,8 @@ def anatomical_rotation(degrees, seed=0):
     Each of four independent array generators receives equal squared norm.
     The same seed traces a single geodesic across all requested angles.
     """
-    if not 0 <= degrees <= 180:
-        raise ValueError("rotation degrees must be in [0, 180]")
+    if not 0 <= degrees <= 720:
+        raise ValueError("rotation degrees must be in [0, 720]")
     rng = np.random.default_rng(seed)
     rotation = np.zeros((512, 512))
     for start in range(0, 256, 64):

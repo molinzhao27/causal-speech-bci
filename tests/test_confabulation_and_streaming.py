@@ -325,8 +325,9 @@ def test_both_checkpoint_clis_and_frozen_aero_nll(tmp_path, monkeypatch):
     streaming.main([*args, "--diffusion-run", "diff", "--ar-run", "ar", "--out", str(tmp_path/"stream"),
                     "--chunk-ms", "320", "--remask-thresh", "0.5"])
     report = json.loads((tmp_path/"stream/summary.json").read_text())
-    assert set(report["diffusion"]["320"]) == {"window_4", "window_8", "window_16"}
-    assert set(report["ar"]["320"]) == {"lag_0", "lag_1", "lag_2"}
+    expected_policies = {"window_4", "window_8", "window_16", "lag_0", "lag_1", "lag_2"}
+    assert set(report["diffusion"]["320"]) == expected_policies
+    assert set(report["ar"]["320"]) == expected_policies
     record = json.loads((tmp_path/"stream/ar/chunk_320.jsonl").read_text())
     assert record["first_draft_events"] == record["policies"]["lag_0"]["events"]
     assert record["policies"]["lag_1"]["events"][-1]["time_ms"] == 340

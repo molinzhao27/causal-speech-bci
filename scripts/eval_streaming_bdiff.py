@@ -23,7 +23,7 @@ def grid(raw, minimum, multiple=1):
     return values
 
 
-def evaluate(args, run, diffusion, rows, chunks, settings):
+def evaluate(args, run, diffusion, rows, chunks, windows, lags):
     ck = Checkpoint(args, run, args.diffusion_checkpoint if diffusion else args.ar_checkpoint)
     if ck.diffusion != diffusion:
         raise ValueError(f"{run}: checkpoint type disagrees with its requested role")
@@ -35,10 +35,10 @@ def evaluate(args, run, diffusion, rows, chunks, settings):
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("w") as f:
             for i, row in enumerate(rows):
-                if diffusion:
-                    policies = {f"window_{v}": Policy(window=v) for v in settings}
-                else:
-                    policies = {f"lag_{v}": Policy(lag=v) for v in settings}
+                policies = {
+                    **{f"window_{v}": Policy(window=v) for v in windows},
+                    **{f"lag_{v}": Policy(lag=v) for v in lags},
+                }
                 states = stream_trial(Stage2Stream(ck, trial_id=i), row["spikes"], row["day_idx"], ms, policies,
                                       tokens_per_chunk=args.tokens_per_chunk, max_tokens=args.max_tokens,
                                       remask_thresh=args.remask_thresh)
@@ -74,9 +74,9 @@ def main(argv=None):
     report = dict(split=args.split, diffusion_run=args.diffusion_run, ar_run=args.ar_run, bin_ms=20,
                   max_tokens=args.max_tokens, tokens_per_chunk=args.tokens_per_chunk, remask_thresh=args.remask_thresh,
                   latency_origin="utterance onset, neural acquisition clock", dtype=args.dtype)
-    report["diffusion"], report["diffusion_provenance"] = evaluate(args, args.diffusion_run, True, rows, chunks, windows)
+    report["diffusion"], report["diffusion_provenance"] = evaluate(args, args.diffusion_run, True, rows, chunks, windows, lags)
     gc.collect()
-    report["ar"], report["ar_provenance"] = evaluate(args, args.ar_run, False, rows, chunks, lags)
+    report["ar"], report["ar_provenance"] = evaluate(args, args.ar_run, False, rows, chunks, windows, lags)
     write_json(args.out / "summary.json", report)
 
 
