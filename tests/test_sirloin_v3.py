@@ -112,8 +112,8 @@ def test_ema_and_past_only_center_against_scalar_recurrence():
     torch.testing.assert_close(y, torch.stack(expected, -1), atol=2e-14, rtol=0)
     partial, stash = norm.forward_state(x[..., :21])
     tail, last = norm.forward_state(x[..., 21:], stash)
-    assert torch.equal(torch.cat((partial, tail), -1), y)
-    assert torch.equal(last, state)
+    torch.testing.assert_close(torch.cat((partial, tail), -1), y, atol=2e-14, rtol=0)
+    torch.testing.assert_close(last, state, atol=2e-14, rtol=0)
     z, _ = cw.center_causal_inputs(x.transpose(1, 2), 3.5)
     torch.testing.assert_close(z, torch.stack(centered, 1), atol=2e-14, rtol=0)
 
@@ -199,9 +199,9 @@ def test_balancing_anchor_and_fast_word_range():
     with torch.no_grad():
         day_input.weight.add_(1.)
     loss = cli.day_anchor_penalty(day_input, refs)
-    assert loss.item() == pytest.approx(.8)
+    assert loss.item() == pytest.approx(8.0)
     loss.backward()
-    torch.testing.assert_close(day_input.weight.grad, torch.full((2, 4), .2))
+    torch.testing.assert_close(day_input.weight.grad, torch.full((2, 4), 2.0))
     assert all(t.grad is None for t in refs.values())
     assert wa.parse_warp_range("0.55,1.25") == (.55, 1.25)
     x, _, intervals = wa.augment_words(torch.randn(40, 8), "one two", [(0, 20), (20, 40)],

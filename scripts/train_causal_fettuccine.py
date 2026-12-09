@@ -2407,7 +2407,8 @@ def parse_curriculum(raw):
 
 def day_anchor_penalty(day_input, anchors):
     params = dict(day_input.named_parameters())
-    return sum((params[k] - ref).square().sum() for k, ref in anchors.items()) / sum(v.numel() for v in anchors.values())
+    n_days = max(1, len({k.split(".")[1] for k in anchors if "." in k}))
+    return sum((params[k] - ref).square().sum() for k, ref in anchors.items()) / float(n_days)
 
 
 def parse_lora_targets(raw: str) -> str:
