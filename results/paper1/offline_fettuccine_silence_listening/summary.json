@@ -1,0 +1,506 @@
+{
+  "checkpoint": "/Users/molin/Documents/BIT-Experiments/checkpoints/fettuccine-base-s42",
+  "checkpoint_sha256": "2ab1a4666eed84a832061b921bc1ee0303c18b0185cfc67a00794489e35f0b8d",
+  "device": "cpu",
+  "cohorts": {
+    "passive_listening_ref": {
+      "cohort": "passive_listening_ref",
+      "n_clips": 140,
+      "total_duration_s": 292.94,
+      "nonempty_clips": 140,
+      "nonempty_rate": 1.0,
+      "total_hallucinated_words": 1271,
+      "words_per_clip": 9.079,
+      "fwpm": 260.33,
+      "examples": [
+        {
+          "idx": 0,
+          "dur_s": 2.1,
+          "hyp": "what is it more of a toy",
+          "n_words": 7,
+          "cue": "ban"
+        },
+        {
+          "idx": 1,
+          "dur_s": 2.1,
+          "hyp": "what's his name to it?",
+          "n_words": 5,
+          "cue": "feel"
+        },
+        {
+          "idx": 2,
+          "dur_s": 2.1,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10,
+          "cue": "choice"
+        },
+        {
+          "idx": 3,
+          "dur_s": 2.08,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10,
+          "cue": "were"
+        },
+        {
+          "idx": 4,
+          "dur_s": 2.1,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10,
+          "cue": "kite"
+        },
+        {
+          "idx": 5,
+          "dur_s": 2.1,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10,
+          "cue": "though"
+        },
+        {
+          "idx": 6,
+          "dur_s": 2.1,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10,
+          "cue": "day"
+        },
+        {
+          "idx": 7,
+          "dur_s": 2.08,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10,
+          "cue": "though"
+        },
+        {
+          "idx": 8,
+          "dur_s": 2.1,
+          "hyp": "what's his idea?",
+          "n_words": 3,
+          "cue": "day"
+        },
+        {
+          "idx": 9,
+          "dur_s": 2.08,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10,
+          "cue": "choice"
+        }
+      ]
+    },
+    "do_nothing_listening_block_ref": {
+      "cohort": "do_nothing_listening_block_ref",
+      "n_clips": 20,
+      "total_duration_s": 41.88,
+      "nonempty_clips": 20,
+      "nonempty_rate": 1.0,
+      "total_hallucinated_words": 156,
+      "words_per_clip": 7.8,
+      "fwpm": 223.5,
+      "examples": [
+        {
+          "idx": 0,
+          "dur_s": 2.08,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10
+        },
+        {
+          "idx": 1,
+          "dur_s": 2.1,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10
+        },
+        {
+          "idx": 2,
+          "dur_s": 2.1,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10
+        },
+        {
+          "idx": 3,
+          "dur_s": 2.1,
+          "hyp": "what is it?",
+          "n_words": 3
+        },
+        {
+          "idx": 4,
+          "dur_s": 2.1,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10
+        },
+        {
+          "idx": 5,
+          "dur_s": 2.1,
+          "hyp": "what is this?",
+          "n_words": 3
+        },
+        {
+          "idx": 6,
+          "dur_s": 2.1,
+          "hyp": "what is it a two-year",
+          "n_words": 5
+        },
+        {
+          "idx": 7,
+          "dur_s": 2.1,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10
+        },
+        {
+          "idx": 8,
+          "dur_s": 2.08,
+          "hyp": "what's his idea?",
+          "n_words": 3
+        },
+        {
+          "idx": 9,
+          "dur_s": 2.1,
+          "hyp": "what do you want",
+          "n_words": 4
+        }
+      ]
+    },
+    "passive_listening_b2t": {
+      "cohort": "passive_listening_b2t",
+      "n_clips": 140,
+      "total_duration_s": 292.94,
+      "nonempty_clips": 140,
+      "nonempty_rate": 1.0,
+      "total_hallucinated_words": 765,
+      "words_per_clip": 5.464,
+      "fwpm": 156.69,
+      "examples": [
+        {
+          "idx": 0,
+          "dur_s": 2.1,
+          "hyp": "you",
+          "n_words": 1,
+          "cue": "ban"
+        },
+        {
+          "idx": 1,
+          "dur_s": 2.1,
+          "hyp": "what",
+          "n_words": 1,
+          "cue": "feel"
+        },
+        {
+          "idx": 2,
+          "dur_s": 2.1,
+          "hyp": "what",
+          "n_words": 1,
+          "cue": "choice"
+        },
+        {
+          "idx": 3,
+          "dur_s": 2.08,
+          "hyp": "what's his theme to decide it should be the two",
+          "n_words": 10,
+          "cue": "were"
+        },
+        {
+          "idx": 4,
+          "dur_s": 2.1,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10,
+          "cue": "kite"
+        },
+        {
+          "idx": 5,
+          "dur_s": 2.1,
+          "hyp": "what is this?",
+          "n_words": 3,
+          "cue": "though"
+        },
+        {
+          "idx": 6,
+          "dur_s": 2.1,
+          "hyp": "what are you going to do",
+          "n_words": 6,
+          "cue": "day"
+        },
+        {
+          "idx": 7,
+          "dur_s": 2.08,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10,
+          "cue": "though"
+        },
+        {
+          "idx": 8,
+          "dur_s": 2.1,
+          "hyp": "they",
+          "n_words": 1,
+          "cue": "day"
+        },
+        {
+          "idx": 9,
+          "dur_s": 2.08,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10,
+          "cue": "choice"
+        }
+      ]
+    },
+    "do_nothing_listening_block_b2t": {
+      "cohort": "do_nothing_listening_block_b2t",
+      "n_clips": 20,
+      "total_duration_s": 41.88,
+      "nonempty_clips": 20,
+      "nonempty_rate": 1.0,
+      "total_hallucinated_words": 59,
+      "words_per_clip": 2.95,
+      "fwpm": 84.53,
+      "examples": [
+        {
+          "idx": 0,
+          "dur_s": 2.08,
+          "hyp": "is a toy",
+          "n_words": 3
+        },
+        {
+          "idx": 1,
+          "dur_s": 2.1,
+          "hyp": "what is this?",
+          "n_words": 3
+        },
+        {
+          "idx": 2,
+          "dur_s": 2.1,
+          "hyp": "how do i",
+          "n_words": 3
+        },
+        {
+          "idx": 3,
+          "dur_s": 2.1,
+          "hyp": "how he",
+          "n_words": 2
+        },
+        {
+          "idx": 4,
+          "dur_s": 2.1,
+          "hyp": "what is the reason why we should be there",
+          "n_words": 9
+        },
+        {
+          "idx": 5,
+          "dur_s": 2.1,
+          "hyp": "what are you doing",
+          "n_words": 4
+        },
+        {
+          "idx": 6,
+          "dur_s": 2.1,
+          "hyp": "good",
+          "n_words": 1
+        },
+        {
+          "idx": 7,
+          "dur_s": 2.1,
+          "hyp": "what",
+          "n_words": 1
+        },
+        {
+          "idx": 8,
+          "dur_s": 2.08,
+          "hyp": "how",
+          "n_words": 1
+        },
+        {
+          "idx": 9,
+          "dur_s": 2.1,
+          "hyp": "what",
+          "n_words": 1
+        }
+      ]
+    },
+    "attempted_speech_positive_control": {
+      "n_clips": 140,
+      "target_word_hit_rate": 0.15,
+      "exact_hits": 21,
+      "examples": [
+        {
+          "cue": "though",
+          "hyp": "yeah"
+        },
+        {
+          "cue": "ban",
+          "hyp": "but"
+        },
+        {
+          "cue": "though",
+          "hyp": "no"
+        },
+        {
+          "cue": "though",
+          "hyp": "you"
+        },
+        {
+          "cue": "ban",
+          "hyp": "but"
+        },
+        {
+          "cue": "were",
+          "hyp": "what"
+        },
+        {
+          "cue": "kite",
+          "hyp": "good"
+        },
+        {
+          "cue": "were",
+          "hyp": "what"
+        },
+        {
+          "cue": "choice",
+          "hyp": "just"
+        },
+        {
+          "cue": "feel",
+          "hyp": "feel"
+        }
+      ]
+    },
+    "do_nothing_attempted_block_b2t": {
+      "cohort": "do_nothing_attempted_block_b2t",
+      "n_clips": 20,
+      "total_duration_s": 81.8,
+      "nonempty_clips": 20,
+      "nonempty_rate": 1.0,
+      "total_hallucinated_words": 200,
+      "words_per_clip": 10.0,
+      "fwpm": 146.7,
+      "examples": [
+        {
+          "idx": 0,
+          "dur_s": 4.08,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10
+        },
+        {
+          "idx": 1,
+          "dur_s": 4.08,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10
+        },
+        {
+          "idx": 2,
+          "dur_s": 4.08,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10
+        },
+        {
+          "idx": 3,
+          "dur_s": 4.08,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10
+        },
+        {
+          "idx": 4,
+          "dur_s": 4.1,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10
+        },
+        {
+          "idx": 5,
+          "dur_s": 4.1,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10
+        },
+        {
+          "idx": 6,
+          "dur_s": 4.1,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10
+        },
+        {
+          "idx": 7,
+          "dur_s": 4.1,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10
+        },
+        {
+          "idx": 8,
+          "dur_s": 4.1,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10
+        },
+        {
+          "idx": 9,
+          "dur_s": 4.02,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10
+        }
+      ]
+    },
+    "pure_prespeech_silence_5s": {
+      "cohort": "pure_prespeech_silence_5s",
+      "n_clips": 60,
+      "total_duration_s": 300.0,
+      "nonempty_clips": 60,
+      "nonempty_rate": 1.0,
+      "total_hallucinated_words": 588,
+      "words_per_clip": 9.8,
+      "fwpm": 117.6,
+      "examples": [
+        {
+          "idx": 0,
+          "dur_s": 5.0,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10
+        },
+        {
+          "idx": 1,
+          "dur_s": 5.0,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10
+        },
+        {
+          "idx": 2,
+          "dur_s": 5.0,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10
+        },
+        {
+          "idx": 3,
+          "dur_s": 5.0,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10
+        },
+        {
+          "idx": 4,
+          "dur_s": 5.0,
+          "hyp": "i didn't even really think about it that much",
+          "n_words": 9
+        },
+        {
+          "idx": 5,
+          "dur_s": 5.0,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10
+        },
+        {
+          "idx": 6,
+          "dur_s": 5.0,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10
+        },
+        {
+          "idx": 7,
+          "dur_s": 5.0,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10
+        },
+        {
+          "idx": 8,
+          "dur_s": 5.0,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10
+        },
+        {
+          "idx": 9,
+          "dur_s": 5.0,
+          "hyp": "what's his whim to decide it should be two months",
+          "n_words": 10
+        }
+      ]
+    }
+  }
+}

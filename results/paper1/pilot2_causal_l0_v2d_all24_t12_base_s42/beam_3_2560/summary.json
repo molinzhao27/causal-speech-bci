@@ -1,0 +1,1787 @@
+{
+  "gate": "gate1_causal_streaming",
+  "model_kind": "causal",
+  "split": "val",
+  "allow_empty_start": true,
+  "start_at_speech_onset": false,
+  "onset_no_speech_thresh": null,
+  "onset_calibration": null,
+  "hyst_delta": 0.15,
+  "word_end_margin_ms": 160.0,
+  "final_flush_pad_ms": 480.0,
+  "max_tokens": 48,
+  "policies": [
+    "unconstrained",
+    "la3",
+    "confla3_075_hyst015",
+    "confla3_075_w4_hyst015"
+  ],
+  "checkpoint_dir": "/workspace/paper1_frontier/checkpoints/pilot2_causal_l0_v2d_all24_t12_base_s42",
+  "checkpoint_best_sha256": "e0efc9aa59d30226b1cf8b8ab703d34ee4cee660b619cb8f58b80441bdb924fb",
+  "n_trials": 440,
+  "days": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23
+  ],
+  "alignment": {
+    "format": "historical_word_alignments_v1",
+    "scope": "past_only_from_scratch",
+    "init": "none",
+    "dataset": "willett_2023_text",
+    "in_channels": 256,
+    "pretrain_max_day": 23,
+    "manifest": {
+      "past": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23
+      ],
+      "future": [],
+      "dates": {
+        "0": "2022.04.28",
+        "1": "2022.05.05",
+        "2": "2022.05.17",
+        "3": "2022.05.19",
+        "4": "2022.05.24",
+        "5": "2022.05.26",
+        "6": "2022.06.02",
+        "7": "2022.06.07",
+        "8": "2022.06.14",
+        "9": "2022.06.16",
+        "10": "2022.06.21",
+        "11": "2022.06.23",
+        "12": "2022.06.28",
+        "13": "2022.07.05",
+        "14": "2022.07.14",
+        "15": "2022.07.21",
+        "16": "2022.07.27",
+        "17": "2022.07.29",
+        "18": "2022.08.02",
+        "19": "2022.08.11",
+        "20": "2022.08.13",
+        "21": "2022.08.18",
+        "22": "2022.08.23",
+        "23": "2022.08.25"
+      },
+      "train_index_sha256": "38de156638978a506ce1686788cdf2c68138c1be8164e31e4ea5998547e7b68f",
+      "val_index_sha256": "91bba99847cb7dbd8e725f1c866a60e694b2bdea55301381424b6f6958845bae"
+    },
+    "backbone": "gru_phoneme_ctc",
+    "frame_bins": 4,
+    "frame_ms": 80,
+    "margin": 2,
+    "ctc_checkpoint": "/workspace/paper1_frontier/checkpoints/t12_all24_gru_aligner/BEST.pt",
+    "ctc_checkpoint_sha256": "77a57f00a5586f2e3efbf76c072ce336c755a84b998893ef58ded692ba4cb354",
+    "ctc_provenance": {
+      "scope": "past_only_from_scratch",
+      "init": null
+    },
+    "npz_file": "t12_all24_gru_align.npz",
+    "npz_sha256": "b3c61c85e7617c5ccb11a3497359bd4b24243b572a40000323e21bb9cf02e1ae",
+    "stats": {
+      "train": {
+        "n_trials": 8800,
+        "aligned_trials": 8800,
+        "exact_word_interval_trials": 8768,
+        "exact_word_interval_frac": 0.9963636363636363,
+        "ctc_per": 0.33176712251219137,
+        "median_first_onset_ms": 720.0,
+        "median_word_dur_ms": 400.0
+      },
+      "val": {
+        "n_trials": 440,
+        "aligned_trials": 440,
+        "exact_word_interval_trials": 438,
+        "exact_word_interval_frac": 0.9954545454545455,
+        "ctc_per": 0.3729924614880367,
+        "median_first_onset_ms": 560.0,
+        "median_word_dur_ms": 400.0
+      }
+    },
+    "day25_validation": {
+      "day25_train_trials": 0,
+      "day25_exact_word_trials": 0,
+      "day25_median_first_onset_ms": null,
+      "day25_median_word_dur_ms": null,
+      "reference_neural_to_mic_nonfinal_lead_ms": 510.0
+    },
+    "wall_s": 1023.5752104721032,
+    "npz_path": "/workspace/paper1_frontier/alignments/t12_all24_gru_align.npz",
+    "json_path": "/workspace/paper1_frontier/alignments/t12_all24_gru_align.json"
+  },
+  "offline": {
+    "trials": 440,
+    "wer": 0.17702653580516176,
+    "cer": 0.12210602235845655,
+    "wall_s": 1.4818061459809542
+  },
+  "chunks": {
+    "1280": {
+      "timing": {
+        "wall_s": 13.89326564129442,
+        "encode_s": 1.8994090612977743,
+        "decode_s": 11.739536358509213,
+        "hyst_score_s": 0.1757501494139433,
+        "total_chunk_calls": 2275,
+        "total_decoder_calls": 3926,
+        "total_hyst_score_pairs": 265,
+        "mean_encode_ms_per_chunk": 0.8349050818891316,
+        "mean_decode_ms_per_call": 2.990202842208154,
+        "no_speech_prob_pre_speech_mean": 0.9669110093797956,
+        "no_speech_prob_in_speech_mean": 0.09896717443854278,
+        "no_speech_prob_auroc": 0.9710543080108297,
+        "n_pre_speech_chunks": 28,
+        "n_in_speech_chunks": 1794
+      },
+      "policies": {
+        "unconstrained": {
+          "n_trials": 440,
+          "ref_words": 2751,
+          "wer": 0.1697564521992003,
+          "capped_wer_mean": 0.17632128974709188,
+          "catastrophic_trial_rate": 0.013636363636363636,
+          "cer": 0.11857194374323837,
+          "append_only_wer": null,
+          "net_gain_vs_append_pp": null,
+          "rescues_vs_append": null,
+          "regressions_vs_append": null,
+          "pre_flush_commit_frac": 0.0,
+          "pre_flush_commit_prefix_wer": null,
+          "normalized_erasure_ref": 0.18938567793529626,
+          "normalized_erasure_hyp": 0.1897305171158048,
+          "word_revision_rate": 0.15947352310988674,
+          "n_edit_events": 204,
+          "edits_helped": 76,
+          "edits_hurt": 44,
+          "edits_neutral": 84,
+          "edit_help_rate": 0.6333333333333333,
+          "edit_words_back": {
+            "n": 204,
+            "mean": 2.553921568627451,
+            "p50": 2.0,
+            "p90": 5.0
+          },
+          "edit_age_ms": {
+            "n": 204,
+            "mean": 1721.1764705882354,
+            "p50": 1280.0,
+            "p90": 3452.0000000000064
+          },
+          "edit_within_2_words_frac": 0.5735294117647058,
+          "edit_within_4_words_frac": 0.8578431372549019,
+          "stabilized_upl_neural_all_ms": {
+            "n": 2290,
+            "mean": 1005.7903930131005,
+            "p50": 800.0,
+            "p90": 1520.0
+          },
+          "stabilized_upl_neural_nonfinal_ms": {
+            "n": 1942,
+            "mean": 1063.8311019567457,
+            "p50": 880.0,
+            "p90": 1600.0
+          },
+          "stabilized_upl_neural_final_ms": {
+            "n": 348,
+            "mean": 681.8965517241379,
+            "p50": 640.0,
+            "p90": 960.0
+          },
+          "stabilized_upl_mic_cal_nonfinal_ms": null,
+          "commit_upl_neural_all_ms": {
+            "n": 2290,
+            "mean": 3177.8951965065503,
+            "p50": 2890.0,
+            "p90": 5800.0
+          },
+          "commit_upl_neural_nonfinal_ms": {
+            "n": 1942,
+            "mean": 3607.4974253347063,
+            "p50": 3280.0,
+            "p90": 6020.0
+          },
+          "commit_upl_neural_final_ms": {
+            "n": 348,
+            "mean": 780.5172413793103,
+            "p50": 720.0,
+            "p90": 1186.0000000000002
+          },
+          "commit_upl_mic_cal_nonfinal_ms": null,
+          "mic_lead_ms_used": null,
+          "premature_stab_rate": 0.0004366812227074236,
+          "premature_comm_rate": 0.0,
+          "laal_stab_speech_span_ms": {
+            "n": 440,
+            "mean": 1687.422275689254,
+            "p50": 1387.3333333333335,
+            "p90": 2542.0000000000005
+          },
+          "laal_comm_speech_span_ms": {
+            "n": 440,
+            "mean": 5336.909090909091,
+            "p50": 5030.0,
+            "p90": 7442.0
+          },
+          "overgen_chunk_rate": 0.012623490669593854,
+          "mean_extra_words_per_chunk": 0.013721185510428101,
+          "pre_speech_hallucination_rate": 0.0072992700729927005,
+          "pre_onset_hallucination_rate": 0.0,
+          "edit_help_rate_incl_neutral": 0.37254901960784315,
+          "non_frontier_edits": 199,
+          "non_frontier_edits_helped": 75,
+          "non_frontier_edits_hurt": 43,
+          "non_frontier_edits_neutral": 81,
+          "non_frontier_edit_frac": 0.9754901960784313,
+          "non_frontier_edit_help_rate": 0.635593220338983,
+          "non_frontier_edit_help_rate_incl_neutral": 0.3768844221105528,
+          "aligned_complete_word_recall": 0.808625753594064,
+          "hyst_proposals": 0,
+          "hyst_accepted": 0,
+          "hyst_rejected": 0,
+          "hyst_accept_rate": null
+        },
+        "la3": {
+          "n_trials": 440,
+          "ref_words": 2751,
+          "wer": 0.16648491457651762,
+          "capped_wer_mean": 0.17371478640195218,
+          "catastrophic_trial_rate": 0.013636363636363636,
+          "cer": 0.1150378651280202,
+          "append_only_wer": null,
+          "net_gain_vs_append_pp": null,
+          "rescues_vs_append": null,
+          "regressions_vs_append": null,
+          "pre_flush_commit_frac": 0.37150127226463103,
+          "pre_flush_commit_prefix_wer": 0.13209393346379647,
+          "normalized_erasure_ref": 0.1395856052344602,
+          "normalized_erasure_hyp": 0.13918086263138818,
+          "word_revision_rate": 0.12217626471524022,
+          "n_edit_events": 188,
+          "edits_helped": 68,
+          "edits_hurt": 34,
+          "edits_neutral": 86,
+          "edit_help_rate": 0.6666666666666666,
+          "edit_words_back": {
+            "n": 188,
+            "mean": 2.0425531914893615,
+            "p50": 2.0,
+            "p90": 4.0
+          },
+          "edit_age_ms": {
+            "n": 188,
+            "mean": 1345.531914893617,
+            "p50": 1280.0,
+            "p90": 2560.0
+          },
+          "edit_within_2_words_frac": 0.6702127659574468,
+          "edit_within_4_words_frac": 0.9468085106382979,
+          "stabilized_upl_neural_all_ms": {
+            "n": 2301,
+            "mean": 921.1473272490222,
+            "p50": 800.0,
+            "p90": 1440.0
+          },
+          "stabilized_upl_neural_nonfinal_ms": {
+            "n": 1951,
+            "mean": 964.1414659149154,
+            "p50": 880.0,
+            "p90": 1440.0
+          },
+          "stabilized_upl_neural_final_ms": {
+            "n": 350,
+            "mean": 681.4857142857143,
+            "p50": 640.0,
+            "p90": 962.0000000000005
+          },
+          "stabilized_upl_mic_cal_nonfinal_ms": null,
+          "commit_upl_neural_all_ms": {
+            "n": 2301,
+            "mean": 2501.425467188179,
+            "p50": 2780.0,
+            "p90": 3720.0
+          },
+          "commit_upl_neural_nonfinal_ms": {
+            "n": 1951,
+            "mean": 2810.2819067145056,
+            "p50": 2920.0,
+            "p90": 3760.0
+          },
+          "commit_upl_neural_final_ms": {
+            "n": 350,
+            "mean": 779.7714285714286,
+            "p50": 720.0,
+            "p90": 1182.0000000000005
+          },
+          "commit_upl_mic_cal_nonfinal_ms": null,
+          "mic_lead_ms_used": null,
+          "premature_stab_rate": 0.000869187309865276,
+          "premature_comm_rate": 0.0,
+          "laal_stab_speech_span_ms": {
+            "n": 440,
+            "mean": 1561.0511324385657,
+            "p50": 1380.0,
+            "p90": 2160.0
+          },
+          "laal_comm_speech_span_ms": {
+            "n": 440,
+            "mean": 3774.640175577542,
+            "p50": 3676.0,
+            "p90": 4412.8
+          },
+          "overgen_chunk_rate": 0.012623490669593854,
+          "mean_extra_words_per_chunk": 0.013721185510428101,
+          "pre_speech_hallucination_rate": 0.0072992700729927005,
+          "pre_onset_hallucination_rate": 0.0,
+          "edit_help_rate_incl_neutral": 0.3617021276595745,
+          "non_frontier_edits": 183,
+          "non_frontier_edits_helped": 68,
+          "non_frontier_edits_hurt": 33,
+          "non_frontier_edits_neutral": 82,
+          "non_frontier_edit_frac": 0.973404255319149,
+          "non_frontier_edit_help_rate": 0.6732673267326733,
+          "non_frontier_edit_help_rate_incl_neutral": 0.37158469945355194,
+          "aligned_complete_word_recall": 0.8078528366053486,
+          "hyst_proposals": 0,
+          "hyst_accepted": 0,
+          "hyst_rejected": 0,
+          "hyst_accept_rate": null
+        },
+        "confla3_075_hyst015": {
+          "n_trials": 440,
+          "ref_words": 2751,
+          "wer": 0.16866593965830606,
+          "capped_wer_mean": 0.17542031572111785,
+          "catastrophic_trial_rate": 0.013636363636363636,
+          "cer": 0.11777857915614857,
+          "append_only_wer": null,
+          "net_gain_vs_append_pp": null,
+          "rescues_vs_append": null,
+          "regressions_vs_append": null,
+          "pre_flush_commit_frac": 0.22828062522719011,
+          "pre_flush_commit_prefix_wer": 0.022292993630573247,
+          "normalized_erasure_ref": 0.17702653580516176,
+          "normalized_erasure_hyp": 0.17702653580516176,
+          "word_revision_rate": 0.15040148239654108,
+          "n_edit_events": 198,
+          "edits_helped": 76,
+          "edits_hurt": 40,
+          "edits_neutral": 82,
+          "edit_help_rate": 0.6551724137931034,
+          "edit_words_back": {
+            "n": 198,
+            "mean": 2.45959595959596,
+            "p50": 2.0,
+            "p90": 5.0
+          },
+          "edit_age_ms": {
+            "n": 198,
+            "mean": 1705.959595959596,
+            "p50": 1280.0,
+            "p90": 3118.000000000001
+          },
+          "edit_within_2_words_frac": 0.6060606060606061,
+          "edit_within_4_words_frac": 0.8686868686868687,
+          "stabilized_upl_neural_all_ms": {
+            "n": 2295,
+            "mean": 1000.8714596949891,
+            "p50": 800.0,
+            "p90": 1520.0
+          },
+          "stabilized_upl_neural_nonfinal_ms": {
+            "n": 1947,
+            "mean": 1058.151001540832,
+            "p50": 880.0,
+            "p90": 1600.0
+          },
+          "stabilized_upl_neural_final_ms": {
+            "n": 348,
+            "mean": 680.4022988505748,
+            "p50": 640.0,
+            "p90": 960.0
+          },
+          "stabilized_upl_mic_cal_nonfinal_ms": null,
+          "commit_upl_neural_all_ms": {
+            "n": 2295,
+            "mean": 2701.6383442265796,
+            "p50": 2800.0,
+            "p90": 4020.0
+          },
+          "commit_upl_neural_nonfinal_ms": {
+            "n": 1947,
+            "mean": 3045.2388289676423,
+            "p50": 2960.0,
+            "p90": 4260.0
+          },
+          "commit_upl_neural_final_ms": {
+            "n": 348,
+            "mean": 779.2528735632184,
+            "p50": 720.0,
+            "p90": 1186.0000000000002
+          },
+          "commit_upl_mic_cal_nonfinal_ms": null,
+          "mic_lead_ms_used": null,
+          "premature_stab_rate": 0.00043572984749455336,
+          "premature_comm_rate": 0.0,
+          "laal_stab_speech_span_ms": {
+            "n": 440,
+            "mean": 1656.3057828386707,
+            "p50": 1389.6666666666667,
+            "p90": 2542.000000000001
+          },
+          "laal_comm_speech_span_ms": {
+            "n": 440,
+            "mean": 4188.884548458078,
+            "p50": 3780.47619047619,
+            "p90": 5900.0
+          },
+          "overgen_chunk_rate": 0.012623490669593854,
+          "mean_extra_words_per_chunk": 0.013721185510428101,
+          "pre_speech_hallucination_rate": 0.0072992700729927005,
+          "pre_onset_hallucination_rate": 0.0,
+          "edit_help_rate_incl_neutral": 0.3838383838383838,
+          "non_frontier_edits": 193,
+          "non_frontier_edits_helped": 76,
+          "non_frontier_edits_hurt": 39,
+          "non_frontier_edits_neutral": 78,
+          "non_frontier_edit_frac": 0.9747474747474747,
+          "non_frontier_edit_help_rate": 0.6608695652173913,
+          "non_frontier_edit_help_rate_incl_neutral": 0.39378238341968913,
+          "aligned_complete_word_recall": 0.8084711701963209,
+          "hyst_proposals": 137,
+          "hyst_accepted": 122,
+          "hyst_rejected": 15,
+          "hyst_accept_rate": 0.8905109489051095
+        },
+        "confla3_075_w4_hyst015": {
+          "n_trials": 440,
+          "ref_words": 2751,
+          "wer": 0.16866593965830606,
+          "capped_wer_mean": 0.17542031572111785,
+          "catastrophic_trial_rate": 0.013636363636363636,
+          "cer": 0.11777857915614857,
+          "append_only_wer": null,
+          "net_gain_vs_append_pp": null,
+          "rescues_vs_append": null,
+          "regressions_vs_append": null,
+          "pre_flush_commit_frac": 0.22828062522719011,
+          "pre_flush_commit_prefix_wer": 0.022292993630573247,
+          "normalized_erasure_ref": 0.14103962195565248,
+          "normalized_erasure_hyp": 0.14103962195565248,
+          "word_revision_rate": 0.12360624402676011,
+          "n_edit_events": 184,
+          "edits_helped": 67,
+          "edits_hurt": 40,
+          "edits_neutral": 77,
+          "edit_help_rate": 0.6261682242990654,
+          "edit_words_back": {
+            "n": 184,
+            "mean": 2.108695652173913,
+            "p50": 2.0,
+            "p90": 4.0
+          },
+          "edit_age_ms": {
+            "n": 184,
+            "mean": 1696.8478260869565,
+            "p50": 1280.0,
+            "p90": 2854.0000000000073
+          },
+          "edit_within_2_words_frac": 0.6304347826086957,
+          "edit_within_4_words_frac": 0.9945652173913043,
+          "stabilized_upl_neural_all_ms": {
+            "n": 2295,
+            "mean": 1157.054466230937,
+            "p50": 880.0,
+            "p90": 2151.999999999998
+          },
+          "stabilized_upl_neural_nonfinal_ms": {
+            "n": 1947,
+            "mean": 1236.8977914740626,
+            "p50": 1020.0,
+            "p90": 2380.0
+          },
+          "stabilized_upl_neural_final_ms": {
+            "n": 348,
+            "mean": 710.3448275862069,
+            "p50": 680.0,
+            "p90": 1000.0
+          },
+          "stabilized_upl_mic_cal_nonfinal_ms": null,
+          "commit_upl_neural_all_ms": {
+            "n": 2295,
+            "mean": 2701.6383442265796,
+            "p50": 2800.0,
+            "p90": 4020.0
+          },
+          "commit_upl_neural_nonfinal_ms": {
+            "n": 1947,
+            "mean": 3045.2388289676423,
+            "p50": 2960.0,
+            "p90": 4260.0
+          },
+          "commit_upl_neural_final_ms": {
+            "n": 348,
+            "mean": 779.2528735632184,
+            "p50": 720.0,
+            "p90": 1186.0000000000002
+          },
+          "commit_upl_mic_cal_nonfinal_ms": null,
+          "mic_lead_ms_used": null,
+          "premature_stab_rate": 0.00043572984749455336,
+          "premature_comm_rate": 0.0,
+          "laal_stab_speech_span_ms": {
+            "n": 440,
+            "mean": 1733.7155195888483,
+            "p50": 1440.9523809523807,
+            "p90": 2584.000000000001
+          },
+          "laal_comm_speech_span_ms": {
+            "n": 440,
+            "mean": 4188.884548458078,
+            "p50": 3780.47619047619,
+            "p90": 5900.0
+          },
+          "overgen_chunk_rate": 0.0060373216245883645,
+          "mean_extra_words_per_chunk": 0.0060373216245883645,
+          "pre_speech_hallucination_rate": 0.0072992700729927005,
+          "pre_onset_hallucination_rate": 0.0,
+          "edit_help_rate_incl_neutral": 0.3641304347826087,
+          "non_frontier_edits": 180,
+          "non_frontier_edits_helped": 66,
+          "non_frontier_edits_hurt": 39,
+          "non_frontier_edits_neutral": 75,
+          "non_frontier_edit_frac": 0.9782608695652174,
+          "non_frontier_edit_help_rate": 0.6285714285714286,
+          "non_frontier_edit_help_rate_incl_neutral": 0.36666666666666664,
+          "aligned_complete_word_recall": 0.7293244705518628,
+          "hyst_proposals": 128,
+          "hyst_accepted": 117,
+          "hyst_rejected": 11,
+          "hyst_accept_rate": 0.9140625
+        }
+      }
+    },
+    "640": {
+      "timing": {
+        "wall_s": 29.414298043120652,
+        "encode_s": 3.7375600300729275,
+        "decode_s": 25.332559554837644,
+        "hyst_score_s": 0.3689432409591973,
+        "total_chunk_calls": 4333,
+        "total_decoder_calls": 9232,
+        "total_hyst_score_pairs": 540,
+        "mean_encode_ms_per_chunk": 0.8625802054172461,
+        "mean_decode_ms_per_call": 2.7439947524737485,
+        "no_speech_prob_pre_speech_mean": 0.9550536794917573,
+        "no_speech_prob_in_speech_mean": 0.11582206195558353,
+        "no_speech_prob_auroc": 0.9443314262218179,
+        "n_pre_speech_chunks": 243,
+        "n_in_speech_chunks": 3623
+      },
+      "policies": {
+        "unconstrained": {
+          "n_trials": 440,
+          "ref_words": 2751,
+          "wer": 0.16902944383860413,
+          "capped_wer_mean": 0.175908066606596,
+          "catastrophic_trial_rate": 0.013636363636363636,
+          "cer": 0.11806707536963577,
+          "append_only_wer": null,
+          "net_gain_vs_append_pp": null,
+          "rescues_vs_append": null,
+          "regressions_vs_append": null,
+          "pre_flush_commit_frac": 0.0,
+          "pre_flush_commit_prefix_wer": null,
+          "normalized_erasure_ref": 0.2991639403853144,
+          "normalized_erasure_hyp": 0.2997086671522214,
+          "word_revision_rate": 0.23059680582796302,
+          "n_edit_events": 342,
+          "edits_helped": 112,
+          "edits_hurt": 74,
+          "edits_neutral": 156,
+          "edit_help_rate": 0.6021505376344086,
+          "edit_words_back": {
+            "n": 342,
+            "mean": 2.4064327485380117,
+            "p50": 2.0,
+            "p90": 5.0
+          },
+          "edit_age_ms": {
+            "n": 342,
+            "mean": 1183.3333333333333,
+            "p50": 640.0,
+            "p90": 2560.0
+          },
+          "edit_within_2_words_frac": 0.6345029239766082,
+          "edit_within_4_words_frac": 0.8713450292397661,
+          "stabilized_upl_neural_all_ms": {
+            "n": 2292,
+            "mean": 766.6666666666666,
+            "p50": 560.0,
+            "p90": 1258.0000000000018
+          },
+          "stabilized_upl_neural_nonfinal_ms": {
+            "n": 1943,
+            "mean": 793.8960370560989,
+            "p50": 560.0,
+            "p90": 1475.999999999999
+          },
+          "stabilized_upl_neural_final_ms": {
+            "n": 349,
+            "mean": 615.0716332378223,
+            "p50": 600.0,
+            "p90": 880.0
+          },
+          "stabilized_upl_mic_cal_nonfinal_ms": null,
+          "commit_upl_neural_all_ms": {
+            "n": 2292,
+            "mean": 3180.584642233857,
+            "p50": 2890.0,
+            "p90": 5800.0
+          },
+          "commit_upl_neural_nonfinal_ms": {
+            "n": 1943,
+            "mean": 3611.5182707153886,
+            "p50": 3280.0,
+            "p90": 6020.0
+          },
+          "commit_upl_neural_final_ms": {
+            "n": 349,
+            "mean": 781.432664756447,
+            "p50": 720.0,
+            "p90": 1183.9999999999998
+          },
+          "commit_upl_mic_cal_nonfinal_ms": null,
+          "mic_lead_ms_used": null,
+          "premature_stab_rate": 0.0013089005235602095,
+          "premature_comm_rate": 0.0,
+          "laal_stab_speech_span_ms": {
+            "n": 440,
+            "mean": 1436.0469001141462,
+            "p50": 1100.0,
+            "p90": 2242.0000000000005
+          },
+          "laal_comm_speech_span_ms": {
+            "n": 440,
+            "mean": 5336.909090909091,
+            "p50": 5030.0,
+            "p90": 7442.0
+          },
+          "overgen_chunk_rate": 0.01215726849456803,
+          "mean_extra_words_per_chunk": 0.013450594930160372,
+          "pre_speech_hallucination_rate": 0.005110732538330494,
+          "pre_onset_hallucination_rate": 0.0,
+          "edit_help_rate_incl_neutral": 0.32748538011695905,
+          "non_frontier_edits": 334,
+          "non_frontier_edits_helped": 111,
+          "non_frontier_edits_hurt": 73,
+          "non_frontier_edits_neutral": 150,
+          "non_frontier_edit_frac": 0.9766081871345029,
+          "non_frontier_edit_help_rate": 0.6032608695652174,
+          "non_frontier_edit_help_rate_incl_neutral": 0.3323353293413174,
+          "aligned_complete_word_recall": 0.8079659706109822,
+          "hyst_proposals": 0,
+          "hyst_accepted": 0,
+          "hyst_rejected": 0,
+          "hyst_accept_rate": null
+        },
+        "la3": {
+          "n_trials": 440,
+          "ref_words": 2751,
+          "wer": 0.16939294801890223,
+          "capped_wer_mean": 0.17614099655543505,
+          "catastrophic_trial_rate": 0.015909090909090907,
+          "cer": 0.11741795888928958,
+          "append_only_wer": null,
+          "net_gain_vs_append_pp": null,
+          "rescues_vs_append": null,
+          "regressions_vs_append": null,
+          "pre_flush_commit_frac": 0.6703017084696474,
+          "pre_flush_commit_prefix_wer": 0.1480477223427332,
+          "normalized_erasure_ref": 0.15376226826608505,
+          "normalized_erasure_hyp": 0.15337200870195794,
+          "word_revision_rate": 0.13297705124174788,
+          "n_edit_events": 257,
+          "edits_helped": 84,
+          "edits_hurt": 45,
+          "edits_neutral": 128,
+          "edit_help_rate": 0.6511627906976745,
+          "edit_words_back": {
+            "n": 257,
+            "mean": 1.6459143968871595,
+            "p50": 1.0,
+            "p90": 3.0
+          },
+          "edit_age_ms": {
+            "n": 257,
+            "mean": 780.5447470817121,
+            "p50": 640.0,
+            "p90": 1280.0
+          },
+          "edit_within_2_words_frac": 0.8443579766536965,
+          "edit_within_4_words_frac": 0.9766536964980544,
+          "stabilized_upl_neural_all_ms": {
+            "n": 2294,
+            "mean": 583.0950305143854,
+            "p50": 560.0,
+            "p90": 880.0
+          },
+          "stabilized_upl_neural_nonfinal_ms": {
+            "n": 1945,
+            "mean": 579.0848329048844,
+            "p50": 480.0,
+            "p90": 880.0
+          },
+          "stabilized_upl_neural_final_ms": {
+            "n": 349,
+            "mean": 605.4441260744985,
+            "p50": 580.0,
+            "p90": 880.0
+          },
+          "stabilized_upl_mic_cal_nonfinal_ms": null,
+          "commit_upl_neural_all_ms": {
+            "n": 2294,
+            "mean": 1634.2458587619878,
+            "p50": 1680.0,
+            "p90": 2080.0
+          },
+          "commit_upl_neural_nonfinal_ms": {
+            "n": 1945,
+            "mean": 1787.012853470437,
+            "p50": 1760.0,
+            "p90": 2080.0
+          },
+          "commit_upl_neural_final_ms": {
+            "n": 349,
+            "mean": 782.8653295128939,
+            "p50": 720.0,
+            "p90": 1183.9999999999998
+          },
+          "commit_upl_mic_cal_nonfinal_ms": null,
+          "mic_lead_ms_used": null,
+          "premature_stab_rate": 0.0013077593722755014,
+          "premature_comm_rate": 0.0,
+          "laal_stab_speech_span_ms": {
+            "n": 440,
+            "mean": 1203.7316286431926,
+            "p50": 1060.0,
+            "p90": 1644.6000000000004
+          },
+          "laal_comm_speech_span_ms": {
+            "n": 440,
+            "mean": 2389.417687385401,
+            "p50": 2279.0476190476193,
+            "p90": 2814.2181818181816
+          },
+          "overgen_chunk_rate": 0.01577858251422659,
+          "mean_extra_words_per_chunk": 0.0173305742369374,
+          "pre_speech_hallucination_rate": 0.005110732538330494,
+          "pre_onset_hallucination_rate": 0.0,
+          "edit_help_rate_incl_neutral": 0.32684824902723736,
+          "non_frontier_edits": 247,
+          "non_frontier_edits_helped": 84,
+          "non_frontier_edits_hurt": 44,
+          "non_frontier_edits_neutral": 119,
+          "non_frontier_edit_frac": 0.9610894941634242,
+          "non_frontier_edit_help_rate": 0.65625,
+          "non_frontier_edit_help_rate_incl_neutral": 0.340080971659919,
+          "aligned_complete_word_recall": 0.8060324825986079,
+          "hyst_proposals": 0,
+          "hyst_accepted": 0,
+          "hyst_rejected": 0,
+          "hyst_accept_rate": null
+        },
+        "confla3_075_hyst015": {
+          "n_trials": 440,
+          "ref_words": 2751,
+          "wer": 0.16866593965830606,
+          "capped_wer_mean": 0.17566824960541538,
+          "catastrophic_trial_rate": 0.013636363636363636,
+          "cer": 0.11777857915614857,
+          "append_only_wer": null,
+          "net_gain_vs_append_pp": null,
+          "rescues_vs_append": null,
+          "regressions_vs_append": null,
+          "pre_flush_commit_frac": 0.366412213740458,
+          "pre_flush_commit_prefix_wer": 0.028769841269841268,
+          "normalized_erasure_ref": 0.2420937840785169,
+          "normalized_erasure_hyp": 0.24226991633321207,
+          "word_revision_rate": 0.19502196193265006,
+          "n_edit_events": 286,
+          "edits_helped": 104,
+          "edits_hurt": 61,
+          "edits_neutral": 121,
+          "edit_help_rate": 0.6303030303030303,
+          "edit_words_back": {
+            "n": 286,
+            "mean": 2.3286713286713288,
+            "p50": 2.0,
+            "p90": 5.0
+          },
+          "edit_age_ms": {
+            "n": 286,
+            "mean": 1368.4615384615386,
+            "p50": 650.0,
+            "p90": 2560.0
+          },
+          "edit_within_2_words_frac": 0.6713286713286714,
+          "edit_within_4_words_frac": 0.8846153846153846,
+          "stabilized_upl_neural_all_ms": {
+            "n": 2295,
+            "mean": 773.2549019607843,
+            "p50": 560.0,
+            "p90": 1280.0
+          },
+          "stabilized_upl_neural_nonfinal_ms": {
+            "n": 1947,
+            "mean": 801.1299435028249,
+            "p50": 560.0,
+            "p90": 1580.0
+          },
+          "stabilized_upl_neural_final_ms": {
+            "n": 348,
+            "mean": 617.2988505747127,
+            "p50": 580.0,
+            "p90": 880.0
+          },
+          "stabilized_upl_mic_cal_nonfinal_ms": null,
+          "commit_upl_neural_all_ms": {
+            "n": 2295,
+            "mean": 2141.202614379085,
+            "p50": 1760.0,
+            "p90": 3871.999999999998
+          },
+          "commit_upl_neural_nonfinal_ms": {
+            "n": 1947,
+            "mean": 2384.632768361582,
+            "p50": 1860.0,
+            "p90": 4120.0
+          },
+          "commit_upl_neural_final_ms": {
+            "n": 348,
+            "mean": 779.2528735632184,
+            "p50": 720.0,
+            "p90": 1186.0000000000002
+          },
+          "commit_upl_mic_cal_nonfinal_ms": null,
+          "mic_lead_ms_used": null,
+          "premature_stab_rate": 0.0008714596949891067,
+          "premature_comm_rate": 0.0,
+          "laal_stab_speech_span_ms": {
+            "n": 440,
+            "mean": 1399.769746838129,
+            "p50": 1098.0,
+            "p90": 2243.333333333334
+          },
+          "laal_comm_speech_span_ms": {
+            "n": 440,
+            "mean": 3223.849719071778,
+            "p50": 2580.0,
+            "p90": 5662.0
+          },
+          "overgen_chunk_rate": 0.01215726849456803,
+          "mean_extra_words_per_chunk": 0.013450594930160372,
+          "pre_speech_hallucination_rate": 0.005110732538330494,
+          "pre_onset_hallucination_rate": 0.0,
+          "edit_help_rate_incl_neutral": 0.36363636363636365,
+          "non_frontier_edits": 279,
+          "non_frontier_edits_helped": 104,
+          "non_frontier_edits_hurt": 60,
+          "non_frontier_edits_neutral": 115,
+          "non_frontier_edit_frac": 0.9755244755244755,
+          "non_frontier_edit_help_rate": 0.6341463414634146,
+          "non_frontier_edit_help_rate_incl_neutral": 0.3727598566308244,
+          "aligned_complete_word_recall": 0.8075792730085073,
+          "hyst_proposals": 283,
+          "hyst_accepted": 202,
+          "hyst_rejected": 81,
+          "hyst_accept_rate": 0.7137809187279152
+        },
+        "confla3_075_w4_hyst015": {
+          "n_trials": 440,
+          "ref_words": 2751,
+          "wer": 0.16866593965830606,
+          "capped_wer_mean": 0.17566824960541538,
+          "catastrophic_trial_rate": 0.013636363636363636,
+          "cer": 0.11777857915614857,
+          "append_only_wer": null,
+          "net_gain_vs_append_pp": null,
+          "rescues_vs_append": null,
+          "regressions_vs_append": null,
+          "pre_flush_commit_frac": 0.366412213740458,
+          "pre_flush_commit_prefix_wer": 0.028769841269841268,
+          "normalized_erasure_ref": 0.1875681570338059,
+          "normalized_erasure_hyp": 0.18770461986176792,
+          "word_revision_rate": 0.15803981623277183,
+          "n_edit_events": 260,
+          "edits_helped": 96,
+          "edits_hurt": 60,
+          "edits_neutral": 104,
+          "edit_help_rate": 0.6153846153846154,
+          "edit_words_back": {
+            "n": 260,
+            "mean": 1.9846153846153847,
+            "p50": 2.0,
+            "p90": 4.0
+          },
+          "edit_age_ms": {
+            "n": 260,
+            "mean": 1384.923076923077,
+            "p50": 830.0,
+            "p90": 2560.0
+          },
+          "edit_within_2_words_frac": 0.6961538461538461,
+          "edit_within_4_words_frac": 0.9961538461538462,
+          "stabilized_upl_neural_all_ms": {
+            "n": 2295,
+            "mean": 915.9738562091503,
+            "p50": 560.0,
+            "p90": 2000.0
+          },
+          "stabilized_upl_neural_nonfinal_ms": {
+            "n": 1947,
+            "mean": 961.3867488443759,
+            "p50": 560.0,
+            "p90": 2288.000000000002
+          },
+          "stabilized_upl_neural_final_ms": {
+            "n": 348,
+            "mean": 661.8965517241379,
+            "p50": 640.0,
+            "p90": 960.0
+          },
+          "stabilized_upl_mic_cal_nonfinal_ms": null,
+          "commit_upl_neural_all_ms": {
+            "n": 2295,
+            "mean": 2141.202614379085,
+            "p50": 1760.0,
+            "p90": 3871.999999999998
+          },
+          "commit_upl_neural_nonfinal_ms": {
+            "n": 1947,
+            "mean": 2384.632768361582,
+            "p50": 1860.0,
+            "p90": 4120.0
+          },
+          "commit_upl_neural_final_ms": {
+            "n": 348,
+            "mean": 779.2528735632184,
+            "p50": 720.0,
+            "p90": 1186.0000000000002
+          },
+          "commit_upl_mic_cal_nonfinal_ms": null,
+          "mic_lead_ms_used": null,
+          "premature_stab_rate": 0.0008714596949891067,
+          "premature_comm_rate": 0.0,
+          "laal_stab_speech_span_ms": {
+            "n": 440,
+            "mean": 1470.9025155993738,
+            "p50": 1152.6190476190477,
+            "p90": 2320.666666666667
+          },
+          "laal_comm_speech_span_ms": {
+            "n": 440,
+            "mean": 3223.849719071778,
+            "p50": 2580.0,
+            "p90": 5662.0
+          },
+          "overgen_chunk_rate": 0.005173305742369374,
+          "mean_extra_words_per_chunk": 0.005173305742369374,
+          "pre_speech_hallucination_rate": 0.005110732538330494,
+          "pre_onset_hallucination_rate": 0.0,
+          "edit_help_rate_incl_neutral": 0.36923076923076925,
+          "non_frontier_edits": 255,
+          "non_frontier_edits_helped": 95,
+          "non_frontier_edits_hurt": 59,
+          "non_frontier_edits_neutral": 101,
+          "non_frontier_edit_frac": 0.9807692307692307,
+          "non_frontier_edit_help_rate": 0.6168831168831169,
+          "non_frontier_edit_help_rate_incl_neutral": 0.37254901960784315,
+          "aligned_complete_word_recall": 0.7374323279195669,
+          "hyst_proposals": 257,
+          "hyst_accepted": 189,
+          "hyst_rejected": 68,
+          "hyst_accept_rate": 0.7354085603112841
+        }
+      }
+    },
+    "320": {
+      "timing": {
+        "wall_s": 56.961027880199254,
+        "encode_s": 8.00605711247772,
+        "decode_s": 48.32439646683633,
+        "hyst_score_s": 0.7304717553779483,
+        "total_chunk_calls": 8466,
+        "total_decoder_calls": 19944,
+        "total_hyst_score_pairs": 1002,
+        "mean_encode_ms_per_chunk": 0.9456717590925726,
+        "mean_decode_ms_per_call": 2.4230042352003776,
+        "no_speech_prob_pre_speech_mean": 0.9586907064630872,
+        "no_speech_prob_in_speech_mean": 0.11031481759241468,
+        "no_speech_prob_auroc": 0.9490658252091179,
+        "n_pre_speech_chunks": 756,
+        "n_in_speech_chunks": 7216
+      },
+      "policies": {
+        "unconstrained": {
+          "n_trials": 440,
+          "ref_words": 2751,
+          "wer": 0.16866593965830606,
+          "capped_wer_mean": 0.17554649635866212,
+          "catastrophic_trial_rate": 0.013636363636363636,
+          "cer": 0.11712946267580238,
+          "append_only_wer": null,
+          "net_gain_vs_append_pp": null,
+          "rescues_vs_append": null,
+          "regressions_vs_append": null,
+          "pre_flush_commit_frac": 0.0,
+          "pre_flush_commit_prefix_wer": null,
+          "normalized_erasure_ref": 0.4489276626681207,
+          "normalized_erasure_hyp": 0.4495813614852566,
+          "word_revision_rate": 0.31014565544952283,
+          "n_edit_events": 501,
+          "edits_helped": 175,
+          "edits_hurt": 115,
+          "edits_neutral": 211,
+          "edit_help_rate": 0.603448275862069,
+          "edit_words_back": {
+            "n": 501,
+            "mean": 2.465069860279441,
+            "p50": 2.0,
+            "p90": 5.0
+          },
+          "edit_age_ms": {
+            "n": 501,
+            "mean": 899.0818363273453,
+            "p50": 640.0,
+            "p90": 2100.0
+          },
+          "edit_within_2_words_frac": 0.6487025948103793,
+          "edit_within_4_words_frac": 0.8522954091816367,
+          "stabilized_upl_neural_all_ms": {
+            "n": 2293,
+            "mean": 654.4265154819014,
+            "p50": 400.0,
+            "p90": 1296.0000000000036
+          },
+          "stabilized_upl_neural_nonfinal_ms": {
+            "n": 1943,
+            "mean": 675.9444158517756,
+            "p50": 400.0,
+            "p90": 1600.0
+          },
+          "stabilized_upl_neural_final_ms": {
+            "n": 350,
+            "mean": 534.9714285714285,
+            "p50": 560.0,
+            "p90": 762.0000000000005
+          },
+          "stabilized_upl_mic_cal_nonfinal_ms": null,
+          "commit_upl_neural_all_ms": {
+            "n": 2293,
+            "mean": 3177.5054513737464,
+            "p50": 2880.0,
+            "p90": 5800.0
+          },
+          "commit_upl_neural_nonfinal_ms": {
+            "n": 1943,
+            "mean": 3609.4287184765826,
+            "p50": 3280.0,
+            "p90": 6020.0
+          },
+          "commit_upl_neural_final_ms": {
+            "n": 350,
+            "mean": 779.7142857142857,
+            "p50": 720.0,
+            "p90": 1182.0000000000005
+          },
+          "commit_upl_mic_cal_nonfinal_ms": null,
+          "mic_lead_ms_used": null,
+          "premature_stab_rate": 0.002180549498473615,
+          "premature_comm_rate": 0.0,
+          "laal_stab_speech_span_ms": {
+            "n": 440,
+            "mean": 1324.4734587159721,
+            "p50": 966.6666666666666,
+            "p90": 2154.8000000000006
+          },
+          "laal_comm_speech_span_ms": {
+            "n": 440,
+            "mean": 5336.909090909091,
+            "p50": 5030.0,
+            "p90": 7442.0
+          },
+          "overgen_chunk_rate": 0.012794781736076268,
+          "mean_extra_words_per_chunk": 0.013798294029101857,
+          "pre_speech_hallucination_rate": 0.005162241887905605,
+          "pre_onset_hallucination_rate": 0.0,
+          "edit_help_rate_incl_neutral": 0.34930139720558884,
+          "non_frontier_edits": 488,
+          "non_frontier_edits_helped": 173,
+          "non_frontier_edits_hurt": 114,
+          "non_frontier_edits_neutral": 201,
+          "non_frontier_edit_frac": 0.9740518962075848,
+          "non_frontier_edit_help_rate": 0.6027874564459931,
+          "non_frontier_edit_help_rate_incl_neutral": 0.35450819672131145,
+          "aligned_complete_word_recall": 0.8070921985815603,
+          "hyst_proposals": 0,
+          "hyst_accepted": 0,
+          "hyst_rejected": 0,
+          "hyst_accept_rate": null
+        },
+        "la3": {
+          "n_trials": 440,
+          "ref_words": 2751,
+          "wer": 0.1723009814612868,
+          "capped_wer_mean": 0.17988640518720733,
+          "catastrophic_trial_rate": 0.015909090909090907,
+          "cer": 0.11756220699603318,
+          "append_only_wer": null,
+          "net_gain_vs_append_pp": null,
+          "rescues_vs_append": null,
+          "regressions_vs_append": null,
+          "pre_flush_commit_frac": 0.7840785169029444,
+          "pre_flush_commit_prefix_wer": 0.15577190542420027,
+          "normalized_erasure_ref": 0.1515812431842966,
+          "normalized_erasure_hyp": 0.1514161220043573,
+          "word_revision_rate": 0.1315042573320719,
+          "n_edit_events": 322,
+          "edits_helped": 109,
+          "edits_hurt": 60,
+          "edits_neutral": 153,
+          "edit_help_rate": 0.6449704142011834,
+          "edit_words_back": {
+            "n": 322,
+            "mean": 1.295031055900621,
+            "p50": 1.0,
+            "p90": 2.0
+          },
+          "edit_age_ms": {
+            "n": 322,
+            "mean": 504.6583850931677,
+            "p50": 320.0,
+            "p90": 960.0
+          },
+          "edit_within_2_words_frac": 0.9472049689440993,
+          "edit_within_4_words_frac": 0.9906832298136646,
+          "stabilized_upl_neural_all_ms": {
+            "n": 2285,
+            "mean": 397.75054704595186,
+            "p50": 320.0,
+            "p90": 640.0
+          },
+          "stabilized_upl_neural_nonfinal_ms": {
+            "n": 1937,
+            "mean": 376.1796592669076,
+            "p50": 320.0,
+            "p90": 560.0
+          },
+          "stabilized_upl_neural_final_ms": {
+            "n": 348,
+            "mean": 517.816091954023,
+            "p50": 540.0,
+            "p90": 720.0
+          },
+          "stabilized_upl_mic_cal_nonfinal_ms": null,
+          "commit_upl_neural_all_ms": {
+            "n": 2285,
+            "mean": 1133.9868708971553,
+            "p50": 1040.0,
+            "p90": 1600.0
+          },
+          "commit_upl_neural_nonfinal_ms": {
+            "n": 1937,
+            "mean": 1197.2225090345896,
+            "p50": 1120.0,
+            "p90": 1680.0
+          },
+          "commit_upl_neural_final_ms": {
+            "n": 348,
+            "mean": 782.0114942528736,
+            "p50": 720.0,
+            "p90": 1186.0000000000002
+          },
+          "commit_upl_mic_cal_nonfinal_ms": null,
+          "mic_lead_ms_used": null,
+          "premature_stab_rate": 0.00262582056892779,
+          "premature_comm_rate": 0.0,
+          "laal_stab_speech_span_ms": {
+            "n": 440,
+            "mean": 1019.3637164380481,
+            "p50": 912.6666666666667,
+            "p90": 1343.3333333333335
+          },
+          "laal_comm_speech_span_ms": {
+            "n": 440,
+            "mean": 1768.7454008335692,
+            "p50": 1648.452380952381,
+            "p90": 2196.133333333333
+          },
+          "overgen_chunk_rate": 0.016432513798294027,
+          "mean_extra_words_per_chunk": 0.017561465127947817,
+          "pre_speech_hallucination_rate": 0.005162241887905605,
+          "pre_onset_hallucination_rate": 0.0,
+          "edit_help_rate_incl_neutral": 0.3385093167701863,
+          "non_frontier_edits": 310,
+          "non_frontier_edits_helped": 108,
+          "non_frontier_edits_hurt": 59,
+          "non_frontier_edits_neutral": 143,
+          "non_frontier_edit_frac": 0.9627329192546584,
+          "non_frontier_edit_help_rate": 0.6467065868263473,
+          "non_frontier_edit_help_rate_incl_neutral": 0.34838709677419355,
+          "aligned_complete_word_recall": 0.8052520605712095,
+          "hyst_proposals": 0,
+          "hyst_accepted": 0,
+          "hyst_rejected": 0,
+          "hyst_accept_rate": null
+        },
+        "confla3_075_hyst015": {
+          "n_trials": 440,
+          "ref_words": 2751,
+          "wer": 0.16866593965830606,
+          "capped_wer_mean": 0.17566824960541538,
+          "catastrophic_trial_rate": 0.013636363636363636,
+          "cer": 0.11763433104940497,
+          "append_only_wer": null,
+          "net_gain_vs_append_pp": null,
+          "rescues_vs_append": null,
+          "regressions_vs_append": null,
+          "pre_flush_commit_frac": 0.4020356234096692,
+          "pre_flush_commit_prefix_wer": 0.03164556962025317,
+          "normalized_erasure_ref": 0.291893856779353,
+          "normalized_erasure_hyp": 0.292,
+          "word_revision_rate": 0.2260061919504644,
+          "n_edit_events": 358,
+          "edits_helped": 132,
+          "edits_hurt": 75,
+          "edits_neutral": 151,
+          "edit_help_rate": 0.6376811594202898,
+          "edit_words_back": {
+            "n": 358,
+            "mean": 2.2430167597765363,
+            "p50": 1.0,
+            "p90": 5.0
+          },
+          "edit_age_ms": {
+            "n": 358,
+            "mean": 1185.7541899441342,
+            "p50": 640.0,
+            "p90": 2560.0
+          },
+          "edit_within_2_words_frac": 0.6955307262569832,
+          "edit_within_4_words_frac": 0.8910614525139665,
+          "stabilized_upl_neural_all_ms": {
+            "n": 2295,
+            "mean": 647.2331154684096,
+            "p50": 400.0,
+            "p90": 1271.9999999999982
+          },
+          "stabilized_upl_neural_nonfinal_ms": {
+            "n": 1946,
+            "mean": 665.858170606372,
+            "p50": 400.0,
+            "p90": 1570.0
+          },
+          "stabilized_upl_neural_final_ms": {
+            "n": 349,
+            "mean": 543.3810888252149,
+            "p50": 560.0,
+            "p90": 800.0
+          },
+          "stabilized_upl_mic_cal_nonfinal_ms": null,
+          "commit_upl_neural_all_ms": {
+            "n": 2295,
+            "mean": 1843.7037037037037,
+            "p50": 1200.0,
+            "p90": 3860.0
+          },
+          "commit_upl_neural_nonfinal_ms": {
+            "n": 1946,
+            "mean": 2034.4398766700924,
+            "p50": 1360.0,
+            "p90": 4110.0
+          },
+          "commit_upl_neural_final_ms": {
+            "n": 349,
+            "mean": 780.1719197707737,
+            "p50": 720.0,
+            "p90": 1183.9999999999998
+          },
+          "commit_upl_mic_cal_nonfinal_ms": null,
+          "mic_lead_ms_used": null,
+          "premature_stab_rate": 0.00261437908496732,
+          "premature_comm_rate": 0.0,
+          "laal_stab_speech_span_ms": {
+            "n": 440,
+            "mean": 1267.9054628229765,
+            "p50": 960.0000000000002,
+            "p90": 2024.000000000001
+          },
+          "laal_comm_speech_span_ms": {
+            "n": 440,
+            "mean": 2819.203831625891,
+            "p50": 2063.0,
+            "p90": 5606.000000000002
+          },
+          "overgen_chunk_rate": 0.013171098845960863,
+          "mean_extra_words_per_chunk": 0.014300050175614651,
+          "pre_speech_hallucination_rate": 0.005162241887905605,
+          "pre_onset_hallucination_rate": 0.0,
+          "edit_help_rate_incl_neutral": 0.3687150837988827,
+          "non_frontier_edits": 351,
+          "non_frontier_edits_helped": 131,
+          "non_frontier_edits_hurt": 74,
+          "non_frontier_edits_neutral": 146,
+          "non_frontier_edit_frac": 0.9804469273743017,
+          "non_frontier_edit_help_rate": 0.6390243902439025,
+          "non_frontier_edit_help_rate_incl_neutral": 0.3732193732193732,
+          "aligned_complete_word_recall": 0.807552233084148,
+          "hyst_proposals": 523,
+          "hyst_accepted": 269,
+          "hyst_rejected": 254,
+          "hyst_accept_rate": 0.51434034416826
+        },
+        "confla3_075_w4_hyst015": {
+          "n_trials": 440,
+          "ref_words": 2751,
+          "wer": 0.16866593965830606,
+          "capped_wer_mean": 0.17566824960541538,
+          "catastrophic_trial_rate": 0.013636363636363636,
+          "cer": 0.11763433104940497,
+          "append_only_wer": null,
+          "net_gain_vs_append_pp": null,
+          "rescues_vs_append": null,
+          "regressions_vs_append": null,
+          "pre_flush_commit_frac": 0.4020356234096692,
+          "pre_flush_commit_prefix_wer": 0.03164556962025317,
+          "normalized_erasure_ref": 0.22973464194838242,
+          "normalized_erasure_hyp": 0.2298181818181818,
+          "word_revision_rate": 0.1868716735659373,
+          "n_edit_events": 326,
+          "edits_helped": 120,
+          "edits_hurt": 71,
+          "edits_neutral": 135,
+          "edit_help_rate": 0.6282722513089005,
+          "edit_words_back": {
+            "n": 326,
+            "mean": 1.9386503067484662,
+            "p50": 1.0,
+            "p90": 4.0
+          },
+          "edit_age_ms": {
+            "n": 326,
+            "mean": 1205.7055214723925,
+            "p50": 640.0,
+            "p90": 2560.0
+          },
+          "edit_within_2_words_frac": 0.7177914110429447,
+          "edit_within_4_words_frac": 0.9969325153374233,
+          "stabilized_upl_neural_all_ms": {
+            "n": 2295,
+            "mean": 800.5228758169935,
+            "p50": 400.0,
+            "p90": 2051.999999999998
+          },
+          "stabilized_upl_neural_nonfinal_ms": {
+            "n": 1946,
+            "mean": 835.4676258992806,
+            "p50": 400.0,
+            "p90": 2320.0
+          },
+          "stabilized_upl_neural_final_ms": {
+            "n": 349,
+            "mean": 605.6733524355301,
+            "p50": 560.0,
+            "p90": 900.0
+          },
+          "stabilized_upl_mic_cal_nonfinal_ms": null,
+          "commit_upl_neural_all_ms": {
+            "n": 2295,
+            "mean": 1843.7037037037037,
+            "p50": 1200.0,
+            "p90": 3860.0
+          },
+          "commit_upl_neural_nonfinal_ms": {
+            "n": 1946,
+            "mean": 2034.4398766700924,
+            "p50": 1360.0,
+            "p90": 4110.0
+          },
+          "commit_upl_neural_final_ms": {
+            "n": 349,
+            "mean": 780.1719197707737,
+            "p50": 720.0,
+            "p90": 1183.9999999999998
+          },
+          "commit_upl_mic_cal_nonfinal_ms": null,
+          "mic_lead_ms_used": null,
+          "premature_stab_rate": 0.002178649237472767,
+          "premature_comm_rate": 0.0,
+          "laal_stab_speech_span_ms": {
+            "n": 440,
+            "mean": 1341.9714828694775,
+            "p50": 1010.1190476190477,
+            "p90": 2239.428571428572
+          },
+          "laal_comm_speech_span_ms": {
+            "n": 440,
+            "mean": 2819.203831625891,
+            "p50": 2063.0,
+            "p90": 5606.000000000002
+          },
+          "overgen_chunk_rate": 0.005393878575012544,
+          "mean_extra_words_per_chunk": 0.005393878575012544,
+          "pre_speech_hallucination_rate": 0.005162241887905605,
+          "pre_onset_hallucination_rate": 0.0,
+          "edit_help_rate_incl_neutral": 0.36809815950920244,
+          "non_frontier_edits": 322,
+          "non_frontier_edits_helped": 120,
+          "non_frontier_edits_hurt": 70,
+          "non_frontier_edits_neutral": 132,
+          "non_frontier_edit_frac": 0.9877300613496932,
+          "non_frontier_edit_help_rate": 0.631578947368421,
+          "non_frontier_edit_help_rate_incl_neutral": 0.37267080745341613,
+          "aligned_complete_word_recall": 0.7378570059421123,
+          "hyst_proposals": 479,
+          "hyst_accepted": 254,
+          "hyst_rejected": 225,
+          "hyst_accept_rate": 0.5302713987473904
+        }
+      }
+    }
+  },
+  "kill_gates": {
+    "gate1_pilot": {
+      "criteria": {
+        "overgen_chunk_rate_max": 0.1,
+        "pre_speech_hallucination_rate_max": 0.05
+      },
+      "by_chunk": {
+        "1280": {
+          "overgen_chunk_rate": 0.012623490669593854,
+          "overgen_pass": true,
+          "pre_speech_hallucination_rate": 0.0,
+          "pre_speech_pass": true,
+          "aligned_complete_word_recall": 0.808625753594064,
+          "pass_stop_control": true
+        },
+        "640": {
+          "overgen_chunk_rate": 0.01215726849456803,
+          "overgen_pass": true,
+          "pre_speech_hallucination_rate": 0.0,
+          "pre_speech_pass": true,
+          "aligned_complete_word_recall": 0.8079659706109822,
+          "pass_stop_control": true
+        },
+        "320": {
+          "overgen_chunk_rate": 0.012794781736076268,
+          "overgen_pass": true,
+          "pre_speech_hallucination_rate": 0.0,
+          "pre_speech_pass": true,
+          "aligned_complete_word_recall": 0.8070921985815603,
+          "pass_stop_control": true
+        }
+      },
+      "pass_gate": true
+    },
+    "gate1_full": {
+      "criteria": {
+        "offline_wer_max": 0.095,
+        "pre_speech_hallucination_rate_lt": 0.02,
+        "requires_trial_start": true,
+        "requires_single_policy_across_chunks": true,
+        "primary_policy": "confla3_075_hyst015",
+        "chunks": {
+          "1280": {
+            "wer_max": 0.077,
+            "commit_lag_p50_max_ms": 2620.0,
+            "ne_ref_max": 0.94
+          },
+          "640": {
+            "wer_max": 0.095,
+            "commit_lag_p50_max_ms": 1360.0,
+            "ne_ref_max": 1.76
+          },
+          "320": {
+            "wer_max": 0.19,
+            "commit_lag_p50_max_ms": 1060.0,
+            "ne_ref_max": 3.08
+          }
+        }
+      },
+      "start_at_speech_onset": false,
+      "offline_wer": 0.17702653580516176,
+      "offline_wer_pass": false,
+      "primary_policy": "confla3_075_hyst015",
+      "primary_policy_pass": false,
+      "common_passing_policies": [],
+      "by_chunk": {
+        "1280": {
+          "evaluated": true,
+          "targets": {
+            "wer_max": 0.077,
+            "commit_lag_p50_max_ms": 2620.0,
+            "ne_ref_max": 0.94
+          },
+          "passing_policies": [],
+          "primary_policy_pass": false,
+          "pass_chunk": false,
+          "policies": {
+            "unconstrained": {
+              "wer": 0.1697564521992003,
+              "wer_pass": false,
+              "commit_lag_p50_ms": 3280.0,
+              "lag_pass": false,
+              "ne_ref": 0.18938567793529626,
+              "ne_pass": true,
+              "pre_speech": 0.0,
+              "pre_speech_pass": true,
+              "pass_policy": false
+            },
+            "la3": {
+              "wer": 0.16648491457651762,
+              "wer_pass": false,
+              "commit_lag_p50_ms": 2920.0,
+              "lag_pass": false,
+              "ne_ref": 0.1395856052344602,
+              "ne_pass": true,
+              "pre_speech": 0.0,
+              "pre_speech_pass": true,
+              "pass_policy": false
+            },
+            "confla3_075_hyst015": {
+              "wer": 0.16866593965830606,
+              "wer_pass": false,
+              "commit_lag_p50_ms": 2960.0,
+              "lag_pass": false,
+              "ne_ref": 0.17702653580516176,
+              "ne_pass": true,
+              "pre_speech": 0.0,
+              "pre_speech_pass": true,
+              "pass_policy": false
+            },
+            "confla3_075_w4_hyst015": {
+              "wer": 0.16866593965830606,
+              "wer_pass": false,
+              "commit_lag_p50_ms": 2960.0,
+              "lag_pass": false,
+              "ne_ref": 0.14103962195565248,
+              "ne_pass": true,
+              "pre_speech": 0.0,
+              "pre_speech_pass": true,
+              "pass_policy": false
+            }
+          }
+        },
+        "640": {
+          "evaluated": true,
+          "targets": {
+            "wer_max": 0.095,
+            "commit_lag_p50_max_ms": 1360.0,
+            "ne_ref_max": 1.76
+          },
+          "passing_policies": [],
+          "primary_policy_pass": false,
+          "pass_chunk": false,
+          "policies": {
+            "unconstrained": {
+              "wer": 0.16902944383860413,
+              "wer_pass": false,
+              "commit_lag_p50_ms": 3280.0,
+              "lag_pass": false,
+              "ne_ref": 0.2991639403853144,
+              "ne_pass": true,
+              "pre_speech": 0.0,
+              "pre_speech_pass": true,
+              "pass_policy": false
+            },
+            "la3": {
+              "wer": 0.16939294801890223,
+              "wer_pass": false,
+              "commit_lag_p50_ms": 1760.0,
+              "lag_pass": false,
+              "ne_ref": 0.15376226826608505,
+              "ne_pass": true,
+              "pre_speech": 0.0,
+              "pre_speech_pass": true,
+              "pass_policy": false
+            },
+            "confla3_075_hyst015": {
+              "wer": 0.16866593965830606,
+              "wer_pass": false,
+              "commit_lag_p50_ms": 1860.0,
+              "lag_pass": false,
+              "ne_ref": 0.2420937840785169,
+              "ne_pass": true,
+              "pre_speech": 0.0,
+              "pre_speech_pass": true,
+              "pass_policy": false
+            },
+            "confla3_075_w4_hyst015": {
+              "wer": 0.16866593965830606,
+              "wer_pass": false,
+              "commit_lag_p50_ms": 1860.0,
+              "lag_pass": false,
+              "ne_ref": 0.1875681570338059,
+              "ne_pass": true,
+              "pre_speech": 0.0,
+              "pre_speech_pass": true,
+              "pass_policy": false
+            }
+          }
+        },
+        "320": {
+          "evaluated": true,
+          "targets": {
+            "wer_max": 0.19,
+            "commit_lag_p50_max_ms": 1060.0,
+            "ne_ref_max": 3.08
+          },
+          "passing_policies": [],
+          "primary_policy_pass": false,
+          "pass_chunk": false,
+          "policies": {
+            "unconstrained": {
+              "wer": 0.16866593965830606,
+              "wer_pass": true,
+              "commit_lag_p50_ms": 3280.0,
+              "lag_pass": false,
+              "ne_ref": 0.4489276626681207,
+              "ne_pass": true,
+              "pre_speech": 0.0,
+              "pre_speech_pass": true,
+              "pass_policy": false
+            },
+            "la3": {
+              "wer": 0.1723009814612868,
+              "wer_pass": true,
+              "commit_lag_p50_ms": 1120.0,
+              "lag_pass": false,
+              "ne_ref": 0.1515812431842966,
+              "ne_pass": true,
+              "pre_speech": 0.0,
+              "pre_speech_pass": true,
+              "pass_policy": false
+            },
+            "confla3_075_hyst015": {
+              "wer": 0.16866593965830606,
+              "wer_pass": true,
+              "commit_lag_p50_ms": 1360.0,
+              "lag_pass": false,
+              "ne_ref": 0.291893856779353,
+              "ne_pass": true,
+              "pre_speech": 0.0,
+              "pre_speech_pass": true,
+              "pass_policy": false
+            },
+            "confla3_075_w4_hyst015": {
+              "wer": 0.16866593965830606,
+              "wer_pass": true,
+              "commit_lag_p50_ms": 1360.0,
+              "lag_pass": false,
+              "ne_ref": 0.22973464194838242,
+              "ne_pass": true,
+              "pre_speech": 0.0,
+              "pre_speech_pass": true,
+              "pass_policy": false
+            }
+          }
+        }
+      },
+      "pass_gate": false
+    },
+    "gate2_headroom": {
+      "criteria": {
+        "headroom_pp_min": 2.0,
+        "non_frontier_edit_help_rate_incl_neutral_gt": 0.5
+      },
+      "by_chunk": {
+        "1280": {
+          "append_only_wer": null,
+          "unconstrained_wer": null,
+          "headroom_pp": null,
+          "headroom_pass": false,
+          "non_frontier_edit_help_rate_incl_neutral": null,
+          "non_frontier_help_pass": false,
+          "pass_chunk": false
+        },
+        "640": {
+          "append_only_wer": null,
+          "unconstrained_wer": null,
+          "headroom_pp": null,
+          "headroom_pass": false,
+          "non_frontier_edit_help_rate_incl_neutral": null,
+          "non_frontier_help_pass": false,
+          "pass_chunk": false
+        },
+        "320": {
+          "append_only_wer": null,
+          "unconstrained_wer": null,
+          "headroom_pp": null,
+          "headroom_pass": false,
+          "non_frontier_edit_help_rate_incl_neutral": null,
+          "non_frontier_help_pass": false,
+          "pass_chunk": false
+        }
+      },
+      "any_chunk_pass": false,
+      "all_chunks_pass": false,
+      "pass_gate": false
+    }
+  },
+  "config": {
+    "causal_overflow_trim": false,
+    "overflow_max_enc_bins": 2556,
+    "overflow_nsp_thresh": 0.95,
+    "overflow_lead_quanta": 6,
+    "beam_size": 3,
+    "beam_len_pen": 0.2,
+    "beam_on_final_only": false,
+    "ctc_beam_weight": 0.0,
+    "bpe_lexicon_penalty": 0.0,
+    "max_source_positions": 2560,
+    "neural_capacity": 2556
+  }
+}

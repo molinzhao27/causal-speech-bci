@@ -1,0 +1,217 @@
+{
+  "checkpoint_sha256": "094602bf19b0b4e2ad6554b201480da2e1f1b689f8eac3429de04dc4863ab107",
+  "cache_sha256": "cba59a4ea0920e55f37dd5c23817cb831f5ffc9dec630b539b9e11b1581052c2",
+  "alignment_sha256": "6ee02fb0cd9704bea59a01bfe302b61644256ed08b47fb79da30926b172a5fbf",
+  "ctc_calibration": {
+    "threshold": 0.9776391983032228,
+    "fpr": 0.0014852220406951222,
+    "sensitivity": 0.7256863590628144,
+    "fixed_threshold": 0.35,
+    "fixed_fpr": 0.6817169166790435,
+    "fixed_sensitivity": 0.7920080494466005,
+    "quiet_windows": 6733,
+    "active_windows": 34785
+  },
+  "validation_days": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15
+  ],
+  "unaligned_validation_days": [],
+  "settings": {
+    "val_only": true,
+    "cache": "/content/paper1_gate1/data/t12_b2t24_cache.h5",
+    "checkpoint_dir": "/content/paper1_gate1/checkpoints/t12_causal_l0_v2b_convft_s42",
+    "alignments": "/content/paper1_gate1/alignments/t12_past15_gru_align",
+    "out": "/content/paper1_gate1/results/conv_t12_v2b/t12_v2b_convft/conv_single",
+    "checkpoint_file": "BEST.pt",
+    "frozen_aligner_ckpt": null,
+    "days": null,
+    "suites": "uncued_single,confidence",
+    "chain_turns": "2,3,5",
+    "inter_turn_pauses_sec": "0.5,2,5,15,60",
+    "pure_silence_sec": 60.0,
+    "midpause_sec": "0,1.5,3,5",
+    "tail_sec": 4.0,
+    "wake_modes": "ctc_gated_decoder",
+    "calibrate_ctc_on_train": true,
+    "policy": "la3",
+    "beam_size": 1,
+    "seed": 42,
+    "all_turn_wake_modes": false,
+    "max_chains": 0,
+    "max_midpause_trials": 0,
+    "max_silence_sessions": 0,
+    "max_trials": 0,
+    "max_tokens": 96,
+    "w_preroll": 144,
+    "ctc_thresh": 0.9776391983032228,
+    "ctc_min_frames": 2,
+    "nsp_wake_thresh": 0.5,
+    "eos_hold_quanta": 5,
+    "false_wake_abort_quanta": 4,
+    "device": "cuda",
+    "flush_bins": 24
+  },
+  "n_selected": 298,
+  "metrics": [
+    {
+      "suite": "uncued_single",
+      "condition": "",
+      "arm": "rolling_controller",
+      "wake_mode": "ctc_gated_decoder",
+      "n": 298,
+      "wer": 0.2452047693105236,
+      "turn_wer": {
+        "1": 0.2524624157594609
+      },
+      "stream_wer": 0.2452047693105236,
+      "stream_turn_wer": {
+        "1": 0.2452047693105236
+      },
+      "expected_turns": 298,
+      "delivered_turns": 293,
+      "missed_turns": 5,
+      "extra_turns": 0,
+      "missed_turn_deletions": 22,
+      "delivered_turn_edits": 487,
+      "reference_words": 1929,
+      "delivered_turn_wer": 0.2524624157594609,
+      "premature_cut_rate": 0.0033783783783783786,
+      "timeout_rate": 0.020134228187919462,
+      "finalize_lag_p50_ms": 2160.0,
+      "finalize_lag_p90_ms": 2640.0
+    },
+    {
+      "suite": "confidence",
+      "condition": "",
+      "arm": "rolling_controller",
+      "wake_mode": "ctc_gated_decoder",
+      "n": 298,
+      "wer": 0.2452047693105236,
+      "turn_wer": {
+        "1": 0.2524624157594609
+      },
+      "stream_wer": 0.2452047693105236,
+      "stream_turn_wer": {
+        "1": 0.2452047693105236
+      },
+      "expected_turns": 298,
+      "delivered_turns": 293,
+      "missed_turns": 5,
+      "extra_turns": 0,
+      "missed_turn_deletions": 22,
+      "delivered_turn_edits": 487,
+      "reference_words": 1929,
+      "delivered_turn_wer": 0.2524624157594609,
+      "n_words": 1936,
+      "errors": 458,
+      "auroc": 0.8618515520206109,
+      "high_accuracy": 0.9292196007259528,
+      "high_error_rate": 0.07078039927404718,
+      "low_accuracy": 0.5443645083932853,
+      "low_error_rate": 0.4556354916067146,
+      "fraction_errors_caught": 0.8296943231441049,
+      "abstention_curve": [
+        {
+          "threshold": 0.4,
+          "retained": 1595,
+          "coverage": 0.8238636363636364,
+          "emitted_word_coverage": 0.8238636363636364,
+          "reference_normalized_coverage": 0.7159149818558839,
+          "accuracy": 0.8658307210031349,
+          "error_rate": 0.1341692789968652
+        },
+        {
+          "threshold": 0.5,
+          "retained": 1480,
+          "coverage": 0.7644628099173554,
+          "emitted_word_coverage": 0.7644628099173554,
+          "reference_normalized_coverage": 0.6827371695178849,
+          "accuracy": 0.8898648648648648,
+          "error_rate": 0.11013513513513513
+        },
+        {
+          "threshold": 0.65,
+          "retained": 1260,
+          "coverage": 0.6508264462809917,
+          "emitted_word_coverage": 0.6508264462809917,
+          "reference_normalized_coverage": 0.5972006220839814,
+          "accuracy": 0.9142857142857143,
+          "error_rate": 0.08571428571428572
+        },
+        {
+          "threshold": 0.75,
+          "retained": 1102,
+          "coverage": 0.5692148760330579,
+          "emitted_word_coverage": 0.5692148760330579,
+          "reference_normalized_coverage": 0.5308449974079834,
+          "accuracy": 0.9292196007259528,
+          "error_rate": 0.07078039927404718
+        },
+        {
+          "threshold": 0.85,
+          "retained": 920,
+          "coverage": 0.47520661157024796,
+          "emitted_word_coverage": 0.47520661157024796,
+          "reference_normalized_coverage": 0.45204769310523585,
+          "accuracy": 0.9478260869565217,
+          "error_rate": 0.05217391304347826
+        }
+      ]
+    },
+    {
+      "suite": "uncued_single",
+      "condition": "",
+      "arm": "cued",
+      "wake_mode": "ctc_gated_decoder",
+      "n": 298,
+      "wer": 0.24883359253499224,
+      "turn_wer": {
+        "1": 0.24883359253499224
+      },
+      "stream_wer": 0.24883359253499224,
+      "stream_turn_wer": {
+        "1": 0.24883359253499224
+      },
+      "expected_turns": 298,
+      "delivered_turns": 298,
+      "missed_turns": 0,
+      "extra_turns": 0,
+      "missed_turn_deletions": 0,
+      "delivered_turn_edits": 480,
+      "reference_words": 1929,
+      "delivered_turn_wer": 0.24883359253499224
+    }
+  ],
+  "pause_sweep_pooled": [],
+  "suite_counts": {
+    "confidence": 298,
+    "uncued_single": 596
+  },
+  "scoring": {
+    "wer": "Word edits divided by reference words, pooled across streams.",
+    "turn_wer": "Delivered-turn edits per reference word in each turn position.",
+    "stream_turn_wer": "Stream alignment partitioned by reference turn. Insertions attach left.",
+    "committed_fwpm": "Surviving words first displayed during guarded silence, per guarded minute.",
+    "displayed_fwpm": "All display arrivals during guarded silence, per guarded minute.",
+    "confidence": "Confidence at first display for surviving words. Reference coverage counts correct retained words per reference word.",
+    "delivered_turn_wer": "Score finalized releases in reference time windows, charging deletions for missing releases and insertions for extra releases.",
+    "endpoint": "First self-endpoint at or after the aligned last word end.",
+    "naive_no_reset": "Sliding 1488-bin input with a persistent decoding policy.",
+    "tail": "Same-day pre-speech segments, with post-speech fallback on days lacking pre-speech donors."
+  }
+}

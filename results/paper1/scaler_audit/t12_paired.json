@@ -1,0 +1,3235 @@
+{
+  "fixed_sample": {
+    "best_sha256": "2e11a955908d040c1bcfd4abe4a97d6f184a737f5d65678e446b70bfcbc549c3",
+    "best_epoch": 149,
+    "device": "mps",
+    "trials": 48,
+    "n_days": 16,
+    "cached_edits": 89,
+    "past_only_edits": 133,
+    "words": 312,
+    "cached_wer_pct": 28.525641025641026,
+    "past_only_wer_pct": 42.62820512820513,
+    "delta_pp": 14.102564102564102,
+    "session_bootstrap_delta_pp_ci95": [
+      7.453416149068323,
+      21.221864951768488
+    ],
+    "n_trials_worse": 23,
+    "n_trials_better": 4,
+    "n_trials_equal": 21,
+    "normalized_hypotheses_changed": 38,
+    "pairs": [
+      {
+        "trial_id": 207,
+        "day": 0,
+        "raw_block": 17,
+        "cached_edits": 5,
+        "past_only_edits": 3,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 328,
+        "day": 0,
+        "raw_block": 17,
+        "cached_edits": 1,
+        "past_only_edits": 4,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 363,
+        "day": 0,
+        "raw_block": 17,
+        "cached_edits": 4,
+        "past_only_edits": 3,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 15,
+        "day": 1,
+        "raw_block": 19,
+        "cached_edits": 2,
+        "past_only_edits": 3,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 30,
+        "day": 1,
+        "raw_block": 19,
+        "cached_edits": 3,
+        "past_only_edits": 4,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 169,
+        "day": 1,
+        "raw_block": 19,
+        "cached_edits": 3,
+        "past_only_edits": 5,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 149,
+        "day": 2,
+        "raw_block": 25,
+        "cached_edits": 2,
+        "past_only_edits": 5,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 365,
+        "day": 2,
+        "raw_block": 25,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 366,
+        "day": 2,
+        "raw_block": 25,
+        "cached_edits": 2,
+        "past_only_edits": 3,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 46,
+        "day": 3,
+        "raw_block": 16,
+        "cached_edits": 5,
+        "past_only_edits": 5,
+        "n_ref_words": 10
+      },
+      {
+        "trial_id": 100,
+        "day": 3,
+        "raw_block": 16,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 268,
+        "day": 3,
+        "raw_block": 16,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 138,
+        "day": 4,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 351,
+        "day": 4,
+        "raw_block": 14,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 431,
+        "day": 4,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 41,
+        "day": 5,
+        "raw_block": 14,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 234,
+        "day": 5,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 10
+      },
+      {
+        "trial_id": 294,
+        "day": 5,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 251,
+        "day": 6,
+        "raw_block": 15,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 373,
+        "day": 6,
+        "raw_block": 15,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 3
+      },
+      {
+        "trial_id": 426,
+        "day": 6,
+        "raw_block": 15,
+        "cached_edits": 4,
+        "past_only_edits": 5,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 137,
+        "day": 7,
+        "raw_block": 13,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 229,
+        "day": 7,
+        "raw_block": 13,
+        "cached_edits": 2,
+        "past_only_edits": 1,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 401,
+        "day": 7,
+        "raw_block": 13,
+        "cached_edits": 3,
+        "past_only_edits": 4,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 228,
+        "day": 8,
+        "raw_block": 13,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 247,
+        "day": 8,
+        "raw_block": 13,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 380,
+        "day": 8,
+        "raw_block": 13,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 3
+      },
+      {
+        "trial_id": 113,
+        "day": 9,
+        "raw_block": 18,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 303,
+        "day": 9,
+        "raw_block": 18,
+        "cached_edits": 4,
+        "past_only_edits": 5,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 436,
+        "day": 9,
+        "raw_block": 18,
+        "cached_edits": 1,
+        "past_only_edits": 4,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 174,
+        "day": 10,
+        "raw_block": 12,
+        "cached_edits": 3,
+        "past_only_edits": 2,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 352,
+        "day": 10,
+        "raw_block": 12,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 395,
+        "day": 10,
+        "raw_block": 12,
+        "cached_edits": 1,
+        "past_only_edits": 5,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 147,
+        "day": 11,
+        "raw_block": 20,
+        "cached_edits": 4,
+        "past_only_edits": 7,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 232,
+        "day": 11,
+        "raw_block": 20,
+        "cached_edits": 1,
+        "past_only_edits": 3,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 390,
+        "day": 11,
+        "raw_block": 20,
+        "cached_edits": 1,
+        "past_only_edits": 3,
+        "n_ref_words": 3
+      },
+      {
+        "trial_id": 157,
+        "day": 12,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 201,
+        "day": 12,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 224,
+        "day": 12,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 3,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 82,
+        "day": 13,
+        "raw_block": 17,
+        "cached_edits": 3,
+        "past_only_edits": 4,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 249,
+        "day": 13,
+        "raw_block": 17,
+        "cached_edits": 0,
+        "past_only_edits": 2,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 326,
+        "day": 13,
+        "raw_block": 17,
+        "cached_edits": 1,
+        "past_only_edits": 2,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 330,
+        "day": 14,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 6,
+        "n_ref_words": 10
+      },
+      {
+        "trial_id": 392,
+        "day": 14,
+        "raw_block": 14,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 405,
+        "day": 14,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 2,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 50,
+        "day": 15,
+        "raw_block": 17,
+        "cached_edits": 1,
+        "past_only_edits": 3,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 80,
+        "day": 15,
+        "raw_block": 17,
+        "cached_edits": 2,
+        "past_only_edits": 5,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 383,
+        "day": 15,
+        "raw_block": 17,
+        "cached_edits": 0,
+        "past_only_edits": 3,
+        "n_ref_words": 10
+      }
+    ]
+  },
+  "running_sample": {
+    "best_sha256": "2e11a955908d040c1bcfd4abe4a97d6f184a737f5d65678e446b70bfcbc549c3",
+    "best_epoch": 149,
+    "device": "mps",
+    "trials": 48,
+    "n_days": 16,
+    "cached_edits": 89,
+    "past_only_edits": 87,
+    "words": 312,
+    "cached_wer_pct": 28.525641025641026,
+    "past_only_wer_pct": 27.884615384615383,
+    "delta_pp": -0.6410256410256411,
+    "session_bootstrap_delta_pp_ci95": [
+      -2.803738317757009,
+      1.6025641025641026
+    ],
+    "n_trials_worse": 3,
+    "n_trials_better": 5,
+    "n_trials_equal": 40,
+    "normalized_hypotheses_changed": 18,
+    "pairs": [
+      {
+        "trial_id": 207,
+        "day": 0,
+        "raw_block": 17,
+        "cached_edits": 5,
+        "past_only_edits": 4,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 328,
+        "day": 0,
+        "raw_block": 17,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 363,
+        "day": 0,
+        "raw_block": 17,
+        "cached_edits": 4,
+        "past_only_edits": 4,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 15,
+        "day": 1,
+        "raw_block": 19,
+        "cached_edits": 2,
+        "past_only_edits": 0,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 30,
+        "day": 1,
+        "raw_block": 19,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 169,
+        "day": 1,
+        "raw_block": 19,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 149,
+        "day": 2,
+        "raw_block": 25,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 365,
+        "day": 2,
+        "raw_block": 25,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 366,
+        "day": 2,
+        "raw_block": 25,
+        "cached_edits": 2,
+        "past_only_edits": 1,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 46,
+        "day": 3,
+        "raw_block": 16,
+        "cached_edits": 5,
+        "past_only_edits": 5,
+        "n_ref_words": 10
+      },
+      {
+        "trial_id": 100,
+        "day": 3,
+        "raw_block": 16,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 268,
+        "day": 3,
+        "raw_block": 16,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 138,
+        "day": 4,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 351,
+        "day": 4,
+        "raw_block": 14,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 431,
+        "day": 4,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 41,
+        "day": 5,
+        "raw_block": 14,
+        "cached_edits": 3,
+        "past_only_edits": 2,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 234,
+        "day": 5,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 10
+      },
+      {
+        "trial_id": 294,
+        "day": 5,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 251,
+        "day": 6,
+        "raw_block": 15,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 373,
+        "day": 6,
+        "raw_block": 15,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 3
+      },
+      {
+        "trial_id": 426,
+        "day": 6,
+        "raw_block": 15,
+        "cached_edits": 4,
+        "past_only_edits": 4,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 137,
+        "day": 7,
+        "raw_block": 13,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 229,
+        "day": 7,
+        "raw_block": 13,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 401,
+        "day": 7,
+        "raw_block": 13,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 228,
+        "day": 8,
+        "raw_block": 13,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 247,
+        "day": 8,
+        "raw_block": 13,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 380,
+        "day": 8,
+        "raw_block": 13,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 3
+      },
+      {
+        "trial_id": 113,
+        "day": 9,
+        "raw_block": 18,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 303,
+        "day": 9,
+        "raw_block": 18,
+        "cached_edits": 4,
+        "past_only_edits": 5,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 436,
+        "day": 9,
+        "raw_block": 18,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 174,
+        "day": 10,
+        "raw_block": 12,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 352,
+        "day": 10,
+        "raw_block": 12,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 395,
+        "day": 10,
+        "raw_block": 12,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 147,
+        "day": 11,
+        "raw_block": 20,
+        "cached_edits": 4,
+        "past_only_edits": 4,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 232,
+        "day": 11,
+        "raw_block": 20,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 390,
+        "day": 11,
+        "raw_block": 20,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 3
+      },
+      {
+        "trial_id": 157,
+        "day": 12,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 201,
+        "day": 12,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 224,
+        "day": 12,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 82,
+        "day": 13,
+        "raw_block": 17,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 249,
+        "day": 13,
+        "raw_block": 17,
+        "cached_edits": 0,
+        "past_only_edits": 2,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 326,
+        "day": 13,
+        "raw_block": 17,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 330,
+        "day": 14,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 10
+      },
+      {
+        "trial_id": 392,
+        "day": 14,
+        "raw_block": 14,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 405,
+        "day": 14,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 50,
+        "day": 15,
+        "raw_block": 17,
+        "cached_edits": 1,
+        "past_only_edits": 0,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 80,
+        "day": 15,
+        "raw_block": 17,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 383,
+        "day": 15,
+        "raw_block": 17,
+        "cached_edits": 0,
+        "past_only_edits": 1,
+        "n_ref_words": 10
+      }
+    ]
+  },
+  "running_full": {
+    "best_sha256": "2e11a955908d040c1bcfd4abe4a97d6f184a737f5d65678e446b70bfcbc549c3",
+    "best_epoch": 149,
+    "device": "mps",
+    "trials": 298,
+    "n_days": 16,
+    "cached_edits": 516,
+    "past_only_edits": 519,
+    "words": 1929,
+    "cached_wer_pct": 26.749611197511665,
+    "past_only_wer_pct": 26.905132192846033,
+    "delta_pp": 0.15552099533437014,
+    "session_bootstrap_delta_pp_ci95": [
+      -0.6802721088435374,
+      1.0294117647058822
+    ],
+    "n_trials_worse": 27,
+    "n_trials_better": 27,
+    "n_trials_equal": 244,
+    "normalized_hypotheses_changed": 103,
+    "pairs": [
+      {
+        "trial_id": 148,
+        "day": 0,
+        "raw_block": 17,
+        "cached_edits": 7,
+        "past_only_edits": 7,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 161,
+        "day": 0,
+        "raw_block": 17,
+        "cached_edits": 5,
+        "past_only_edits": 5,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 195,
+        "day": 0,
+        "raw_block": 17,
+        "cached_edits": 4,
+        "past_only_edits": 6,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 207,
+        "day": 0,
+        "raw_block": 17,
+        "cached_edits": 5,
+        "past_only_edits": 4,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 282,
+        "day": 0,
+        "raw_block": 17,
+        "cached_edits": 9,
+        "past_only_edits": 8,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 319,
+        "day": 0,
+        "raw_block": 17,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 11
+      },
+      {
+        "trial_id": 328,
+        "day": 0,
+        "raw_block": 17,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 363,
+        "day": 0,
+        "raw_block": 17,
+        "cached_edits": 4,
+        "past_only_edits": 4,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 384,
+        "day": 0,
+        "raw_block": 17,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 13
+      },
+      {
+        "trial_id": 385,
+        "day": 0,
+        "raw_block": 17,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 397,
+        "day": 0,
+        "raw_block": 17,
+        "cached_edits": 3,
+        "past_only_edits": 2,
+        "n_ref_words": 13
+      },
+      {
+        "trial_id": 438,
+        "day": 0,
+        "raw_block": 17,
+        "cached_edits": 4,
+        "past_only_edits": 4,
+        "n_ref_words": 2
+      },
+      {
+        "trial_id": 9,
+        "day": 1,
+        "raw_block": 19,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 15,
+        "day": 1,
+        "raw_block": 19,
+        "cached_edits": 2,
+        "past_only_edits": 0,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 30,
+        "day": 1,
+        "raw_block": 19,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 132,
+        "day": 1,
+        "raw_block": 19,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 133,
+        "day": 1,
+        "raw_block": 19,
+        "cached_edits": 1,
+        "past_only_edits": 4,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 159,
+        "day": 1,
+        "raw_block": 19,
+        "cached_edits": 8,
+        "past_only_edits": 8,
+        "n_ref_words": 11
+      },
+      {
+        "trial_id": 169,
+        "day": 1,
+        "raw_block": 19,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 274,
+        "day": 1,
+        "raw_block": 19,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 306,
+        "day": 1,
+        "raw_block": 19,
+        "cached_edits": 2,
+        "past_only_edits": 1,
+        "n_ref_words": 10
+      },
+      {
+        "trial_id": 399,
+        "day": 1,
+        "raw_block": 19,
+        "cached_edits": 4,
+        "past_only_edits": 3,
+        "n_ref_words": 17
+      },
+      {
+        "trial_id": 24,
+        "day": 2,
+        "raw_block": 25,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 121,
+        "day": 2,
+        "raw_block": 25,
+        "cached_edits": 1,
+        "past_only_edits": 0,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 149,
+        "day": 2,
+        "raw_block": 25,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 238,
+        "day": 2,
+        "raw_block": 25,
+        "cached_edits": 2,
+        "past_only_edits": 1,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 298,
+        "day": 2,
+        "raw_block": 25,
+        "cached_edits": 1,
+        "past_only_edits": 2,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 302,
+        "day": 2,
+        "raw_block": 25,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 310,
+        "day": 2,
+        "raw_block": 25,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 365,
+        "day": 2,
+        "raw_block": 25,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 366,
+        "day": 2,
+        "raw_block": 25,
+        "cached_edits": 2,
+        "past_only_edits": 1,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 23,
+        "day": 3,
+        "raw_block": 16,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 27,
+        "day": 3,
+        "raw_block": 16,
+        "cached_edits": 4,
+        "past_only_edits": 3,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 29,
+        "day": 3,
+        "raw_block": 16,
+        "cached_edits": 4,
+        "past_only_edits": 4,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 37,
+        "day": 3,
+        "raw_block": 16,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 46,
+        "day": 3,
+        "raw_block": 16,
+        "cached_edits": 5,
+        "past_only_edits": 5,
+        "n_ref_words": 10
+      },
+      {
+        "trial_id": 100,
+        "day": 3,
+        "raw_block": 16,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 104,
+        "day": 3,
+        "raw_block": 16,
+        "cached_edits": 5,
+        "past_only_edits": 5,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 108,
+        "day": 3,
+        "raw_block": 16,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 139,
+        "day": 3,
+        "raw_block": 16,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 10
+      },
+      {
+        "trial_id": 225,
+        "day": 3,
+        "raw_block": 16,
+        "cached_edits": 4,
+        "past_only_edits": 4,
+        "n_ref_words": 2
+      },
+      {
+        "trial_id": 250,
+        "day": 3,
+        "raw_block": 16,
+        "cached_edits": 4,
+        "past_only_edits": 4,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 268,
+        "day": 3,
+        "raw_block": 16,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 285,
+        "day": 3,
+        "raw_block": 16,
+        "cached_edits": 4,
+        "past_only_edits": 4,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 323,
+        "day": 3,
+        "raw_block": 16,
+        "cached_edits": 5,
+        "past_only_edits": 5,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 346,
+        "day": 3,
+        "raw_block": 16,
+        "cached_edits": 2,
+        "past_only_edits": 3,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 420,
+        "day": 3,
+        "raw_block": 16,
+        "cached_edits": 3,
+        "past_only_edits": 1,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 424,
+        "day": 3,
+        "raw_block": 16,
+        "cached_edits": 4,
+        "past_only_edits": 4,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 18,
+        "day": 4,
+        "raw_block": 14,
+        "cached_edits": 4,
+        "past_only_edits": 4,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 32,
+        "day": 4,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 65,
+        "day": 4,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 138,
+        "day": 4,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 141,
+        "day": 4,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 154,
+        "day": 4,
+        "raw_block": 14,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 160,
+        "day": 4,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 2,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 166,
+        "day": 4,
+        "raw_block": 14,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 175,
+        "day": 4,
+        "raw_block": 14,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 199,
+        "day": 4,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 264,
+        "day": 4,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 300,
+        "day": 4,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 322,
+        "day": 4,
+        "raw_block": 14,
+        "cached_edits": 2,
+        "past_only_edits": 1,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 347,
+        "day": 4,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 350,
+        "day": 4,
+        "raw_block": 14,
+        "cached_edits": 4,
+        "past_only_edits": 4,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 351,
+        "day": 4,
+        "raw_block": 14,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 353,
+        "day": 4,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 355,
+        "day": 4,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 362,
+        "day": 4,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 411,
+        "day": 4,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 431,
+        "day": 4,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 433,
+        "day": 4,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 2
+      },
+      {
+        "trial_id": 41,
+        "day": 5,
+        "raw_block": 14,
+        "cached_edits": 3,
+        "past_only_edits": 2,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 44,
+        "day": 5,
+        "raw_block": 14,
+        "cached_edits": 4,
+        "past_only_edits": 4,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 45,
+        "day": 5,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 102,
+        "day": 5,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 197,
+        "day": 5,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 212,
+        "day": 5,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 226,
+        "day": 5,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 10
+      },
+      {
+        "trial_id": 234,
+        "day": 5,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 10
+      },
+      {
+        "trial_id": 269,
+        "day": 5,
+        "raw_block": 14,
+        "cached_edits": 2,
+        "past_only_edits": 3,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 272,
+        "day": 5,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 280,
+        "day": 5,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 2,
+        "n_ref_words": 3
+      },
+      {
+        "trial_id": 289,
+        "day": 5,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 294,
+        "day": 5,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 419,
+        "day": 5,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 434,
+        "day": 5,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 17,
+        "day": 6,
+        "raw_block": 15,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 43,
+        "day": 6,
+        "raw_block": 15,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 83,
+        "day": 6,
+        "raw_block": 15,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 94,
+        "day": 6,
+        "raw_block": 15,
+        "cached_edits": 1,
+        "past_only_edits": 0,
+        "n_ref_words": 3
+      },
+      {
+        "trial_id": 119,
+        "day": 6,
+        "raw_block": 15,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 236,
+        "day": 6,
+        "raw_block": 15,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 251,
+        "day": 6,
+        "raw_block": 15,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 259,
+        "day": 6,
+        "raw_block": 15,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 266,
+        "day": 6,
+        "raw_block": 15,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 273,
+        "day": 6,
+        "raw_block": 15,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 276,
+        "day": 6,
+        "raw_block": 15,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 281,
+        "day": 6,
+        "raw_block": 15,
+        "cached_edits": 2,
+        "past_only_edits": 1,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 329,
+        "day": 6,
+        "raw_block": 15,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 339,
+        "day": 6,
+        "raw_block": 15,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 342,
+        "day": 6,
+        "raw_block": 15,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 368,
+        "day": 6,
+        "raw_block": 15,
+        "cached_edits": 3,
+        "past_only_edits": 5,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 373,
+        "day": 6,
+        "raw_block": 15,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 3
+      },
+      {
+        "trial_id": 376,
+        "day": 6,
+        "raw_block": 15,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 416,
+        "day": 6,
+        "raw_block": 15,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 426,
+        "day": 6,
+        "raw_block": 15,
+        "cached_edits": 4,
+        "past_only_edits": 4,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 4,
+        "day": 7,
+        "raw_block": 13,
+        "cached_edits": 3,
+        "past_only_edits": 4,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 72,
+        "day": 7,
+        "raw_block": 13,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 124,
+        "day": 7,
+        "raw_block": 13,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 137,
+        "day": 7,
+        "raw_block": 13,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 164,
+        "day": 7,
+        "raw_block": 13,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 172,
+        "day": 7,
+        "raw_block": 13,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 196,
+        "day": 7,
+        "raw_block": 13,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 205,
+        "day": 7,
+        "raw_block": 13,
+        "cached_edits": 2,
+        "past_only_edits": 1,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 210,
+        "day": 7,
+        "raw_block": 13,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 216,
+        "day": 7,
+        "raw_block": 13,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 223,
+        "day": 7,
+        "raw_block": 13,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 3
+      },
+      {
+        "trial_id": 229,
+        "day": 7,
+        "raw_block": 13,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 244,
+        "day": 7,
+        "raw_block": 13,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 290,
+        "day": 7,
+        "raw_block": 13,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 291,
+        "day": 7,
+        "raw_block": 13,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 332,
+        "day": 7,
+        "raw_block": 13,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 391,
+        "day": 7,
+        "raw_block": 13,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 401,
+        "day": 7,
+        "raw_block": 13,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 409,
+        "day": 7,
+        "raw_block": 13,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 410,
+        "day": 7,
+        "raw_block": 13,
+        "cached_edits": 2,
+        "past_only_edits": 5,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 430,
+        "day": 7,
+        "raw_block": 13,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 437,
+        "day": 7,
+        "raw_block": 13,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 1,
+        "day": 8,
+        "raw_block": 13,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 77,
+        "day": 8,
+        "raw_block": 13,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 140,
+        "day": 8,
+        "raw_block": 13,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 167,
+        "day": 8,
+        "raw_block": 13,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 3
+      },
+      {
+        "trial_id": 228,
+        "day": 8,
+        "raw_block": 13,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 231,
+        "day": 8,
+        "raw_block": 13,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 2
+      },
+      {
+        "trial_id": 233,
+        "day": 8,
+        "raw_block": 13,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 10
+      },
+      {
+        "trial_id": 247,
+        "day": 8,
+        "raw_block": 13,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 255,
+        "day": 8,
+        "raw_block": 13,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 314,
+        "day": 8,
+        "raw_block": 13,
+        "cached_edits": 2,
+        "past_only_edits": 3,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 324,
+        "day": 8,
+        "raw_block": 13,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 3
+      },
+      {
+        "trial_id": 343,
+        "day": 8,
+        "raw_block": 13,
+        "cached_edits": 3,
+        "past_only_edits": 4,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 380,
+        "day": 8,
+        "raw_block": 13,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 3
+      },
+      {
+        "trial_id": 387,
+        "day": 8,
+        "raw_block": 13,
+        "cached_edits": 2,
+        "past_only_edits": 3,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 398,
+        "day": 8,
+        "raw_block": 13,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 423,
+        "day": 8,
+        "raw_block": 13,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 427,
+        "day": 8,
+        "raw_block": 13,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 10
+      },
+      {
+        "trial_id": 3,
+        "day": 9,
+        "raw_block": 18,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 35,
+        "day": 9,
+        "raw_block": 18,
+        "cached_edits": 1,
+        "past_only_edits": 0,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 36,
+        "day": 9,
+        "raw_block": 18,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 10
+      },
+      {
+        "trial_id": 42,
+        "day": 9,
+        "raw_block": 18,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 48,
+        "day": 9,
+        "raw_block": 18,
+        "cached_edits": 3,
+        "past_only_edits": 0,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 62,
+        "day": 9,
+        "raw_block": 18,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 93,
+        "day": 9,
+        "raw_block": 18,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 105,
+        "day": 9,
+        "raw_block": 18,
+        "cached_edits": 7,
+        "past_only_edits": 7,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 110,
+        "day": 9,
+        "raw_block": 18,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 113,
+        "day": 9,
+        "raw_block": 18,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 125,
+        "day": 9,
+        "raw_block": 18,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 2
+      },
+      {
+        "trial_id": 142,
+        "day": 9,
+        "raw_block": 18,
+        "cached_edits": 1,
+        "past_only_edits": 3,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 146,
+        "day": 9,
+        "raw_block": 18,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 168,
+        "day": 9,
+        "raw_block": 18,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 176,
+        "day": 9,
+        "raw_block": 18,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 204,
+        "day": 9,
+        "raw_block": 18,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 258,
+        "day": 9,
+        "raw_block": 18,
+        "cached_edits": 0,
+        "past_only_edits": 2,
+        "n_ref_words": 11
+      },
+      {
+        "trial_id": 262,
+        "day": 9,
+        "raw_block": 18,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 10
+      },
+      {
+        "trial_id": 296,
+        "day": 9,
+        "raw_block": 18,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 303,
+        "day": 9,
+        "raw_block": 18,
+        "cached_edits": 4,
+        "past_only_edits": 5,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 325,
+        "day": 9,
+        "raw_block": 18,
+        "cached_edits": 3,
+        "past_only_edits": 2,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 415,
+        "day": 9,
+        "raw_block": 18,
+        "cached_edits": 5,
+        "past_only_edits": 5,
+        "n_ref_words": 12
+      },
+      {
+        "trial_id": 436,
+        "day": 9,
+        "raw_block": 18,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 0,
+        "day": 10,
+        "raw_block": 12,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 3
+      },
+      {
+        "trial_id": 13,
+        "day": 10,
+        "raw_block": 12,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 59,
+        "day": 10,
+        "raw_block": 12,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 91,
+        "day": 10,
+        "raw_block": 12,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 3
+      },
+      {
+        "trial_id": 95,
+        "day": 10,
+        "raw_block": 12,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 103,
+        "day": 10,
+        "raw_block": 12,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 131,
+        "day": 10,
+        "raw_block": 12,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 174,
+        "day": 10,
+        "raw_block": 12,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 191,
+        "day": 10,
+        "raw_block": 12,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 221,
+        "day": 10,
+        "raw_block": 12,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 242,
+        "day": 10,
+        "raw_block": 12,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 248,
+        "day": 10,
+        "raw_block": 12,
+        "cached_edits": 4,
+        "past_only_edits": 4,
+        "n_ref_words": 10
+      },
+      {
+        "trial_id": 257,
+        "day": 10,
+        "raw_block": 12,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 292,
+        "day": 10,
+        "raw_block": 12,
+        "cached_edits": 3,
+        "past_only_edits": 2,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 304,
+        "day": 10,
+        "raw_block": 12,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 11
+      },
+      {
+        "trial_id": 307,
+        "day": 10,
+        "raw_block": 12,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 321,
+        "day": 10,
+        "raw_block": 12,
+        "cached_edits": 0,
+        "past_only_edits": 1,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 352,
+        "day": 10,
+        "raw_block": 12,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 356,
+        "day": 10,
+        "raw_block": 12,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 3
+      },
+      {
+        "trial_id": 367,
+        "day": 10,
+        "raw_block": 12,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 382,
+        "day": 10,
+        "raw_block": 12,
+        "cached_edits": 5,
+        "past_only_edits": 3,
+        "n_ref_words": 10
+      },
+      {
+        "trial_id": 395,
+        "day": 10,
+        "raw_block": 12,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 400,
+        "day": 10,
+        "raw_block": 12,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 406,
+        "day": 10,
+        "raw_block": 12,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 81,
+        "day": 11,
+        "raw_block": 20,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 87,
+        "day": 11,
+        "raw_block": 20,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 97,
+        "day": 11,
+        "raw_block": 20,
+        "cached_edits": 4,
+        "past_only_edits": 4,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 116,
+        "day": 11,
+        "raw_block": 20,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 122,
+        "day": 11,
+        "raw_block": 20,
+        "cached_edits": 1,
+        "past_only_edits": 2,
+        "n_ref_words": 3
+      },
+      {
+        "trial_id": 147,
+        "day": 11,
+        "raw_block": 20,
+        "cached_edits": 4,
+        "past_only_edits": 4,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 198,
+        "day": 11,
+        "raw_block": 20,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 203,
+        "day": 11,
+        "raw_block": 20,
+        "cached_edits": 4,
+        "past_only_edits": 4,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 211,
+        "day": 11,
+        "raw_block": 20,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 13
+      },
+      {
+        "trial_id": 217,
+        "day": 11,
+        "raw_block": 20,
+        "cached_edits": 5,
+        "past_only_edits": 4,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 232,
+        "day": 11,
+        "raw_block": 20,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 261,
+        "day": 11,
+        "raw_block": 20,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 279,
+        "day": 11,
+        "raw_block": 20,
+        "cached_edits": 5,
+        "past_only_edits": 5,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 284,
+        "day": 11,
+        "raw_block": 20,
+        "cached_edits": 4,
+        "past_only_edits": 4,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 293,
+        "day": 11,
+        "raw_block": 20,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 317,
+        "day": 11,
+        "raw_block": 20,
+        "cached_edits": 3,
+        "past_only_edits": 1,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 335,
+        "day": 11,
+        "raw_block": 20,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 336,
+        "day": 11,
+        "raw_block": 20,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 390,
+        "day": 11,
+        "raw_block": 20,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 3
+      },
+      {
+        "trial_id": 10,
+        "day": 12,
+        "raw_block": 14,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 21,
+        "day": 12,
+        "raw_block": 14,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 33,
+        "day": 12,
+        "raw_block": 14,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 76,
+        "day": 12,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 89,
+        "day": 12,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 115,
+        "day": 12,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 120,
+        "day": 12,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 143,
+        "day": 12,
+        "raw_block": 14,
+        "cached_edits": 2,
+        "past_only_edits": 0,
+        "n_ref_words": 11
+      },
+      {
+        "trial_id": 157,
+        "day": 12,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 185,
+        "day": 12,
+        "raw_block": 14,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 201,
+        "day": 12,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 218,
+        "day": 12,
+        "raw_block": 14,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 2
+      },
+      {
+        "trial_id": 224,
+        "day": 12,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 227,
+        "day": 12,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 260,
+        "day": 12,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 295,
+        "day": 12,
+        "raw_block": 14,
+        "cached_edits": 4,
+        "past_only_edits": 4,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 301,
+        "day": 12,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 315,
+        "day": 12,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 341,
+        "day": 12,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 393,
+        "day": 12,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 394,
+        "day": 12,
+        "raw_block": 14,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 413,
+        "day": 12,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 7,
+        "day": 13,
+        "raw_block": 17,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 3
+      },
+      {
+        "trial_id": 56,
+        "day": 13,
+        "raw_block": 17,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 67,
+        "day": 13,
+        "raw_block": 17,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 82,
+        "day": 13,
+        "raw_block": 17,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 152,
+        "day": 13,
+        "raw_block": 17,
+        "cached_edits": 0,
+        "past_only_edits": 1,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 188,
+        "day": 13,
+        "raw_block": 17,
+        "cached_edits": 1,
+        "past_only_edits": 2,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 194,
+        "day": 13,
+        "raw_block": 17,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 235,
+        "day": 13,
+        "raw_block": 17,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 10
+      },
+      {
+        "trial_id": 246,
+        "day": 13,
+        "raw_block": 17,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 249,
+        "day": 13,
+        "raw_block": 17,
+        "cached_edits": 0,
+        "past_only_edits": 2,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 254,
+        "day": 13,
+        "raw_block": 17,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 271,
+        "day": 13,
+        "raw_block": 17,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 305,
+        "day": 13,
+        "raw_block": 17,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 326,
+        "day": 13,
+        "raw_block": 17,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 327,
+        "day": 13,
+        "raw_block": 17,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 349,
+        "day": 13,
+        "raw_block": 17,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 354,
+        "day": 13,
+        "raw_block": 17,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 386,
+        "day": 13,
+        "raw_block": 17,
+        "cached_edits": 1,
+        "past_only_edits": 2,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 389,
+        "day": 13,
+        "raw_block": 17,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 412,
+        "day": 13,
+        "raw_block": 17,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 16,
+        "day": 14,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 49,
+        "day": 14,
+        "raw_block": 14,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 10
+      },
+      {
+        "trial_id": 51,
+        "day": 14,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 10
+      },
+      {
+        "trial_id": 55,
+        "day": 14,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 73,
+        "day": 14,
+        "raw_block": 14,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 106,
+        "day": 14,
+        "raw_block": 14,
+        "cached_edits": 2,
+        "past_only_edits": 3,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 117,
+        "day": 14,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 136,
+        "day": 14,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 158,
+        "day": 14,
+        "raw_block": 14,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 173,
+        "day": 14,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 209,
+        "day": 14,
+        "raw_block": 14,
+        "cached_edits": 2,
+        "past_only_edits": 3,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 213,
+        "day": 14,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 219,
+        "day": 14,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 278,
+        "day": 14,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 297,
+        "day": 14,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 330,
+        "day": 14,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 10
+      },
+      {
+        "trial_id": 333,
+        "day": 14,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 3
+      },
+      {
+        "trial_id": 348,
+        "day": 14,
+        "raw_block": 14,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 357,
+        "day": 14,
+        "raw_block": 14,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 392,
+        "day": 14,
+        "raw_block": 14,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 405,
+        "day": 14,
+        "raw_block": 14,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 39,
+        "day": 15,
+        "raw_block": 17,
+        "cached_edits": 3,
+        "past_only_edits": 2,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 40,
+        "day": 15,
+        "raw_block": 17,
+        "cached_edits": 4,
+        "past_only_edits": 4,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 50,
+        "day": 15,
+        "raw_block": 17,
+        "cached_edits": 1,
+        "past_only_edits": 0,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 74,
+        "day": 15,
+        "raw_block": 17,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 3
+      },
+      {
+        "trial_id": 80,
+        "day": 15,
+        "raw_block": 17,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 112,
+        "day": 15,
+        "raw_block": 17,
+        "cached_edits": 4,
+        "past_only_edits": 4,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 114,
+        "day": 15,
+        "raw_block": 17,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 162,
+        "day": 15,
+        "raw_block": 17,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 178,
+        "day": 15,
+        "raw_block": 17,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 183,
+        "day": 15,
+        "raw_block": 17,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 215,
+        "day": 15,
+        "raw_block": 17,
+        "cached_edits": 2,
+        "past_only_edits": 3,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 237,
+        "day": 15,
+        "raw_block": 17,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 241,
+        "day": 15,
+        "raw_block": 17,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 4
+      },
+      {
+        "trial_id": 243,
+        "day": 15,
+        "raw_block": 17,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 299,
+        "day": 15,
+        "raw_block": 17,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 7
+      },
+      {
+        "trial_id": 331,
+        "day": 15,
+        "raw_block": 17,
+        "cached_edits": 0,
+        "past_only_edits": 0,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 337,
+        "day": 15,
+        "raw_block": 17,
+        "cached_edits": 1,
+        "past_only_edits": 1,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 338,
+        "day": 15,
+        "raw_block": 17,
+        "cached_edits": 5,
+        "past_only_edits": 3,
+        "n_ref_words": 9
+      },
+      {
+        "trial_id": 360,
+        "day": 15,
+        "raw_block": 17,
+        "cached_edits": 1,
+        "past_only_edits": 3,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 361,
+        "day": 15,
+        "raw_block": 17,
+        "cached_edits": 2,
+        "past_only_edits": 2,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 370,
+        "day": 15,
+        "raw_block": 17,
+        "cached_edits": 5,
+        "past_only_edits": 5,
+        "n_ref_words": 6
+      },
+      {
+        "trial_id": 372,
+        "day": 15,
+        "raw_block": 17,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 5
+      },
+      {
+        "trial_id": 383,
+        "day": 15,
+        "raw_block": 17,
+        "cached_edits": 0,
+        "past_only_edits": 1,
+        "n_ref_words": 10
+      },
+      {
+        "trial_id": 396,
+        "day": 15,
+        "raw_block": 17,
+        "cached_edits": 4,
+        "past_only_edits": 4,
+        "n_ref_words": 8
+      },
+      {
+        "trial_id": 422,
+        "day": 15,
+        "raw_block": 17,
+        "cached_edits": 3,
+        "past_only_edits": 3,
+        "n_ref_words": 10
+      }
+    ]
+  },
+  "protocol": {
+    "split": "historical BIT-val",
+    "chunk_ms": 1280,
+    "terminal_pad_ms": 0,
+    "policy": "LA-3",
+    "end": "cued",
+    "seed_sample": 19344,
+    "paired_bootstrap_session_draws": 100000,
+    "bootstrap_seed": 35117,
+    "fixed": "pool all earlier training blocks on same day",
+    "running": "earlier BIT-val trials in the block plus previously arrived frames; seed one typical trial of moments from the most recent earlier training block"
+  }
+}

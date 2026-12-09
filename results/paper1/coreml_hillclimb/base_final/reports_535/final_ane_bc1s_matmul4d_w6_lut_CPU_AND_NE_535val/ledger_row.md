@@ -1,0 +1,1 @@
+| base_final_w6_lut_535val | openai/whisper-base.en | ane_bc1s / matmul4d / w6_lut | 73.99 | causal_step 93.8/100.0%, decode_step_b1 90.9/90.6%, pass2_bidir 92.9/100.0% | —/— | —/— | —/— | — | 1.48722/0.00000000 | greedy 7.52% (+0.40 pp), beam3 6.97% (+0.14 pp), pass2 6.43% (+0.14 pp) | measured, 535/535 val |

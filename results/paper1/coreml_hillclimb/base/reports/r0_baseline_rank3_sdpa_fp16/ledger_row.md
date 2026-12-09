@@ -1,0 +1,1 @@
+| base_r0 | openai/whisper-base.en | baseline_rank3 / sdpa / fp16 | 165.68 | causal_step 0.0/0.0%, decode_step_b1 0.0/0.0%, pass2_bidir 0.0/0.0% | 17.71/19.39 | 11.29/11.46 | 71.65/77.56 | 210.80 | 0.04626/0.00000000 | greedy 6.80% (+0.00 pp), beam3 7.77% (+0.00 pp), pass2 5.83% (+0.00 pp) | measured, 1 unavailable plans, 16/535 val |

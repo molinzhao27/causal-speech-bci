@@ -1,0 +1,1 @@
+| base_r2d_CPU_AND_NE | openai/whisper-base.en | ane_bc1s / sdpa / fp16 | 169.15 | causal_step 100.0/100.0%, decode_step_b1 96.9/91.1%, pass2_bidir 100.0/100.0% | 2.86/2.95 | 1.88/2.38 | 113.21/115.75 | 153.67 | 17.42605/0.11059570 | greedy 100.00% (+93.20 pp), beam3 100.00% (+92.23 pp), pass2 100.00% (+94.17 pp) | measured, causality FAILED, 16/535 val |

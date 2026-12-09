@@ -1,0 +1,1 @@
+| base_final_fp16_535val | openai/whisper-base.en | ane_bc1s / matmul4d / fp16 | 169.18 | causal_step 100.0/100.0%, decode_step_b1 97.0/90.6%, pass2_bidir 100.0/100.0% | —/— | —/— | —/— | — | 2.12935/0.00000000 | greedy 7.06% (-0.06 pp), beam3 6.63% (-0.20 pp), pass2 6.14% (-0.14 pp) | measured, 535/535 val |

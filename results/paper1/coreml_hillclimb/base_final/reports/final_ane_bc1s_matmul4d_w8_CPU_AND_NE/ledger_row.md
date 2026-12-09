@@ -1,0 +1,1 @@
+| base_final_w8 | openai/whisper-base.en | ane_bc1s / matmul4d / w8 | 92.88 | causal_step 93.8/100.0%, decode_step_b1 90.9/90.6%, pass2_bidir 92.9/100.0% | 2.79/2.84 | 1.62/2.12 | 11.68/11.91 | 71.41 | 2.57467/0.00000000 | greedy 6.35% (+0.00 pp), beam3 5.88% (+0.00 pp), pass2 6.12% (+0.24 pp) | measured, 64/535 val |

@@ -1,0 +1,57 @@
+{
+  "checkpoint_dir": "checkpoints/pilot2_causal_l0_v2b_convft_s42",
+  "checkpoint_sha256": "bb759120bb1cde388953a2a1a82634d24eff00d723092dc49a67efdd3b08ac0d",
+  "unet_causal_mode": "frame",
+  "prefix_sink_bins": 4,
+  "mlpackage_mb": 56.73,
+  "reports": {
+    "ALL": {
+      "chunks": 24,
+      "max_abs_hidden": 0.026922225952148438,
+      "max_abs_blank": 0.0013228058815002441,
+      "compute_units": "ALL",
+      "preferred_operation_counts": {
+        "ane": 0,
+        "gpu": 515,
+        "cpu": 0,
+        "unassigned": 928
+      },
+      "passed": true,
+      "mac_chunk_ms_p50": 6.226,
+      "mac_chunk_ms_p95": 6.869,
+      "mac_chunk_ms_mean": 6.25
+    },
+    "CPU_AND_GPU": {
+      "chunks": 24,
+      "max_abs_hidden": 0.026922225952148438,
+      "max_abs_blank": 0.0013228058815002441,
+      "compute_units": "CPU_AND_GPU",
+      "preferred_operation_counts": {
+        "ane": 0,
+        "gpu": 515,
+        "cpu": 0,
+        "unassigned": 928
+      },
+      "passed": true,
+      "mac_chunk_ms_p50": 6.07,
+      "mac_chunk_ms_p95": 6.923,
+      "mac_chunk_ms_mean": 6.199
+    },
+    "CPU_ONLY": {
+      "compute_units": "CPU_ONLY",
+      "passed": false,
+      "error": "Incremental hidden error 0.531697 exceeds tolerance",
+      "mac_chunk_ms_p50": 4.566,
+      "mac_chunk_ms_p95": 4.781,
+      "mac_chunk_ms_mean": 4.591
+    },
+    "CPU_AND_NE": {
+      "compute_units": "CPU_AND_NE",
+      "passed": false,
+      "error": "Incremental hidden error 2.110365 exceeds tolerance",
+      "mac_chunk_ms_p50": 9.341,
+      "mac_chunk_ms_p95": 9.963,
+      "mac_chunk_ms_mean": 9.395
+    }
+  }
+}

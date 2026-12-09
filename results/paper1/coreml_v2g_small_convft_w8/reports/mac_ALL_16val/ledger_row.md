@@ -1,0 +1,1 @@
+| sirloin_small_v2g_convft_w8_ALL_16val | openai/whisper-small.en | ane_bc1s / matmul4d / w8 | — | — | 8.91/9.11 | 3.95/5.32 | 33.80/34.72 | 132.21 | 0.98566/0.00000000 | greedy 4.50% (+0.00 pp), beam3 2.70% (+0.00 pp), pass2 5.41% (+0.00 pp) | measured, 16/713 val |

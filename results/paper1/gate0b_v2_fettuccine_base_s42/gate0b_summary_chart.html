@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif);
+    color: var(--foreground);
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  .grid {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .kpi-row {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+  }
+  @media (max-width: 560px) {
+    .kpi-row { grid-template-columns: repeat(2, 1fr); }
+    .two-col { grid-template-columns: 1fr !important; }
+  }
+  .kpi {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius, 8px);
+    padding: 12px 14px;
+  }
+  .kpi-label {
+    font-size: 11px;
+    color: var(--muted-foreground, var(--muted));
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin-bottom: 4px;
+  }
+  .kpi-val {
+    font-size: 20px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .kpi-sub {
+    font-size: 11px;
+    color: var(--muted-foreground, var(--muted));
+    margin-top: 2px;
+  }
+  .panel {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius, 8px);
+    padding: 16px;
+  }
+  .panel-title {
+    font-size: 13px;
+    font-weight: 600;
+    margin-bottom: 2px;
+  }
+  .panel-sub {
+    font-size: 11.5px;
+    color: var(--muted-foreground, var(--muted));
+    margin-bottom: 12px;
+  }
+  .two-col {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    font-size: 11px;
+    color: var(--muted-foreground, var(--muted));
+    margin-top: 8px;
+  }
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    display: inline-block;
+  }
+  .dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    display: inline-block;
+  }
+  svg text {
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif);
+    fill: var(--foreground);
+  }
+  svg .axis-label {
+    font-size: 10.5px;
+    fill: var(--muted-foreground, var(--muted));
+  }
+  svg .tick {
+    font-size: 10px;
+    fill: var(--muted-foreground, var(--muted));
+    font-variant-numeric: tabular-nums;
+  }
+  svg .grid-line {
+    stroke: var(--border);
+    stroke-width: 1;
+    stroke-dasharray: 2,3;
+  }
+  svg .axis-line {
+    stroke: var(--border);
+    stroke-width: 1;
+  }
+</style>
+</head>
+<body>
+<div class="grid">
+  <div class="kpi-row">
+    <div class="kpi">
+      <div class="kpi-label">Offline Baseline</div>
+      <div class="kpi-val" style="color: var(--success);">6.54%</div>
+      <div class="kpi-sub">535 val trials · 34 days</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Zero-Shot no_speech</div>
+      <div class="kpi-val" style="color: var(--chart-1);">0.888</div>
+      <div class="kpi-sub">AUROC (320ms, uncalibrated)</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Best t=0 (AlignAtt)</div>
+      <div class="kpi-val" style="color: var(--chart-2);">10.7%</div>
+      <div class="kpi-sub">640ms · NE 0.00 · 4.68s lag</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Edit Help Rate</div>
+      <div class="kpi-val" style="color: var(--chart-4);">93.2%</div>
+      <div class="kpi-sub">83.6% within ≤2 words back</div>
+    </div>
+  </div>
+
+  <!-- Panel 1: Pareto Frontier (Commit UPL vs WER, bubble size = Normalized Erasure) -->
+  <div class="panel">
+    <div class="panel-title">Zero-Training Streaming Frontier: Commit Latency vs. WER vs. Flicker (535 T15 Val Trials)</div>
+    <div class="panel-sub">Oracle-VAD policies vs. t=0 AlignAtt across 320 / 640 / 1280 ms chunks (circle size = Normalized Erasure; lower-left & smaller is better)</div>
+    <svg id="pareto" width="100%" height="260" viewBox="0 0 680 260" preserveAspectRatio="xMidYMid meet"></svg>
+    <div class="legend">
+      <span class="legend-item"><span class="dot" style="background:var(--chart-1)"></span>LA-3 (Oracle-VAD)</span>
+      <span class="legend-item"><span class="dot" style="background:var(--chart-4)"></span>Conf ≥0.85 (Oracle-VAD)</span>
+      <span class="legend-item"><span class="dot" style="background:var(--chart-3)"></span>LA-2 (Oracle-VAD)</span>
+      <span class="legend-item"><span class="dot" style="background:var(--chart-2)"></span>AlignAtt-600 (works at t=0, NE=0)</span>
+      <span class="legend-item"><span class="swatch" style="background:var(--success); height:2px; width:14px"></span>Offline 6.54%</span>
+    </div>
+  </div>
+
+  <div class="two-col">
+    <!-- Panel 2: Pre-speech silence confabulation breakdown (t=0 vs Oracle-VAD WER at 640ms) -->
+    <div class="panel">
+      <div class="panel-title">Silence Confabulation Penalty (640 ms)</div>
+      <div class="panel-sub">t=0 streaming vs. Oracle-VAD WER (lower is better; capped at 230% axis)</div>
+      <svg id="silence" width="100%" height="225" viewBox="0 0 320 225" preserveAspectRatio="xMidYMid meet"></svg>
+      <div class="legend">
+        <span class="legend-item"><span class="swatch" style="background:var(--destructive)"></span>t=0 (no VAD)</span>
+        <span class="legend-item"><span class="swatch" style="background:var(--chart-1)"></span>Oracle-VAD</span>
+      </div>
+    </div>
+
+    <!-- Panel 3: Retrospective Editing Value across Chunk Sizes (Oracle-VAD) -->
+    <div class="panel">
+      <div class="panel-title">Why Bounded Editing Matters (Oracle-VAD)</div>
+      <div class="panel-sub">Strict prefix-ED edit help rate & share of edits within ≤2 words back</div>
+      <svg id="edits" width="100%" height="225" viewBox="0 0 320 225" preserveAspectRatio="xMidYMid meet"></svg>
+      <div class="legend">
+        <span class="legend-item"><span class="swatch" style="background:var(--chart-4)"></span>Edit help rate (%)</span>
+        <span class="legend-item"><span class="swatch" style="background:var(--chart-5)"></span>Within ≤2 words (%)</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const NS = "http://www.w3.org/2000/svg";
+function el(tag, attrs, text) {
+  const n = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v);
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+
+// --- Chart 1: Pareto Frontier (Commit UPL neural non-final p50 in sec vs WER %, zoomed 0-24%) ---
+(function() {
+  const svg = document.getElementById("pareto");
+  const M = {l: 48, r: 28, t: 22, b: 38};
+  const W = 680 - M.l - M.r, H = 260 - M.t - M.b;
+  const xMin = 0, xMax = 5.6; // seconds
+  const yMin = 0, yMax = 24;  // zoomed WER % (LA-2 320ms = 53.7% noted at top)
+  const sx = x => M.l + ((x - xMin) / (xMax - xMin)) * W;
+  const sy = y => M.t + H - ((y - yMin) / (yMax - yMin)) * H;
+
+  for (let y = 0; y <= 24; y += 6) {
+    svg.appendChild(el("line", {x1: M.l, x2: M.l + W, y1: sy(y), y2: sy(y), class: "grid-line"}));
+    svg.appendChild(el("text", {x: M.l - 7, y: sy(y) + 3.5, "text-anchor": "end", class: "tick"}, y + "%"));
+  }
+  for (let x = 0; x <= 5; x += 1) {
+    svg.appendChild(el("line", {x1: sx(x), x2: sx(x), y1: M.t, y2: M.t + H, class: "grid-line"}));
+    svg.appendChild(el("text", {x: sx(x), y: M.t + H + 15, "text-anchor": "middle", class: "tick"}, x + "s"));
+  }
+  svg.appendChild(el("text", {x: M.l + W / 2, y: 254, "text-anchor": "middle", class: "axis-label"}, "Median Commit Latency (Neural Word-End UPL, non-final words, seconds)"));
+  svg.appendChild(el("text", {x: 13, y: M.t + H / 2, "text-anchor": "middle", transform: `rotate(-90 13 ${M.t + H / 2})`, class: "axis-label"}, "Corpus WER (%)"));
+
+  // Offline baseline line (6.54%) — label on clean far left
+  svg.appendChild(el("line", {
+    x1: M.l, x2: M.l + W, y1: sy(6.54), y2: sy(6.54),
+    stroke: "var(--success)", "stroke-width": 1.6, "stroke-dasharray": "5,4"
+  }));
+  svg.appendChild(el("text", {
+    x: M.l + 6, y: sy(6.54) - 5, "text-anchor": "start",
+    style: "font-size:10px; fill:var(--success); font-weight:600;"
+  }, "Offline: 6.54%"));
+
+  // Off-scale callout for LA-2 320ms (53.7%)
+  svg.appendChild(el("text", {
+    x: sx(1.24), y: M.t - 6, "text-anchor": "start",
+    style: "font-size:9.5px; fill:var(--chart-3); font-weight:600;"
+  }, "↑ LA-2 320ms off-scale: 53.7% WER (1.04s, NE=2.8)"));
+
+  const series = [
+    {
+      name: "LA-3", color: "var(--chart-1)",
+      pts: [
+        {lbl: "320ms · 19.0% (NE 3.1)", x: 1.06, y: 18.96, ne: 3.08, dx: -14, dy: -4,  anchor: "end"},
+        {lbl: "640ms · 9.5% (NE 1.8)",  x: 1.36, y: 9.50,  ne: 1.76, dx: -14, dy: 4,   anchor: "end"},
+        {lbl: "1280ms · 7.7% (NE 0.9)", x: 2.62, y: 7.72,  ne: 0.94, dx: 10,  dy: 3,   anchor: "start"},
+      ]
+    },
+    {
+      name: "Conf≥0.85", color: "var(--chart-4)",
+      pts: [
+        {lbl: "320ms · 14.5% (NE 3.9)", x: 1.22, y: 14.46, ne: 3.91, dx: 15,  dy: -3,  anchor: "start"},
+        {lbl: "640ms · 10.8% (NE 2.3)", x: 1.42, y: 10.81, ne: 2.25, dx: 15,  dy: -10, anchor: "start"},
+        {lbl: "1280ms · 8.7% (NE 1.1)", x: 1.80, y: 8.69,  ne: 1.13, dx: 12,  dy: -14, anchor: "start"},
+      ]
+    },
+    {
+      name: "LA-2", color: "var(--chart-3)",
+      pts: [
+        {lbl: "640ms · 18.6% (NE 1.7)", x: 1.24, y: 18.59, ne: 1.71, dx: 12,  dy: 2,   anchor: "start"},
+        {lbl: "1280ms · 9.2% (NE 0.9)", x: 1.72, y: 9.15,  ne: 0.88, dx: 0,   dy: 22,  anchor: "middle"},
+      ]
+    },
+    {
+      name: "AlignAtt (t=0)", color: "var(--chart-2)",
+      pts: [
+        {lbl: "320ms · 12.5%", x: 4.32, y: 12.45, ne: 0.00, dx: -8, dy: -8, anchor: "end"},
+        {lbl: "640ms · 10.7%", x: 4.68, y: 10.70, ne: 0.00, dx: 0,  dy: 17, anchor: "middle"},
+        {lbl: "1280ms · 9.4%", x: 5.22, y: 9.38,  ne: 0.00, dx: 0,  dy: -10, anchor: "middle"},
+      ]
+    }
+  ];
+
+  for (const s of series) {
+    const d = s.pts.map((p, i) => `${i === 0 ? "M" : "L"}${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`).join(" ");
+    svg.appendChild(el("path", {d, fill: "none", stroke: s.color, "stroke-width": 2, opacity: 0.85}));
+    for (const p of s.pts) {
+      const r = 4.2 + Math.sqrt(p.ne) * 3.4;
+      svg.appendChild(el("circle", {
+        cx: sx(p.x), cy: sy(p.y), r: r.toFixed(1),
+        fill: s.color, "fill-opacity": 0.28, stroke: s.color, "stroke-width": 1.8
+      }));
+      svg.appendChild(el("text", {
+        x: sx(p.x) + p.dx, y: sy(p.y) + p.dy, "text-anchor": p.anchor,
+        style: `font-size:9.5px; fill:${s.color}; font-weight:600;`
+      }, p.lbl));
+    }
+  }
+})();
+
+// --- Chart 2: Pre-speech silence confabulation breakdown at 640 ms ---
+(function() {
+  const svg = document.getElementById("silence");
+  const M = {l: 70, r: 42, t: 10, b: 28};
+  const W = 320 - M.l - M.r, H = 225 - M.t - M.b;
+  const maxV = 235;
+  const sx = v => M.l + (Math.min(v, maxV) / maxV) * W;
+
+  const items = [
+    {label: "AlignAtt",   t0: 10.7,  vad: 10.6},
+    {label: "LA-3",       t0: 104.3, vad: 9.5},
+    {label: "Conf≥0.85",  t0: 97.7,  vad: 10.8},
+    {label: "LA-2",       t0: 180.9, vad: 18.6},
+    {label: "Append-0",   t0: 222.0, vad: 162.5},
+  ];
+  for (const x of [0, 50, 100, 150, 200]) {
+    svg.appendChild(el("line", {x1: sx(x), x2: sx(x), y1: M.t, y2: M.t + H, class: "grid-line"}));
+    svg.appendChild(el("text", {x: sx(x), y: M.t + H + 14, "text-anchor": "middle", class: "tick"}, x + "%"));
+  }
+  const rowH = H / items.length;
+  items.forEach((it, i) => {
+    const y0 = M.t + i * rowH + 5;
+    const bh = 11;
+    svg.appendChild(el("text", {x: M.l - 7, y: y0 + bh + 2, "text-anchor": "end", style: "font-size:10.5px; font-weight:500;"}, it.label));
+    // t=0 bar
+    svg.appendChild(el("rect", {x: M.l, y: y0, width: Math.max(2, sx(it.t0) - M.l), height: bh, rx: 2, fill: "var(--destructive)", opacity: 0.85}));
+    svg.appendChild(el("text", {x: sx(it.t0) + 4, y: y0 + 9, class: "tick"}, it.t0.toFixed(1) + "%"));
+    // Oracle-VAD bar
+    svg.appendChild(el("rect", {x: M.l, y: y0 + bh + 3, width: Math.max(2, sx(it.vad) - M.l), height: bh, rx: 2, fill: "var(--chart-1)", opacity: 0.9}));
+    svg.appendChild(el("text", {x: sx(it.vad) + 4, y: y0 + bh + 12, class: "tick"}, it.vad.toFixed(1) + "%"));
+  });
+})();
+
+// --- Chart 3: Retrospective Editing Value (Oracle-VAD LA-3 across chunk sizes) ---
+(function() {
+  const svg = document.getElementById("edits");
+  const M = {l: 42, r: 16, t: 16, b: 30};
+  const W = 320 - M.l - M.r, H = 225 - M.t - M.b;
+  const sy = v => M.t + H - (v / 100) * H;
+  for (const y of [0, 25, 50, 75, 100]) {
+    svg.appendChild(el("line", {x1: M.l, x2: M.l + W, y1: sy(y), y2: sy(y), class: "grid-line"}));
+    svg.appendChild(el("text", {x: M.l - 6, y: sy(y) + 3.5, "text-anchor": "end", class: "tick"}, y + "%"));
+  }
+  const groups = [
+    {label: "320 ms",  help: 89.5, w2: 83.0},
+    {label: "640 ms",  help: 93.2, w2: 83.6},
+    {label: "1280 ms", help: 93.9, w2: 82.0},
+  ];
+  const gw = W / groups.length;
+  const bw = 24;
+  groups.forEach((g, i) => {
+    const cx = M.l + i * gw + gw / 2;
+    svg.appendChild(el("rect", {x: cx - bw - 3, y: sy(g.help), width: bw, height: M.t + H - sy(g.help), rx: 3, fill: "var(--chart-4)", opacity: 0.9}));
+    svg.appendChild(el("text", {x: cx - bw/2 - 3, y: sy(g.help) - 4, "text-anchor": "middle", style: "font-size:9.5px; font-weight:600;"}, g.help.toFixed(1) + "%"));
+    svg.appendChild(el("rect", {x: cx + 3, y: sy(g.w2), width: bw, height: M.t + H - sy(g.w2), rx: 3, fill: "var(--chart-5)", opacity: 0.9}));
+    svg.appendChild(el("text", {x: cx + bw/2 + 3, y: sy(g.w2) - 4, "text-anchor": "middle", style: "font-size:9.5px; font-weight:600;"}, g.w2.toFixed(1) + "%"));
+    svg.appendChild(el("text", {x: cx, y: M.t + H + 16, "text-anchor": "middle", style: "font-size:10.5px; font-weight:500;"}, g.label));
+  });
+})();
+</script>
+</body>
+</html>

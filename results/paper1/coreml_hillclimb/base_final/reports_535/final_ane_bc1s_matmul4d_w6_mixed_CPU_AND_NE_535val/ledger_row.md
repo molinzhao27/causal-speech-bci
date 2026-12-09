@@ -1,0 +1,1 @@
+| base_final_w6_mixed_535val | openai/whisper-base.en | ane_bc1s / matmul4d / w6_mixed | 80.98 | causal_step 93.8/100.0%, decode_step_b1 90.9/90.6%, pass2_bidir 92.9/100.0% | —/— | —/— | —/— | — | 1.69816/0.00000000 | greedy 7.43% (+0.32 pp), beam3 6.88% (+0.06 pp), pass2 6.34% (+0.06 pp) | measured, 535/535 val |

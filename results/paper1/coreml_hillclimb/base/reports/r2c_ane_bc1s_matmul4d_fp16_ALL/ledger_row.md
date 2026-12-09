@@ -1,0 +1,1 @@
+| base_r2c_ALL | openai/whisper-base.en | ane_bc1s / matmul4d / fp16 | 169.18 | causal_step 100.0/100.0%, decode_step_b1 97.0/90.6%, pass2_bidir 0.0/0.0% | 3.03/3.09 | 1.85/2.34 | 12.93/13.17 | 57.09 | 0.19766/0.00000000 | greedy 7.77% (+0.97 pp), beam3 7.77% (+0.00 pp), pass2 6.80% (+0.97 pp) | measured, 16/535 val |

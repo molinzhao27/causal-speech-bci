@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif); color: var(--foreground); }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 12px; }
+  .kpi { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius, 10px); padding: 12px 13px; }
+  .kpi .lbl { font-size: 11px; color: var(--muted-foreground); letter-spacing: 0.02em; }
+  .kpi .val { font-size: 20px; font-weight: 700; margin: 4px 0 2px; font-variant-numeric: tabular-nums; }
+  .kpi .note { font-size: 11px; color: var(--muted-foreground); line-height: 1.3; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius, 10px); padding: 16px; }
+  .card h3 { margin: 0 0 2px; font-size: 13.5px; font-weight: 600; }
+  .cap { font-size: 11.5px; color: var(--muted-foreground); margin-bottom: 12px; line-height: 1.35; }
+  .bar-group { margin-bottom: 11px; }
+  .bar-head { display: flex; justify-content: space-between; font-size: 11.5px; margin-bottom: 4px; gap: 8px; }
+  .num { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+  .track { height: 20px; background: var(--secondary); border-radius: 6px; overflow: hidden; position: relative; }
+  .fill { height: 100%; border-radius: 6px; display: flex; align-items: center; padding-left: 7px; font-size: 10.5px; font-weight: 600; color: #fff; white-space: nowrap; }
+  .stack { display: flex; height: 100%; }
+  .budget-line { position: absolute; top: 14px; bottom: 0; width: 2px; background: var(--destructive); opacity: 0.85; }
+  .budget-lbl { position: absolute; top: 0; left: 80%; transform: translateX(-50%); font-size: 10px; color: var(--destructive); font-weight: 600; white-space: nowrap; }
+  table { width: 100%; border-collapse: collapse; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 7px 6px; border-bottom: 1px solid var(--border); text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--muted-foreground); font-weight: 600; font-size: 10.5px; }
+  tr:last-child td { border-bottom: none; }
+  .pill { display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 600; margin-right: 4px; }
+  .pill.p { background: var(--info-surface, rgba(59,130,246,0.16)); color: var(--info, var(--chart-1)); }
+  .pill.u { background: var(--accent-surface, rgba(34,197,94,0.16)); color: var(--success, var(--chart-2)); }
+  .pill.o { background: var(--warning-surface, rgba(245,158,11,0.16)); color: var(--warning, var(--chart-3)); }
+  .legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; color: var(--muted-foreground); margin-top: 8px; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+  @media (max-width: 620px) { .kpis { grid-template-columns: repeat(2, 1fr); } .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+  <div class="kpis">
+    <div class="kpi">
+      <div class="lbl">Observed Display (LA-3 p50)</div>
+      <div class="val" style="color:var(--chart-1)">414.8 ms</div>
+      <div class="note">vs 8,571 ms Offline (<b>20.7× faster</b>)</div>
+    </div>
+    <div class="kpi">
+      <div class="lbl">Observed Tail (LA-3 p95)</div>
+      <div class="val" style="color:var(--chart-2)">801.0 ms</div>
+      <div class="note">vs 21,128 ms Offline (<b>26.4× faster</b>)</div>
+    </div>
+    <div class="kpi">
+      <div class="lbl">Paced / Unpaced Chunk p50</div>
+      <div class="val" style="color:var(--success, var(--chart-2))">81.2 / 28.5 ms</div>
+      <div class="note"><b>0 / 758</b> overruns · 3.9–11.2× RT</div>
+    </div>
+    <div class="kpi">
+      <div class="lbl">Exact PyTorch Parity</div>
+      <div class="val" style="color:var(--chart-4)">4,584 / 4,584</div>
+      <div class="note">3 runs · nominal · 432 MB med</div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h3>Observed Word Display Lag (Paced, CADisplayLink)</h3>
+      <div class="cap">Aligned neural word end → stabilized exact word on iPhone 18 Pro Max screen (12 trials, 92 words, max sleep jitter 1.70 ms).</div>
+
+      <div class="bar-group">
+        <div class="bar-head"><span><b>Causal LA-3 (Ours)</b></span><span class="num">415 / 801 ms</span></div>
+        <div class="track">
+          <div class="fill" style="width:3.8%;min-width:6px;background:var(--chart-1);opacity:0.35;position:absolute;left:0"></div>
+          <div class="fill" style="width:1.96%;min-width:4px;background:var(--chart-1);position:absolute;left:0"></div>
+        </div>
+      </div>
+
+      <div class="bar-group">
+        <div class="bar-head"><span><b>Causal Unconstrained</b></span><span class="num">434 / 3,345 ms</span></div>
+        <div class="track">
+          <div class="fill" style="width:15.8%;background:var(--chart-2);opacity:0.35;position:absolute;left:0"></div>
+          <div class="fill" style="width:2.05%;min-width:4px;background:var(--chart-2);position:absolute;left:0"></div>
+        </div>
+      </div>
+
+      <div class="bar-group">
+        <div class="bar-head"><span><b>Offline FETTUCCINE</b></span><span class="num">8,571 / 21,128 ms</span></div>
+        <div class="track">
+          <div class="fill" style="width:100%;background:var(--destructive);opacity:0.28;position:absolute;left:0"></div>
+          <div class="fill" style="width:40.56%;background:var(--destructive);position:absolute;left:0">p50: 8.57 s</div>
+        </div>
+      </div>
+
+      <div class="legend">
+        <span><span class="dot" style="background:var(--chart-1)"></span>Solid = p50</span>
+        <span><span class="dot" style="background:var(--chart-1);opacity:0.35"></span>Shaded = p95</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Per-320 ms Chunk Compute vs. Budget (DVFS)</h3>
+      <div class="cap">Encode + KV-cached decode p50 (bars) and p95 tick vs. 320 ms chunk budget (scale 0–400 ms).</div>
+
+      <div style="position:relative">
+        <div class="bar-group">
+          <div class="bar-head"><span><b>Unpaced · CPU + GPU</b></span><span class="num">28.5 ms (p95 75.2)</span></div>
+          <div class="track">
+            <div class="stack" style="width:7.13%">
+              <div style="width:33%;background:var(--chart-2)"></div>
+              <div style="width:67%;background:var(--chart-1)"></div>
+            </div>
+            <div style="position:absolute;top:0;bottom:0;left:18.8%;width:2px;background:var(--warning, #f59e0b)"></div>
+            <div style="position:absolute;top:0;bottom:0;left:80%;width:2px;background:var(--destructive);opacity:0.85"></div>
+          </div>
+        </div>
+
+        <div class="bar-group">
+          <div class="bar-head"><span><b>Unpaced · All</b></span><span class="num">28.5 ms (p95 76.0)</span></div>
+          <div class="track">
+            <div class="stack" style="width:7.13%">
+              <div style="width:33%;background:var(--chart-2)"></div>
+              <div style="width:67%;background:var(--chart-1)"></div>
+            </div>
+            <div style="position:absolute;top:0;bottom:0;left:19.0%;width:2px;background:var(--warning, #f59e0b)"></div>
+            <div style="position:absolute;top:0;bottom:0;left:80%;width:2px;background:var(--destructive);opacity:0.85"></div>
+          </div>
+        </div>
+
+        <div class="bar-group">
+          <div class="bar-head"><span><b>Paced · CPU + GPU</b></span><span class="num">81.2 ms (p95 149.7)</span></div>
+          <div class="track">
+            <div class="stack" style="width:20.3%">
+              <div style="width:43%;background:var(--chart-2)"></div>
+              <div style="width:57%;background:var(--chart-1)"></div>
+            </div>
+            <div style="position:absolute;top:0;bottom:0;left:37.4%;width:2px;background:var(--warning, #f59e0b)"></div>
+            <div style="position:absolute;top:0;bottom:0;left:80%;width:2px;background:var(--destructive);opacity:0.85"></div>
+          </div>
+        </div>
+
+        <div class="bar-group" style="margin-bottom:4px">
+          <div class="bar-head"><span><b>Offline · Paced (1× end)</b></span><span class="num">157.3 ms (p95 175.5)</span></div>
+          <div class="track">
+            <div class="stack" style="width:39.3%">
+              <div style="width:31%;background:var(--warning, #f59e0b)"></div>
+              <div style="width:69%;background:var(--destructive)"></div>
+            </div>
+            <div style="position:absolute;top:0;bottom:0;left:43.9%;width:2px;background:var(--warning, #f59e0b)"></div>
+            <div style="position:absolute;top:0;bottom:0;left:80%;width:2px;background:var(--destructive);opacity:0.85"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="legend">
+        <span><span class="dot" style="background:var(--chart-2)"></span>Encode</span>
+        <span><span class="dot" style="background:var(--chart-1)"></span>Decode</span>
+        <span><span class="dot" style="background:var(--warning, #f59e0b)"></span>p95</span>
+        <span><span class="dot" style="background:var(--destructive)"></span>320 ms budget</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>Physical iPhone 18 Pro Max (<code>iPhone19,3</code>, iOS 27.0, Release, No LLDB) — Archived Runs</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Run / Policy</th>
+          <th>Chunk p50 / p95</th>
+          <th>First Draft p50</th>
+          <th>Stabilized p50 / p95</th>
+          <th>Observed Display p50 / p95</th>
+          <th>Parity</th>
+          <th>Peak RAM</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><span class="pill p">Paced</span><b>LA-3 (CPU+GPU)</b></td>
+          <td>81.2 / 149.7 ms</td>
+          <td>404.8 ms</td>
+          <td><b>407.5</b> / <b>790.7 ms</b></td>
+          <td><b>414.8</b> / <b>801.0 ms</b></td>
+          <td>758/758</td>
+          <td>1,365 MB</td>
+        </tr>
+        <tr>
+          <td><span class="pill p">Paced</span>Unconstrained (CPU+GPU)</td>
+          <td>82.9 / 148.8 ms</td>
+          <td>402.4 ms</td>
+          <td>418.1 / 3,328.1 ms</td>
+          <td>433.8 / 3,345.1 ms</td>
+          <td>758/758</td>
+          <td>1,365 MB</td>
+        </tr>
+        <tr>
+          <td><span class="pill o">Paced</span>Offline FETTUCCINE</td>
+          <td>157.3 / 175.5 ms</td>
+          <td>8,576.6 ms</td>
+          <td>8,553.9 / 21,108.2 ms</td>
+          <td>8,570.6 / 21,127.6 ms</td>
+          <td>12/12</td>
+          <td>1,365 MB</td>
+        </tr>
+        <tr>
+          <td><span class="pill u">Unpaced</span>LA-3 (CPU+GPU)</td>
+          <td><b>28.5</b> / 75.2 ms</td>
+          <td>348.6 ms</td>
+          <td><b>352.0</b> / <b>735.0 ms</b></td>
+          <td>—</td>
+          <td>758/758</td>
+          <td>1,357 MB</td>
+        </tr>
+        <tr>
+          <td><span class="pill u">Unpaced</span>LA-3 (All)</td>
+          <td><b>28.5</b> / 76.0 ms</td>
+          <td>348.5 ms</td>
+          <td><b>351.9</b> / <b>735.0 ms</b></td>
+          <td>—</td>
+          <td>758/758</td>
+          <td>1,337 MB</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</body>
+</html>

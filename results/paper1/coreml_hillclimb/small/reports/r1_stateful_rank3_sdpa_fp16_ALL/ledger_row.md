@@ -1,0 +1,1 @@
+| small_r1_fp16 | openai/whisper-small.en | stateful_rank3 / sdpa / fp16 | 522.14 | causal_step 0.0/0.0%, decode_step_b1 0.0/0.0%, pass2_bidir 0.0/0.0% | 6.02/6.45 | 4.99/5.41 | 38.85/44.57 | 80.67 | 2.74294/0.00000000 | — | architecture stub |

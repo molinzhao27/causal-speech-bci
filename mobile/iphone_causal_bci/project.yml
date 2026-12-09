@@ -1,0 +1,54 @@
+name: CausalBCIBench
+options:
+  deploymentTarget:
+    iOS: "18.0"
+    macOS: "15.0"
+targets:
+  CausalBCIBench:
+    attributes:
+      ProvisioningStyle: Automatic
+    type: application
+    platform: iOS
+    sources:
+      - App
+      - path: Resources
+        excludes: ["*.mlpackage", "Spikes", "trial_*.bin"]
+      - path: Resources/Spikes
+        type: folder
+        buildPhase: resources
+      - path: Resources/CausalEncoder.mlpackage
+        type: file
+        buildPhase: sources
+      - path: Resources/OfflineEncoder.mlpackage
+        type: file
+        buildPhase: sources
+      - path: Resources/WhisperDecoderStep.mlpackage
+        type: file
+        buildPhase: sources
+    settings:
+      base:
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: "Apple Development"
+        PRODUCT_BUNDLE_IDENTIFIER: org.bitexperiments.CausalBCIBench
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        SWIFT_OPTIMIZATION_LEVEL: "-O"
+        CURRENT_PROJECT_VERSION: 1
+        MARKETING_VERSION: "1.0"
+schemes:
+  CausalBCIBench:
+    build:
+      targets:
+        CausalBCIBench: all
+    run:
+      config: Release
+      debugEnabled: false
+      disableMainThreadChecker: true
+      enableGPUFrameCaptureMode: disabled
+      enableGPUValidationMode: false
+      disableThreadPerformanceChecker: true
+      simulateLocation:
+        allow: false

@@ -1,0 +1,1180 @@
+{
+  "checkpoint_sha256": "7bb50d010458a8e3865c194d970f4fce136bfb88f379e296adfc40a3e8479c50",
+  "cache_sha256": "f1b7feb5fa6cd8a6c0b4a8138d31847c03e5131b8259b5aa7cbb12943bc75018",
+  "alignment_sha256": "924ebac1b3d50dd283d147685385dcaa6b36dbe952b14a35fc0c1820395925ea",
+  "quiet_tail_quanta": 0,
+  "reviser_checkpoint_sha256": "2ab1a4666eed84a832061b921bc1ee0303c18b0185cfc67a00794489e35f0b8d",
+  "reviser_settings": {
+    "reviser_ckpt_dir": "/mnt/bigd/bit-e2e/paper1_twopass/checkpoints/fettuccine-base-s42",
+    "reviser_checkpoint_file": "BEST.pt",
+    "reviser_beam_size": 2,
+    "reviser_beam_len_pen": 0.6,
+    "w_reviser_preroll": 144,
+    "reviser_trim_hold": true,
+    "w_reviser_max": 1500,
+    "reviser_min_lead_bins": 112,
+    "reviser_max_len_delta": 2,
+    "max_tokens": 96
+  },
+  "ctc_calibration": {
+    "threshold": 0.001839399337768555,
+    "fpr": 0.00998875534851118,
+    "sensitivity": 0.6938381674675312,
+    "fixed_threshold": 0.35,
+    "fixed_fpr": 0.001431137462213572,
+    "fixed_sensitivity": 0.5385765838785002,
+    "quiet_windows": 68477,
+    "active_windows": 103638
+  },
+  "continuous_protocol": {
+    "ordering_seeds": [
+      42,
+      43,
+      44
+    ],
+    "primary_order": "recorded",
+    "session_blocked": true,
+    "state_weights_source": null,
+    "full_seq_gap_bins": 256,
+    "listening_gap_bins": 256,
+    "wake_modes": [
+      "ctc_gated_decoder"
+    ],
+    "primary_threshold": 0.001839399337768555,
+    "sensitivity_threshold": 0.35,
+    "causal_scaler": "none",
+    "primary_listening_block": 15,
+    "primary_stats_block": 12,
+    "min_word_gate": 0.9,
+    "max_do_nothing_gate": 0.1,
+    "bootstrap_unit": "session",
+    "bootstrap_draws": 10000
+  },
+  "validation_days": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    29,
+    30,
+    31
+  ],
+  "unaligned_validation_days": [],
+  "settings": {
+    "val_only": true,
+    "cache": "/mnt/bigd/bit-e2e/data/t15_b2t25_cache.h5",
+    "checkpoint_dir": "/mnt/bigd/bit-e2e/paper1_twopass/checkpoints/pilot2_causal_l0_v2b_s42",
+    "alignments": "/mnt/bigd/bit-e2e/paper1_twopass/alignments/t15_past33_gru_align",
+    "out": "/mnt/bigd/bit-e2e/paper1_twopass/results/listening_and_fullseq/t15_v2b_base_full_seq_twopass_b2",
+    "checkpoint_file": "BEST.pt",
+    "reviser_ckpt_dir": "/mnt/bigd/bit-e2e/paper1_twopass/checkpoints/fettuccine-base-s42",
+    "reviser_checkpoint_file": "BEST.pt",
+    "reviser_beam_size": 2,
+    "reviser_beam_len_pen": 0.6,
+    "w_reviser_preroll": 144,
+    "reviser_trim_hold": true,
+    "w_reviser_max": 1500,
+    "reviser_min_lead_bins": 112,
+    "reviser_max_len_delta": 2,
+    "frozen_aligner_ckpt": null,
+    "days": null,
+    "suites": "full_seq",
+    "listening_mat": null,
+    "attempted_mat": null,
+    "mouthed_mat": null,
+    "reading_mat": null,
+    "seeds": "42,43,44",
+    "full_seq_gap_sec": 5.12,
+    "listening_turn_sec": 5.12,
+    "causal_scaler": "none",
+    "raw_val_h5": null,
+    "chain_turns": "2,3,5",
+    "inter_turn_pauses_sec": "0.5,2,5,15,60",
+    "pure_silence_sec": 60.0,
+    "midpause_sec": "0,1.5,3,5",
+    "tail_sec": 4.0,
+    "wake_modes": "ctc_gated_decoder",
+    "calibrate_ctc_on_train": true,
+    "policy": "la3",
+    "beam_size": 1,
+    "seed": 42,
+    "all_turn_wake_modes": false,
+    "max_chains": 0,
+    "max_midpause_trials": 0,
+    "max_silence_sessions": 0,
+    "max_trials": 0,
+    "max_tokens": 96,
+    "w_preroll": 144,
+    "ctc_thresh": 0.001839399337768555,
+    "ctc_min_frames": 2,
+    "nsp_wake_thresh": 0.5,
+    "eos_hold_quanta": 5,
+    "quiet_tail_quanta": 0,
+    "false_wake_abort_quanta": 4,
+    "device": "cuda",
+    "flush_bins": 24
+  },
+  "n_selected": 535,
+  "metrics": [],
+  "pause_sweep_pooled": [],
+  "suite_counts": {
+    "full_seq": 120
+  },
+  "scoring": {
+    "wer": "Word edits divided by reference words, pooled across streams.",
+    "turn_wer": "Delivered-turn edits per reference word in each turn position.",
+    "stream_turn_wer": "Stream alignment partitioned by reference turn. Insertions attach left.",
+    "committed_fwpm": "Surviving words first displayed during guarded silence, per guarded minute.",
+    "displayed_fwpm": "All display arrivals during guarded silence, per guarded minute.",
+    "confidence": "Confidence at first display for surviving words. Reference coverage counts correct retained words per reference word.",
+    "delivered_turn_wer": "Score finalized releases in reference time windows, charging deletions for missing releases and insertions for extra releases.",
+    "endpoint": "First self-endpoint at or after the aligned last word end.",
+    "naive_no_reset": "Sliding 1488-bin input with a persistent decoding policy.",
+    "tail": "Same-day pre-speech segments, with post-speech fallback on days lacking pre-speech donors.",
+    "splice_source": "Rest uses only inter-trial intervals. Arm B joins intact inter-trial rest intervals when the gap exceeds a recorded rest. Arm C uses one uninterrupted listening window starting at a heard cue, including native inter-trial timing. Both use block 15 and prepared-input statistics from block 12.",
+    "inference_unit": "Sessions condition on the recorded gap sources and this training seed. Ordering seeds share all trials.",
+    "attempted_live_word_rate": "Fraction of attempted word trials with a surviving live word by arrival time.",
+    "heard_word_leak_count": "Count each surviving word once if a matching delay-to-go stimulus overlaps the four-second lookback. Finalized revised text uses the wake-to-end interval plus four seconds before wake.",
+    "gate_profile": "Four consecutive 32-bin windows from heard-cue onset, truncated at the next trial. DO_NOTHING trials have a separate rate.",
+    "listening_live_arrival_fwpm": "Primary live rate. Count surviving live words by first arrival inside a gap, including pending words.",
+    "listening_fwpm": "Live words from releases contained in one gap plus pending arrivals in a gap, divided by gap minutes.",
+    "adaptive_playback": "After a user wake and a live-word endpoint, the fixed-mix updater uses the turn window with scheduled playback frames removed. The decoder receives no cue.",
+    "source_uncertainty": "Source intervals keep all pieces and repeated exposures from each original trial together. The isolated recording covers one date.",
+    "pass2_word_revision_rate": "Word edit distance from live to final text per live word in released turns.",
+    "pass2_turns_revised_frac": "Released turns with changed text divided by all released turns.",
+    "pass2_correct_broken": "Previously correct reference words lost in delivered-turn alignment.",
+    "pass2_wrong_fixed": "Newly correct reference words in delivered-turn alignment.",
+    "live_wake_in_gap_committed_fwpm": "Live words in released turns that woke in the gap, plus pending words first displayed in the gap, per full gap minute.",
+    "revised_gap_committed_fwpm": "Final words in released turns that woke in the gap, plus pending words first displayed in the gap, per full gap minute."
+  },
+  "multi_seed_summary": {
+    "estimates": [
+      {
+        "suite": "full_seq",
+        "wake_mode": "ctc_gated_decoder",
+        "primary_order": "recorded",
+        "order_key": "block_trial",
+        "ordering_seeds": [
+          42,
+          43,
+          44
+        ],
+        "sessions": 30,
+        "resamples": 10000,
+        "arm": "A_same_session_silence",
+        "per_ordering": {
+          "recorded": {
+            "expected_turns": 535,
+            "delivered_turns": 553,
+            "missed_turns": 4,
+            "extra_turns": 22,
+            "gap_spanning_turns_count": 323,
+            "rollover_count": 24,
+            "stream_wer": 0.25502008032128515,
+            "live_stream_wer": 0.2794033275960987,
+            "delivered_turn_wer": 0.27051061388410785,
+            "live_delivered_turn_wer": 0.29460699942627655,
+            "gap_gate_fire_rate": 0.19121287128712872,
+            "listening_live_arrival_fwpm": 6.868811881188119,
+            "listening_fwpm": 0.0,
+            "revised_listening_fwpm": 0.0,
+            "listening_false_wakes_per_min": 10.999381188118813,
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false,
+            "per_session": {
+              "1": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "2": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "3": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "4": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "5": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "6": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "7": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "8": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "9": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "10": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "11": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "12": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "13": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "14": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "15": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "16": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "17": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "18": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "19": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "20": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "21": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "22": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "23": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "24": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "25": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "26": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "27": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "29": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "30": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "31": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              }
+            }
+          },
+          "42": {
+            "expected_turns": 535,
+            "delivered_turns": 553,
+            "missed_turns": 1,
+            "extra_turns": 19,
+            "gap_spanning_turns_count": 322,
+            "rollover_count": 26,
+            "stream_wer": 0.22547332185886404,
+            "live_stream_wer": 0.24928284566838785,
+            "delivered_turn_wer": 0.23264486517498564,
+            "live_delivered_turn_wer": 0.25760183591508895,
+            "gap_gate_fire_rate": 0.18774752475247525,
+            "listening_live_arrival_fwpm": 6.381497524752476,
+            "listening_fwpm": 0.0,
+            "revised_listening_fwpm": 0.0,
+            "listening_false_wakes_per_min": 10.744121287128714,
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false,
+            "per_session": {
+              "1": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "2": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "3": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "4": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "5": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "6": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "7": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "8": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "9": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "10": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "11": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "12": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "13": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "14": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "15": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "16": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "17": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "18": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "19": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "20": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "21": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "22": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "23": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "24": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "25": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "26": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "27": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "29": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "30": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "31": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              }
+            }
+          },
+          "43": {
+            "expected_turns": 535,
+            "delivered_turns": 554,
+            "missed_turns": 3,
+            "extra_turns": 22,
+            "gap_spanning_turns_count": 315,
+            "rollover_count": 25,
+            "stream_wer": 0.2214572576018359,
+            "live_stream_wer": 0.2469879518072289,
+            "delivered_turn_wer": 0.23866896156052783,
+            "live_delivered_turn_wer": 0.26391279403327594,
+            "gap_gate_fire_rate": 0.18477722772277227,
+            "listening_live_arrival_fwpm": 6.40470297029703,
+            "listening_fwpm": 0.023205445544554455,
+            "revised_listening_fwpm": 0.023205445544554455,
+            "listening_false_wakes_per_min": 10.744121287128714,
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false,
+            "per_session": {
+              "1": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "2": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "3": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "4": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "5": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "6": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "7": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "8": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "9": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "10": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "11": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "12": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "13": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "14": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "15": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "16": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "17": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "18": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "19": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "20": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "21": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "22": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "23": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "24": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "25": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "26": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "27": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "29": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "30": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "31": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              }
+            }
+          },
+          "44": {
+            "expected_turns": 535,
+            "delivered_turns": 554,
+            "missed_turns": 5,
+            "extra_turns": 24,
+            "gap_spanning_turns_count": 327,
+            "rollover_count": 26,
+            "stream_wer": 0.22948938611589215,
+            "live_stream_wer": 0.25817555938037867,
+            "delivered_turn_wer": 0.2535857716580608,
+            "live_delivered_turn_wer": 0.28284566838783703,
+            "gap_gate_fire_rate": 0.18725247524752475,
+            "listening_live_arrival_fwpm": 6.775990099009901,
+            "listening_fwpm": 0.0,
+            "revised_listening_fwpm": 0.0,
+            "listening_false_wakes_per_min": 10.860148514851485,
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false,
+            "per_session": {
+              "1": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "2": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "3": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "4": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "5": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "6": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "7": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "8": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "9": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "10": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "11": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "12": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "13": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "14": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "15": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "16": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "17": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "18": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "19": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "20": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "21": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "22": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "23": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "24": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "25": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "26": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "27": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "29": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "30": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              },
+              "31": {
+                "scaler_updates": 0,
+                "scaler_class_bins": {},
+                "tx_only": false
+              }
+            }
+          }
+        },
+        "stream_wer": {
+          "mean": 0.25502008032128515,
+          "ordering_mean": 0.22547332185886404,
+          "session_bootstrap_ci95": [
+            0.20424395782019705,
+            0.31846414204052664
+          ],
+          "ordering_sd": 0.004016064257028121,
+          "ordering_min": 0.2214572576018359,
+          "ordering_max": 0.22948938611589215
+        },
+        "live_stream_wer": {
+          "mean": 0.2794033275960987,
+          "ordering_mean": 0.25148211895199846,
+          "session_bootstrap_ci95": [
+            0.22860504133914758,
+            0.3404508021242654
+          ],
+          "ordering_sd": 0.005909166018542896,
+          "ordering_min": 0.2469879518072289,
+          "ordering_max": 0.25817555938037867
+        },
+        "delivered_turn_wer": {
+          "mean": 0.27051061388410785,
+          "ordering_mean": 0.24163319946452474,
+          "session_bootstrap_ci95": [
+            0.21238876502851828,
+            0.3412610777905051
+          ],
+          "ordering_sd": 0.010780557538775243,
+          "ordering_min": 0.23264486517498564,
+          "ordering_max": 0.2535857716580608
+        },
+        "live_delivered_turn_wer": {
+          "mean": 0.29460699942627655,
+          "ordering_mean": 0.26812009944540066,
+          "session_bootstrap_ci95": [
+            0.23640182537605914,
+            0.3629011070414331
+          ],
+          "ordering_sd": 0.013137306938684694,
+          "ordering_min": 0.25760183591508895,
+          "ordering_max": 0.28284566838783703
+        },
+        "gap_gate_fire_rate": {
+          "mean": 0.19121287128712872,
+          "ordering_mean": 0.1865924092409241,
+          "session_bootstrap_ci95": [
+            0.1712677192447826,
+            0.21278243882941206
+          ],
+          "ordering_sd": 0.0015913615117150103,
+          "ordering_min": 0.18477722772277227,
+          "ordering_max": 0.18774752475247525
+        },
+        "listening_live_arrival_fwpm": {
+          "mean": 6.868811881188119,
+          "ordering_mean": 6.520730198019803,
+          "session_bootstrap_ci95": [
+            5.988623760618664,
+            7.762072227321258
+          ],
+          "ordering_sd": 0.2213658419129668,
+          "ordering_min": 6.381497524752476,
+          "ordering_max": 6.775990099009901
+        },
+        "listening_fwpm": {
+          "mean": 0.0,
+          "ordering_mean": 0.007735148514851485,
+          "session_bootstrap_ci95": [
+            0.0,
+            0.0
+          ],
+          "ordering_sd": 0.013397670231813714,
+          "ordering_min": 0.0,
+          "ordering_max": 0.023205445544554455
+        },
+        "revised_listening_fwpm": {
+          "mean": 0.0,
+          "ordering_mean": 0.007735148514851485,
+          "session_bootstrap_ci95": [
+            0.0,
+            0.0
+          ],
+          "ordering_sd": 0.013397670231813714,
+          "ordering_min": 0.0,
+          "ordering_max": 0.023205445544554455
+        },
+        "listening_false_wakes_per_min": {
+          "mean": 10.999381188118813,
+          "ordering_mean": 10.782797029702971,
+          "session_bootstrap_ci95": [
+            10.131116650315944,
+            11.87994216473568
+          ],
+          "ordering_sd": 0.06698835115906795,
+          "ordering_min": 10.744121287128714,
+          "ordering_max": 10.860148514851485
+        },
+        "scaler_updates": 0,
+        "scaler_class_bins": {},
+        "tx_only": false,
+        "per_session": {
+          "1": {
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false
+          },
+          "2": {
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false
+          },
+          "3": {
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false
+          },
+          "4": {
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false
+          },
+          "5": {
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false
+          },
+          "6": {
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false
+          },
+          "7": {
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false
+          },
+          "8": {
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false
+          },
+          "9": {
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false
+          },
+          "10": {
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false
+          },
+          "11": {
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false
+          },
+          "12": {
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false
+          },
+          "13": {
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false
+          },
+          "14": {
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false
+          },
+          "15": {
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false
+          },
+          "16": {
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false
+          },
+          "17": {
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false
+          },
+          "18": {
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false
+          },
+          "19": {
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false
+          },
+          "20": {
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false
+          },
+          "21": {
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false
+          },
+          "22": {
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false
+          },
+          "23": {
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false
+          },
+          "24": {
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false
+          },
+          "25": {
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false
+          },
+          "26": {
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false
+          },
+          "27": {
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false
+          },
+          "29": {
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false
+          },
+          "30": {
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false
+          },
+          "31": {
+            "scaler_updates": 0,
+            "scaler_class_bins": {},
+            "tx_only": false
+          }
+        }
+      }
+    ],
+    "paired_contrasts": [
+      {
+        "suite": "full_seq",
+        "wake_mode": "ctc_gated_decoder",
+        "primary_order": "recorded",
+        "order_key": "block_trial",
+        "ordering_seeds": [
+          42,
+          43,
+          44
+        ],
+        "sessions": 30,
+        "resamples": 10000,
+        "arm": "A_same_session_silence",
+        "contrast": "revised_minus_live",
+        "stream_wer": {
+          "mean": -0.02438324727481354,
+          "ordering_mean": -0.026008797093134445,
+          "session_bootstrap_ci95": [
+            -0.03582973521854651,
+            -0.013185410977415954
+          ],
+          "ordering_sd": 0.0024732295192919427,
+          "ordering_min": -0.02868617326448652,
+          "ordering_max": -0.023809523809523808,
+          "session_sign_flip_p": 0.00041741132736206055
+        },
+        "delivered_turn_wer": {
+          "mean": -0.024096385542168676,
+          "ordering_mean": -0.026486899980875885,
+          "session_bootstrap_ci95": [
+            -0.035512352362170395,
+            -0.01300512474465432
+          ],
+          "ordering_sd": 0.002405765084224349,
+          "ordering_min": -0.029259896729776247,
+          "ordering_max": -0.02495697074010327,
+          "session_sign_flip_p": 0.0005014240741729736
+        }
+      }
+    ],
+    "population": "Historical validation sessions conditional on checkpoint and recorded gap sources."
+  },
+  "passive_listening": [],
+  "within_recording_turn_taking": [],
+  "source_segment_summary": []
+}

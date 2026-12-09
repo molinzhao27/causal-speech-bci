@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif); color: var(--foreground); }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 12px; }
+  .kpi { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius, 10px); padding: 11px 12px; }
+  .kpi .lbl { font-size: 10.5px; color: var(--muted-foreground); }
+  .kpi .val { font-size: 20px; font-weight: 700; margin: 3px 0 2px; font-variant-numeric: tabular-nums; }
+  .kpi .note { font-size: 10.5px; color: var(--muted-foreground); line-height: 1.3; }
+  .grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 12px; margin-bottom: 12px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius, 10px); padding: 14px 16px; }
+  .card h3 { margin: 0 0 2px; font-size: 13px; font-weight: 600; }
+  .cap { font-size: 11px; color: var(--muted-foreground); margin-bottom: 11px; line-height: 1.35; }
+  .bar-group { margin-bottom: 10px; }
+  .bar-head { display: flex; justify-content: space-between; font-size: 11.5px; margin-bottom: 3px; gap: 6px; }
+  .num { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+  .track { height: 18px; background: var(--secondary); border-radius: 5px; overflow: hidden; position: relative; }
+  .fill { height: 100%; border-radius: 5px; display: flex; align-items: center; padding-left: 6px; font-size: 10px; font-weight: 600; color: #fff; white-space: nowrap; }
+  table { width: 100%; border-collapse: collapse; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 6px 6px; border-bottom: 1px solid var(--border); text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--muted-foreground); font-weight: 600; font-size: 10.5px; }
+  tr:last-child td { border-bottom: none; }
+  .pill { display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: 9.5px; font-weight: 600; margin-right: 4px; }
+  .pill.g { background: rgba(34,197,94,0.16); color: var(--success, var(--chart-2)); }
+  .pill.r { background: rgba(239,68,68,0.16); color: var(--destructive); }
+  .pill.m { background: var(--secondary); color: var(--muted-foreground); }
+  @media (max-width: 640px) { .kpis { grid-template-columns: repeat(2, 1fr); } .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+  <div class="kpis">
+    <div class="kpi">
+      <div class="lbl">320 ms LA-3 WER (k = all)</div>
+      <div class="val" style="color:var(--chart-2)">21.91%</div>
+      <div class="note">vs 37.67% std FT (<b>−15.8 pp</b>) &amp; 81.57% zero-shot</div>
+    </div>
+    <div class="kpi">
+      <div class="lbl">Pre-Onset Hallucinations</div>
+      <div class="val" style="color:var(--chart-1)">0.00–0.07%</div>
+      <div class="note">vs <b>8.59%</b> std FT (<b>123× fewer</b>, p = 0.031)</div>
+    </div>
+    <div class="kpi">
+      <div class="lbl">Screen Flicker (NE_ref)</div>
+      <div class="val" style="color:var(--chart-2)">0.13</div>
+      <div class="note">vs <b>1.03</b> std FT (<b>7.9× less</b>, p = 0.0020)</div>
+    </div>
+    <div class="kpi">
+      <div class="lbl">AR-Tail W2+H Rescue</div>
+      <div class="val" style="color:var(--chart-4)">21.46%</div>
+      <div class="note">vs <b>72.22%</b> std FT collapse (<b>−50.8 pp</b>!)</div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h3>A. 320 ms LA-3 Streaming WER vs. Offline (Months 9–20, n = 167)</h3>
+      <div class="cap">Standard full-sentence fine-tuning recovers offline WER (19.4%) but breaks 320 ms LA-3 streaming (37.7%). Prefix-preserving fine-tuning keeps streaming within 1.9 pp of offline (21.9%).</div>
+
+      <div class="bar-group">
+        <div class="bar-head"><span>Zero-shot (k = 0) · LA-3 / Offline</span><span class="num">81.6% / 79.0%</span></div>
+        <div class="track"><div class="fill" style="width:81.6%;background:var(--muted-foreground)">81.6%</div></div>
+      </div>
+
+      <div class="bar-group">
+        <div class="bar-head"><span>Standard FT (k = 50) · LA-3</span><span class="num" style="color:var(--destructive)">52.2% (Off 44.5%)</span></div>
+        <div class="track"><div class="fill" style="width:52.2%;background:var(--destructive)">52.2%</div></div>
+      </div>
+
+      <div class="bar-group">
+        <div class="bar-head"><span><b>Prefix-Preserving FT (k = 50)</b> · LA-3</span><span class="num" style="color:var(--chart-2)">42.1% (Off 41.3%)</span></div>
+        <div class="track"><div class="fill" style="width:42.1%;background:var(--chart-2)">42.1% (−10.1 pp)</div></div>
+      </div>
+
+      <div class="bar-group">
+        <div class="bar-head"><span>Standard FT (k = all) · LA-3</span><span class="num" style="color:var(--destructive)">37.7% (Off 19.4%)</span></div>
+        <div class="track"><div class="fill" style="width:37.7%;background:var(--destructive)">37.7% (+18.3 pp gap!)</div></div>
+      </div>
+
+      <div class="bar-group" style="margin-bottom:2px">
+        <div class="bar-head"><span><b>Prefix-Preserving FT (k = all)</b> · LA-3</span><span class="num" style="color:var(--chart-2)">21.9% (Off 20.0%)</span></div>
+        <div class="track"><div class="fill" style="width:21.9%;background:var(--chart-2)">21.9%</div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>B. Silence Control &amp; Flicker Degradation Under Drift</h3>
+      <div class="cap">Standard fine-tuning erases &lt;|nocaptions|&gt; silence control, causing 8.6% pre-onset hallucinations and 1.03 erasures/word. Prefix-preserving FT keeps both flat across 10 future sessions.</div>
+
+      <div class="bar-group">
+        <div class="bar-head"><span>Pre-onset · Standard FT (k = all)</span><span class="num" style="color:var(--destructive)">8.59%</span></div>
+        <div class="track"><div class="fill" style="width:85.9%;background:var(--destructive)">8.59% (61× jump)</div></div>
+      </div>
+
+      <div class="bar-group">
+        <div class="bar-head"><span>Pre-onset · Standard FT (k = 50)</span><span class="num" style="color:var(--warning, #f59e0b)">6.58%</span></div>
+        <div class="track"><div class="fill" style="width:65.8%;background:var(--warning, #f59e0b)">6.58%</div></div>
+      </div>
+
+      <div class="bar-group">
+        <div class="bar-head"><span><b>Pre-onset · Prefix FT (k = all / 50)</b></span><span class="num" style="color:var(--chart-2)">0.07% / 0.00%</span></div>
+        <div class="track"><div class="fill" style="width:1.5%;min-width:6px;background:var(--chart-2)"></div></div>
+      </div>
+
+      <div class="bar-group" style="margin-top:14px">
+        <div class="bar-head"><span>Flicker NE · Standard FT (k = all)</span><span class="num" style="color:var(--destructive)">1.03 erasures/word</span></div>
+        <div class="track"><div class="fill" style="width:86%;background:var(--destructive)">1.03</div></div>
+      </div>
+
+      <div class="bar-group" style="margin-bottom:2px">
+        <div class="bar-head"><span><b>Flicker NE · Prefix FT (k = all)</b></span><span class="num" style="color:var(--chart-2)">0.13 erasures/word</span></div>
+        <div class="track"><div class="fill" style="width:11%;background:var(--chart-2)">0.13</div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>T15 Chronic Drift Streaming Recalibration (Sessions 34–44, 10 Common-Budget Days, n = 167 Val Trials)</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Recalibration Arm</th>
+          <th>Budget</th>
+          <th>Offline WER</th>
+          <th>320 ms LA-3 WER</th>
+          <th>320 ms W2+H WER</th>
+          <th>Pre-Onset</th>
+          <th>Flicker NE</th>
+          <th>sUPL p50</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><span class="pill m">Zero-shot</span>Frozen historical L=0</td>
+          <td>0</td>
+          <td>78.98%</td>
+          <td>81.57%</td>
+          <td>81.21%</td>
+          <td>0.14%</td>
+          <td>0.49</td>
+          <td>320 ms</td>
+        </tr>
+        <tr>
+          <td><span class="pill r">Std FT</span>Full-sentence fine-tune</td>
+          <td>50</td>
+          <td>44.52%</td>
+          <td>52.18%</td>
+          <td>47.11%</td>
+          <td>6.58%</td>
+          <td>0.42</td>
+          <td>0 ms</td>
+        </tr>
+        <tr>
+          <td><span class="pill g">Prefix FT</span><b>Prefix-preserving fine-tune</b></td>
+          <td>50</td>
+          <td><b>41.32%</b></td>
+          <td><b>42.12%</b></td>
+          <td><b>42.83%</b></td>
+          <td><b>0.00%</b></td>
+          <td><b>0.28</b></td>
+          <td>400 ms</td>
+        </tr>
+        <tr>
+          <td><span class="pill r">Std FT</span>Full-sentence fine-tune</td>
+          <td>all</td>
+          <td><b>19.41%</b></td>
+          <td>37.67%</td>
+          <td>72.22%</td>
+          <td>8.59%</td>
+          <td>1.03</td>
+          <td>−240 ms</td>
+        </tr>
+        <tr>
+          <td><span class="pill g">Prefix FT</span><b>Prefix-preserving fine-tune</b></td>
+          <td>all</td>
+          <td>20.04%</td>
+          <td><b>21.91%</b></td>
+          <td><b>21.46%</b></td>
+          <td><b>0.07%</b></td>
+          <td><b>0.13</b></td>
+          <td>400 ms</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</body>
+</html>

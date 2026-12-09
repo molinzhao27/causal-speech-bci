@@ -1,0 +1,1 @@
+| small_r3_w6_lut | openai/whisper-small.en | ane_bc1s / matmul4d / w6_lut | 209.42 | causal_step 92.6/100.0%, decode_step_b1 91.9/96.4%, pass2_bidir 91.7/100.0% | 7.17/7.83 | 3.95/5.34 | 220.73/226.62 | 372.74 | 40.48724/0.00000000 | — | architecture stub |

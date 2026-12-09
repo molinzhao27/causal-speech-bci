@@ -1,0 +1,1 @@
+| sirloin_small_v2g_convft_w8_NE_64val | openai/whisper-small.en | ane_bc1s / matmul4d / w8 | 274.19 | causal_step 92.8/100.0%, decode_step_b1 92.1/96.5%, pass2_bidir 91.8/100.0% | 7.06/7.15 | 3.98/5.34 | 30.63/30.98 | 202.26 | 16.35566/0.00000000 | greedy 4.80% (-0.24 pp), beam3 3.84% (-0.48 pp), pass2 5.04% (+0.24 pp) | measured, 64/713 val |

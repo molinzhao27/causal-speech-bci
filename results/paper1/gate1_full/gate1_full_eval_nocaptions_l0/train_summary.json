@@ -1,0 +1,48 @@
+{
+  "model_kind": "causal_fettuccine_whisper",
+  "dataset": "brandman_2024_text",
+  "in_channels": 512,
+  "chunk_bins": 16,
+  "lookahead_bins": 0,
+  "stop_mode": "nocaptions",
+  "word_end_margin_ms": 160.0,
+  "lambda_ctc": 0.3,
+  "alignments_sha256": "924ebac1b3d50dd283d147685385dcaa6b36dbe952b14a35fc0c1820395925ea",
+  "encoder_positions": 2560,
+  "nominal_frame_hz": 50,
+  "parameters": {
+    "backbone": 72750080,
+    "lora": 196608,
+    "adapter": 6190528,
+    "ctc_head": 15388
+  },
+  "best_epoch": 339,
+  "val": {
+    "trials": 535,
+    "wer": 0.09351692484222604,
+    "cer": 0.062385215794306705
+  },
+  "val_prefix": {
+    "pre_speech_n": 100,
+    "mid_prefix_n": 100,
+    "pre_speech_hallucination_rate": 0.0,
+    "overgen_chunk_rate": 0.015,
+    "aligned_complete_word_recall": 0.9108910891089109
+  },
+  "epochs": 400,
+  "n_train": 6719,
+  "n_val": 535,
+  "future_days": [
+    34,
+    35,
+    36,
+    37,
+    38,
+    39,
+    40,
+    41,
+    42,
+    43,
+    44
+  ]
+}

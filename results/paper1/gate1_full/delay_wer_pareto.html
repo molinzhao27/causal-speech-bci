@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif); color: var(--foreground); }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius, 10px); padding: 14px 16px; }
+  .card h3 { margin: 0 0 2px; font-size: 13px; font-weight: 600; }
+  .cap { font-size: 11px; color: var(--muted-foreground); margin-bottom: 10px; line-height: 1.35; }
+  svg { width: 100%; height: auto; display: block; overflow: visible; }
+  .axis { stroke: var(--border); stroke-width: 1; }
+  .gridline { stroke: var(--border); stroke-width: 0.7; stroke-dasharray: 3 3; opacity: 0.65; }
+  .tick { fill: var(--muted-foreground); font-size: 9.5px; font-variant-numeric: tabular-nums; }
+  .axlbl { fill: var(--muted-foreground); font-size: 10px; font-weight: 600; }
+  .ptlbl { fill: var(--foreground); font-size: 9.2px; font-weight: 500; }
+  .ptsub { fill: var(--muted-foreground); font-size: 8.5px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 11px; color: var(--muted-foreground); margin-top: 6px; }
+  .sw { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+  .sw-sq { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+  .note-bar { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius, 10px); padding: 11px 14px; font-size: 11.5px; color: var(--muted-foreground); line-height: 1.45; }
+  .note-bar b { color: var(--foreground); }
+  @media (max-width: 640px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+  <div class="grid">
+    <!-- Panel A: Stabilized Delay (sUPL) vs WER (Log X) -->
+    <div class="card">
+      <h3>A. Stabilized Delay–WER Pareto (T15 Val, n=535)</h3>
+      <div class="cap">Median stabilized word lag (sUPL, log scale) vs. WER (%). Our strictly causal L=0 curve spans 0.24–2.32 s at 9.3–10.1% WER; Colab L=320/640 ms runs fill the lookahead bridge to offline FETTUCCINE (6.54%).</div>
+      <svg viewBox="0 0 330 235">
+        <!-- Plot area: x in [40, 315] (log10(0.18s) to log10(11s)), y in [18, 195] (WER 5% to 13%) -->
+        <!-- Helper: x(s) = 40 + (log10(s) - log10(0.18)) / (log10(11) - log10(0.18)) * 275; log10(0.18)=-0.7447, log10(11)=1.0414, span=1.7861 -->
+        <!-- y(w) = 195 - (w - 5) / 8 * 177 -->
+        <!-- Grid Y: 6, 8, 10, 12% -->
+        <line class="gridline" x1="40" y1="172.9" x2="315" y2="172.9"/>
+        <line class="gridline" x1="40" y1="128.6" x2="315" y2="128.6"/>
+        <line class="gridline" x1="40" y1="84.4" x2="315" y2="84.4"/>
+        <line class="gridline" x1="40" y1="40.1" x2="315" y2="40.1"/>
+        <!-- Grid X: 0.25s(62), 0.5s(108), 1s(155), 2s(201), 4s(247), 8s(294) -->
+        <line class="gridline" x1="62" y1="18" x2="62" y2="195"/>
+        <line class="gridline" x1="108" y1="18" x2="108" y2="195"/>
+        <line class="gridline" x1="155" y1="18" x2="155" y2="195"/>
+        <line class="gridline" x1="201" y1="18" x2="201" y2="195"/>
+        <line class="gridline" x1="247" y1="18" x2="247" y2="195"/>
+        <line class="gridline" x1="294" y1="18" x2="294" y2="195"/>
+
+        <!-- Axes -->
+        <line class="axis" x1="40" y1="195" x2="315" y2="195"/>
+        <line class="axis" x1="40" y1="18" x2="40" y2="195"/>
+
+        <!-- Y ticks -->
+        <text class="tick" x="35" y="176" text-anchor="end">6%</text>
+        <text class="tick" x="35" y="132" text-anchor="end">8%</text>
+        <text class="tick" x="35" y="88" text-anchor="end">10%</text>
+        <text class="tick" x="35" y="43" text-anchor="end">12%</text>
+        <text class="axlbl" x="12" y="110" transform="rotate(-90 12 110)" text-anchor="middle">WER (%)</text>
+
+        <!-- X ticks -->
+        <text class="tick" x="62" y="209" text-anchor="middle">0.25s</text>
+        <text class="tick" x="108" y="209" text-anchor="middle">0.5s</text>
+        <text class="tick" x="155" y="209" text-anchor="middle">1s</text>
+        <text class="tick" x="201" y="209" text-anchor="middle">2s</text>
+        <text class="tick" x="247" y="209" text-anchor="middle">4s</text>
+        <text class="tick" x="294" y="209" text-anchor="middle">8s</text>
+        <text class="axlbl" x="177" y="226" text-anchor="middle">Median Stabilized Word Delay sUPL (log scale)</text>
+
+        <!-- Dashed encoder lookahead bridge (running on Colab) -->
+        <path d="M 78 99.4 Q 145 148 294.6 160.9" fill="none" stroke="var(--chart-3, #f59e0b)" stroke-width="1.6" stroke-dasharray="4 3" opacity="0.85"/>
+        <text class="ptsub" x="165" y="148" fill="var(--chart-3, #f59e0b)">L=320 / 640 ms bridge (Colab)</text>
+
+        <!-- Causal L=0 Pareto Frontier polyline:
+             LA-3@320 (0.24s -> x=59.2, 10.01% -> y=84.2)
+             AR-Tail W2+H@320 (0.32s -> x=78.4, 9.52% -> y=95.0)
+             Unconstr/Conf@320 (0.32s -> x=78.4, 9.32% -> y=99.4)
+        -->
+        <polyline points="59.2,84.2 78.4,95.0 78.4,99.4" fill="none" stroke="var(--chart-1)" stroke-width="2"/>
+
+        <!-- Other L=0 operating points -->
+        <!-- LA-3@640: 0.42s -> x=96.6, 9.95% -> y=85.5 -->
+        <circle cx="96.6" cy="85.5" r="4" fill="var(--chart-1)" opacity="0.55"/>
+        <!-- LA-3@1280: 0.80s -> x=139.8, 9.52% -> y=95.0 -->
+        <circle cx="139.8" cy="95.0" r="4" fill="var(--chart-1)" opacity="0.55"/>
+        <text class="ptsub" x="140" y="84" text-anchor="middle">LA-3@1280</text>
+
+        <!-- Zero-flicker AlignAtt-600@320: 2.32s -> x=210.9, 9.93% -> y=85.9 -->
+        <circle cx="210.9" cy="85.9" r="4.5" fill="var(--chart-2)" stroke="var(--card)" stroke-width="1"/>
+        <text class="ptlbl" x="211" y="75" text-anchor="middle">AlignAtt (NE 0.00)</text>
+
+        <!-- Offline Causal L=0: 8.08s -> x=294.6, 9.38% -> y=98.1 -->
+        <rect x="290.6" y="94.1" width="8" height="8" rx="1.5" fill="var(--chart-1)" opacity="0.8"/>
+        <text class="ptsub" x="308" y="87" text-anchor="end">Offline L=0 (9.38%)</text>
+
+        <!-- Highlighted Pareto points -->
+        <!-- LA-3@320 -->
+        <circle cx="59.2" cy="84.2" r="5" fill="var(--chart-1)" stroke="var(--card)" stroke-width="1.2"/>
+        <text class="ptlbl" x="52" y="70" text-anchor="start">LA-3@320</text>
+        <text class="ptsub" x="52" y="60">0.24s · 10.0% · NE .10</text>
+
+        <!-- AR-Tail W2+H@320 -->
+        <circle cx="78.4" cy="95.0" r="5.2" fill="var(--chart-2)" stroke="var(--card)" stroke-width="1.2"/>
+        <text class="ptlbl" x="88" y="109">AR-W2+H (9.52%, NE .10)</text>
+
+        <!-- Conf/Unconstr@320 -->
+        <circle cx="78.4" cy="99.4" r="4.5" fill="var(--chart-4)" stroke="var(--card)" stroke-width="1"/>
+        <text class="ptsub" x="88" y="121">Unconstr (9.32%, NE .26)</text>
+
+        <!-- Offline FETTUCCINE Bidirectional (L=inf): 8.08s -> x=294.6, 6.54% -> y=160.9 -->
+        <rect x="290.1" y="156.4" width="9" height="9" rx="2" fill="var(--destructive)" stroke="var(--card)" stroke-width="1.2"/>
+        <text class="ptlbl" x="288" y="177" text-anchor="end">Offline FETTUCCINE</text>
+        <text class="ptsub" x="288" y="187" text-anchor="end">8.08s · 6.54% (L=∞)</text>
+      </svg>
+      <div class="legend">
+        <span><span class="sw" style="background:var(--chart-1)"></span>Causal L=0 (LA-3)</span>
+        <span><span class="sw" style="background:var(--chart-2)"></span>Low/Zero-Flicker</span>
+        <span><span class="sw-sq" style="background:var(--destructive)"></span>Offline Acausal</span>
+      </div>
+    </div>
+
+    <!-- Panel B: Non-Oracle Commit Lag (cUPL) vs WER — Ours vs Acausal FETTUCCINE -->
+    <div class="card">
+      <h3>B. Non-Oracle Commit Lag vs. WER (Zero Oracle VAD)</h3>
+      <div class="cap">Same t=0 no-Oracle setting (n=535). Without causal pause training, whole-sentence FETTUCCINE collapses at low lag (104–188% WER off-chart) and loses to ours at every streaming lag.</div>
+      <svg viewBox="0 0 330 235">
+        <!-- Plot area: x in [40, 315] (linear 1.0s to 9.0s), y in [18, 195] (WER 5% to 26%) -->
+        <!-- x(s) = 40 + (s - 1.0) / 8.0 * 275; y(w) = 195 - (w - 5) / 21 * 177 -->
+        <!-- Grid Y: 6%(186.6), 10%(152.9), 15%(110.7), 20%(68.6), 25%(26.4) -->
+        <line class="gridline" x1="40" y1="186.6" x2="315" y2="186.6"/>
+        <line class="gridline" x1="40" y1="152.9" x2="315" y2="152.9"/>
+        <line class="gridline" x1="40" y1="110.7" x2="315" y2="110.7"/>
+        <line class="gridline" x1="40" y1="68.6" x2="315" y2="68.6"/>
+        <line class="gridline" x1="40" y1="26.4" x2="315" y2="26.4"/>
+        <!-- Grid X: 2s(74.4), 4s(143.1), 6s(211.9), 8s(280.6) -->
+        <line class="gridline" x1="74.4" y1="18" x2="74.4" y2="195"/>
+        <line class="gridline" x1="143.1" y1="18" x2="143.1" y2="195"/>
+        <line class="gridline" x1="211.9" y1="18" x2="211.9" y2="195"/>
+        <line class="gridline" x1="280.6" y1="18" x2="280.6" y2="195"/>
+
+        <line class="axis" x1="40" y1="195" x2="315" y2="195"/>
+        <line class="axis" x1="40" y1="18" x2="40" y2="195"/>
+
+        <text class="tick" x="35" y="190" text-anchor="end">6%</text>
+        <text class="tick" x="35" y="156" text-anchor="end">10%</text>
+        <text class="tick" x="35" y="114" text-anchor="end">15%</text>
+        <text class="tick" x="35" y="72" text-anchor="end">20%</text>
+        <text class="tick" x="35" y="30" text-anchor="end">25%</text>
+        <text class="axlbl" x="12" y="110" transform="rotate(-90 12 110)" text-anchor="middle">WER (%)</text>
+
+        <text class="tick" x="74.4" y="209" text-anchor="middle">2s</text>
+        <text class="tick" x="143.1" y="209" text-anchor="middle">4s</text>
+        <text class="tick" x="211.9" y="209" text-anchor="middle">6s</text>
+        <text class="tick" x="280.6" y="209" text-anchor="middle">8s</text>
+        <text class="axlbl" x="177" y="226" text-anchor="middle">Median Commit Lag cUPL (seconds, t=0 No Oracle)</text>
+
+        <!-- Collapse arrow for Acausal LA-3@320/640 -->
+        <line x1="60.6" y1="45" x2="60.6" y2="21" stroke="var(--destructive)" stroke-width="1.5" stroke-dasharray="2 2"/>
+        <polygon points="60.6,17 57,24 64.2,24" fill="var(--destructive)"/>
+        <text class="ptsub" x="68" y="24" fill="var(--destructive)">Acausal LA-3@320/640:</text>
+        <text class="ptsub" x="68" y="34" fill="var(--destructive)">188% / 104% WER (collapse)</text>
+
+        <!-- Acausal FETTUCCINE (t=0) curve:
+             LA-3@1280: 2.52s -> x=92.3, 23.52% -> y=38.9
+             AlignAtt@320: 2.94s -> x=106.7, 12.45% -> y=132.2
+             AlignAtt@640: 3.32s -> x=119.7, 10.70% -> y=147.0
+             AlignAtt@1280: 4.04s -> x=144.5, 9.38% -> y=158.1
+             Offline: 8.52s -> x=298.5, 6.54% -> y=182.0
+        -->
+        <polyline points="92.3,38.9 106.7,132.2 119.7,147.0 144.5,158.1 298.5,182.0" fill="none" stroke="var(--destructive)" stroke-width="1.8" stroke-dasharray="4 2" opacity="0.85"/>
+        <rect x="88.8" y="35.4" width="7" height="7" rx="1.5" fill="var(--destructive)"/>
+        <text class="ptsub" x="102" y="48">LA-3@1280 (23.5%)</text>
+        <rect x="103.2" y="128.7" width="7" height="7" rx="1.5" fill="var(--destructive)"/>
+        <text class="ptsub" x="114" y="133">AlignAtt@320 (12.5%)</text>
+        <rect x="116.2" y="143.5" width="7" height="7" rx="1.5" fill="var(--destructive)"/>
+        <rect x="141.0" y="154.6" width="7" height="7" rx="1.5" fill="var(--destructive)"/>
+        <text class="ptsub" x="150" y="153">AlignAtt@1280 (9.38%)</text>
+        <rect x="294.5" y="178.0" width="8" height="8" rx="1.5" fill="var(--destructive)"/>
+        <text class="ptsub" x="289" y="171" text-anchor="end">Offline (6.54%)</text>
+
+        <!-- Ours Causal L=0 (t=0) curve:
+             AlignAtt@320: 2.32s -> x=85.4, 9.93% -> y=153.4
+             LA-3@320: 2.32s -> x=85.4, 10.01% -> y=152.8
+             Conf-0.85@320: 2.56s -> x=93.6, 9.32% -> y=158.6
+             LA-3@1280: 3.28s -> x=118.4, 9.52% -> y=156.9
+             Offline L=0: 8.08s -> x=283.4, 9.38% -> y=158.1
+        -->
+        <polyline points="85.4,152.8 85.4,153.4 93.6,158.6 283.4,158.1" fill="none" stroke="var(--chart-1)" stroke-width="2.2"/>
+        <circle cx="85.4" cy="152.8" r="5" fill="var(--chart-1)" stroke="var(--card)" stroke-width="1.2"/>
+        <circle cx="93.6" cy="158.6" r="5" fill="var(--chart-2)" stroke="var(--card)" stroke-width="1.2"/>
+        <circle cx="118.4" cy="156.9" r="4" fill="var(--chart-1)" opacity="0.7"/>
+        <circle cx="283.4" cy="158.1" r="4" fill="var(--chart-1)" opacity="0.7"/>
+        <text class="ptlbl" x="80" y="174" text-anchor="middle" fill="var(--chart-1)">Ours L=0</text>
+        <text class="ptsub" x="80" y="184" text-anchor="middle">2.3–2.6s · 9.3–10.0%</text>
+      </svg>
+      <div class="legend">
+        <span><span class="sw" style="background:var(--chart-1)"></span>Ours Causal L=0 (dominates &lt;4s)</span>
+        <span><span class="sw-sq" style="background:var(--destructive)"></span>Acausal FETTUCCINE (t=0)</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="note-bar">
+    <b>What we have now vs. what Colab adds:</b> Today we have the full <b>Policy × Chunk-Size</b> Pareto for strictly causal <b>L = 0 ms</b> (n = 535 T15 val; 0.24–2.32 s sUPL at 9.32–10.13% WER, dominating non-Oracle FETTUCCINE across all streaming lags) plus physical iPhone 18 Pro Max end-to-end display timings (<b>415 ms</b> vs <b>8,571 ms</b> offline). Adding <b>L = 320 ms</b> (<code>p1-t15-la16</code>, running now) and <b>L = 640 ms</b> (<code>p1-t15-la32</code>, Ep 40 checkpoint on Drive) completes the <b>Encoder-Lookahead Pareto</b> bridging <code>9.32% → 6.54%</code> WER.
+  </div>
+</body>
+</html>

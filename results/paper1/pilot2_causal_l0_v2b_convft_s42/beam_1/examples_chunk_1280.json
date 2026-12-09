@@ -1,0 +1,3623 @@
+[
+  {
+    "trial_id": 98,
+    "day": 17,
+    "ref": "those words were the cue for the actor to leave",
+    "word_intervals_ms": [
+      [
+        2480,
+        2960
+      ],
+      [
+        4240,
+        5600
+      ],
+      [
+        6720,
+        7760
+      ],
+      [
+        9360,
+        10880
+      ],
+      [
+        11760,
+        12800
+      ],
+      [
+        13920,
+        15120
+      ],
+      [
+        16320,
+        17600
+      ],
+      [
+        18800,
+        20400
+      ],
+      [
+        21520,
+        22480
+      ],
+      [
+        23840,
+        25200
+      ]
+    ],
+    "unconstrained_edits": [
+      {
+        "time_ms": 15360,
+        "first_changed_idx": 4,
+        "old_words": [
+          "those",
+          "words",
+          "were",
+          "the",
+          "kill"
+        ],
+        "new_words": [
+          "those",
+          "words",
+          "were",
+          "the",
+          "key",
+          "for"
+        ],
+        "old_len": 5,
+        "new_len": 6,
+        "words_back": 1,
+        "age_ms": 1280,
+        "old_suffix": [
+          "kill"
+        ],
+        "new_suffix": [
+          "key",
+          "for"
+        ]
+      },
+      {
+        "time_ms": 16640,
+        "first_changed_idx": 4,
+        "old_words": [
+          "those",
+          "words",
+          "were",
+          "the",
+          "key",
+          "for"
+        ],
+        "new_words": [
+          "those",
+          "words",
+          "were",
+          "the",
+          "cure",
+          "for"
+        ],
+        "old_len": 6,
+        "new_len": 6,
+        "words_back": 2,
+        "age_ms": 1280,
+        "old_suffix": [
+          "key",
+          "for"
+        ],
+        "new_suffix": [
+          "cure",
+          "for"
+        ]
+      },
+      {
+        "time_ms": 17920,
+        "first_changed_idx": 4,
+        "old_words": [
+          "those",
+          "words",
+          "were",
+          "the",
+          "cure",
+          "for"
+        ],
+        "new_words": [
+          "those",
+          "words",
+          "were",
+          "the",
+          "cue",
+          "for",
+          "the"
+        ],
+        "old_len": 6,
+        "new_len": 7,
+        "words_back": 2,
+        "age_ms": 1280,
+        "old_suffix": [
+          "cure",
+          "for"
+        ],
+        "new_suffix": [
+          "cue",
+          "for",
+          "the"
+        ]
+      },
+      {
+        "time_ms": 19200,
+        "first_changed_idx": 4,
+        "old_words": [
+          "those",
+          "words",
+          "were",
+          "the",
+          "cue",
+          "for",
+          "the"
+        ],
+        "new_words": [
+          "those",
+          "words",
+          "were",
+          "the",
+          "cure",
+          "for",
+          "the"
+        ],
+        "old_len": 7,
+        "new_len": 7,
+        "words_back": 3,
+        "age_ms": 1280,
+        "old_suffix": [
+          "cue",
+          "for",
+          "the"
+        ],
+        "new_suffix": [
+          "cure",
+          "for",
+          "the"
+        ]
+      },
+      {
+        "time_ms": 28160,
+        "first_changed_idx": 7,
+        "old_words": [
+          "those",
+          "words",
+          "were",
+          "the",
+          "cure",
+          "for",
+          "the",
+          "after",
+          "to",
+          "live"
+        ],
+        "new_words": [
+          "those",
+          "words",
+          "were",
+          "the",
+          "cure",
+          "for",
+          "the",
+          "actor",
+          "to",
+          "live"
+        ],
+        "old_len": 10,
+        "new_len": 10,
+        "words_back": 3,
+        "age_ms": 6400,
+        "old_suffix": [
+          "after",
+          "to",
+          "live"
+        ],
+        "new_suffix": [
+          "actor",
+          "to",
+          "live"
+        ]
+      },
+      {
+        "time_ms": 29440,
+        "first_changed_idx": 4,
+        "old_words": [
+          "those",
+          "words",
+          "were",
+          "the",
+          "cure",
+          "for",
+          "the",
+          "actor",
+          "to",
+          "live"
+        ],
+        "new_words": [
+          "those",
+          "words",
+          "were",
+          "the",
+          "cue",
+          "for",
+          "the",
+          "actor",
+          "to",
+          "live"
+        ],
+        "old_len": 10,
+        "new_len": 10,
+        "words_back": 6,
+        "age_ms": 10240,
+        "old_suffix": [
+          "cure",
+          "for",
+          "the",
+          "actor",
+          "to",
+          "live"
+        ],
+        "new_suffix": [
+          "cue",
+          "for",
+          "the",
+          "actor",
+          "to",
+          "live"
+        ]
+      },
+      {
+        "time_ms": 30720,
+        "first_changed_idx": 4,
+        "old_words": [
+          "those",
+          "words",
+          "were",
+          "the",
+          "cue",
+          "for",
+          "the",
+          "actor",
+          "to",
+          "live"
+        ],
+        "new_words": [
+          "those",
+          "words",
+          "were",
+          "the",
+          "cure",
+          "for",
+          "the",
+          "after",
+          "to",
+          "live"
+        ],
+        "old_len": 10,
+        "new_len": 10,
+        "words_back": 6,
+        "age_ms": 1280,
+        "old_suffix": [
+          "cue",
+          "for",
+          "the",
+          "actor",
+          "to",
+          "live"
+        ],
+        "new_suffix": [
+          "cure",
+          "for",
+          "the",
+          "after",
+          "to",
+          "live"
+        ]
+      }
+    ],
+    "finals": {
+      "unconstrained": "those words were the cure for the after to live",
+      "la3": "those words were the cure for the after to live",
+      "confla3_075_hyst015": "those words were the cure for the after to live",
+      "confla3_075_w4_hyst015": "those words were the cure for the after to live"
+    }
+  },
+  {
+    "trial_id": 125,
+    "day": 17,
+    "ref": "the set of china hit the floor with a crash",
+    "word_intervals_ms": [
+      [
+        2480,
+        2880
+      ],
+      [
+        4080,
+        5280
+      ],
+      [
+        6320,
+        7360
+      ],
+      [
+        8320,
+        9600
+      ],
+      [
+        10400,
+        11280
+      ],
+      [
+        11840,
+        12480
+      ],
+      [
+        13360,
+        14480
+      ],
+      [
+        15920,
+        17440
+      ],
+      [
+        17760,
+        18000
+      ],
+      [
+        19120,
+        20320
+      ]
+    ],
+    "unconstrained_edits": [
+      {
+        "time_ms": 7680,
+        "first_changed_idx": 1,
+        "old_words": [
+          "the",
+          "sit"
+        ],
+        "new_words": [
+          "the",
+          "set",
+          "of"
+        ],
+        "old_len": 2,
+        "new_len": 3,
+        "words_back": 1,
+        "age_ms": 1280,
+        "old_suffix": [
+          "sit"
+        ],
+        "new_suffix": [
+          "set",
+          "of"
+        ]
+      },
+      {
+        "time_ms": 10240,
+        "first_changed_idx": 1,
+        "old_words": [
+          "the",
+          "set",
+          "of"
+        ],
+        "new_words": [
+          "the",
+          "sit",
+          "of",
+          "chatter"
+        ],
+        "old_len": 3,
+        "new_len": 4,
+        "words_back": 2,
+        "age_ms": 2560,
+        "old_suffix": [
+          "set",
+          "of"
+        ],
+        "new_suffix": [
+          "sit",
+          "of",
+          "chatter"
+        ]
+      },
+      {
+        "time_ms": 12800,
+        "first_changed_idx": 3,
+        "old_words": [
+          "the",
+          "sit",
+          "of",
+          "chatter"
+        ],
+        "new_words": [
+          "the",
+          "sit",
+          "of",
+          "channel",
+          "in",
+          "the"
+        ],
+        "old_len": 4,
+        "new_len": 6,
+        "words_back": 1,
+        "age_ms": 2560,
+        "old_suffix": [
+          "chatter"
+        ],
+        "new_suffix": [
+          "channel",
+          "in",
+          "the"
+        ]
+      },
+      {
+        "time_ms": 14080,
+        "first_changed_idx": 4,
+        "old_words": [
+          "the",
+          "sit",
+          "of",
+          "channel",
+          "in",
+          "the"
+        ],
+        "new_words": [
+          "the",
+          "sit",
+          "of",
+          "channel",
+          "hit",
+          "the"
+        ],
+        "old_len": 6,
+        "new_len": 6,
+        "words_back": 2,
+        "age_ms": 1280,
+        "old_suffix": [
+          "in",
+          "the"
+        ],
+        "new_suffix": [
+          "hit",
+          "the"
+        ]
+      },
+      {
+        "time_ms": 15360,
+        "first_changed_idx": 3,
+        "old_words": [
+          "the",
+          "sit",
+          "of",
+          "channel",
+          "hit",
+          "the"
+        ],
+        "new_words": [
+          "the",
+          "sit",
+          "of",
+          "chatter",
+          "at",
+          "the",
+          "floor"
+        ],
+        "old_len": 6,
+        "new_len": 7,
+        "words_back": 3,
+        "age_ms": 2560,
+        "old_suffix": [
+          "channel",
+          "hit",
+          "the"
+        ],
+        "new_suffix": [
+          "chatter",
+          "at",
+          "the",
+          "floor"
+        ]
+      },
+      {
+        "time_ms": 29440,
+        "first_changed_idx": 1,
+        "old_words": [
+          "the",
+          "sit",
+          "of",
+          "chatter",
+          "at",
+          "the",
+          "floor",
+          "with",
+          "a",
+          "trash"
+        ],
+        "new_words": [
+          "the",
+          "set",
+          "of",
+          "chatter",
+          "in",
+          "the",
+          "floor",
+          "with",
+          "a",
+          "trash"
+        ],
+        "old_len": 10,
+        "new_len": 10,
+        "words_back": 9,
+        "age_ms": 19200,
+        "old_suffix": [
+          "sit",
+          "of",
+          "chatter",
+          "at",
+          "the",
+          "floor",
+          "with",
+          "a",
+          "trash"
+        ],
+        "new_suffix": [
+          "set",
+          "of",
+          "chatter",
+          "in",
+          "the",
+          "floor",
+          "with",
+          "a",
+          "trash"
+        ]
+      },
+      {
+        "time_ms": 30720,
+        "first_changed_idx": 1,
+        "old_words": [
+          "the",
+          "set",
+          "of",
+          "chatter",
+          "in",
+          "the",
+          "floor",
+          "with",
+          "a",
+          "trash"
+        ],
+        "new_words": [
+          "the",
+          "seat",
+          "of",
+          "chatter",
+          "at",
+          "the",
+          "floor",
+          "with",
+          "a",
+          "trash"
+        ],
+        "old_len": 10,
+        "new_len": 10,
+        "words_back": 9,
+        "age_ms": 1280,
+        "old_suffix": [
+          "set",
+          "of",
+          "chatter",
+          "in",
+          "the",
+          "floor",
+          "with",
+          "a",
+          "trash"
+        ],
+        "new_suffix": [
+          "seat",
+          "of",
+          "chatter",
+          "at",
+          "the",
+          "floor",
+          "with",
+          "a",
+          "trash"
+        ]
+      }
+    ],
+    "finals": {
+      "unconstrained": "the seat of chatter at the floor with a trash",
+      "la3": "the sit of chatter at the floor with a trash",
+      "confla3_075_hyst015": "the seat of chatter at the floor with a trash",
+      "confla3_075_w4_hyst015": "the seat of chatter at the floor with a trash"
+    }
+  },
+  {
+    "trial_id": 142,
+    "day": 17,
+    "ref": "the clock struck to mark the third period",
+    "word_intervals_ms": [
+      [
+        2240,
+        2640
+      ],
+      [
+        3440,
+        4560
+      ],
+      [
+        5520,
+        6800
+      ],
+      [
+        7680,
+        8560
+      ],
+      [
+        9040,
+        9600
+      ],
+      [
+        10640,
+        11760
+      ],
+      [
+        12880,
+        14080
+      ],
+      [
+        15200,
+        16560
+      ]
+    ],
+    "unconstrained_edits": [
+      {
+        "time_ms": 8960,
+        "first_changed_idx": 2,
+        "old_words": [
+          "the",
+          "like",
+          "streak"
+        ],
+        "new_words": [
+          "the",
+          "like",
+          "strength",
+          "to"
+        ],
+        "old_len": 3,
+        "new_len": 4,
+        "words_back": 1,
+        "age_ms": 1280,
+        "old_suffix": [
+          "streak"
+        ],
+        "new_suffix": [
+          "strength",
+          "to"
+        ]
+      },
+      {
+        "time_ms": 10240,
+        "first_changed_idx": 2,
+        "old_words": [
+          "the",
+          "like",
+          "strength",
+          "to"
+        ],
+        "new_words": [
+          "the",
+          "like",
+          "streak",
+          "to",
+          "my"
+        ],
+        "old_len": 4,
+        "new_len": 5,
+        "words_back": 2,
+        "age_ms": 1280,
+        "old_suffix": [
+          "strength",
+          "to"
+        ],
+        "new_suffix": [
+          "streak",
+          "to",
+          "my"
+        ]
+      },
+      {
+        "time_ms": 11520,
+        "first_changed_idx": 2,
+        "old_words": [
+          "the",
+          "like",
+          "streak",
+          "to",
+          "my"
+        ],
+        "new_words": [
+          "the",
+          "like",
+          "strength",
+          "to",
+          "more"
+        ],
+        "old_len": 5,
+        "new_len": 5,
+        "words_back": 3,
+        "age_ms": 1280,
+        "old_suffix": [
+          "streak",
+          "to",
+          "my"
+        ],
+        "new_suffix": [
+          "strength",
+          "to",
+          "more"
+        ]
+      },
+      {
+        "time_ms": 14080,
+        "first_changed_idx": 2,
+        "old_words": [
+          "the",
+          "like",
+          "strength",
+          "to",
+          "more",
+          "the"
+        ],
+        "new_words": [
+          "the",
+          "like",
+          "streak",
+          "to",
+          "more",
+          "the"
+        ],
+        "old_len": 6,
+        "new_len": 6,
+        "words_back": 4,
+        "age_ms": 2560,
+        "old_suffix": [
+          "strength",
+          "to",
+          "more",
+          "the"
+        ],
+        "new_suffix": [
+          "streak",
+          "to",
+          "more",
+          "the"
+        ]
+      },
+      {
+        "time_ms": 17920,
+        "first_changed_idx": 2,
+        "old_words": [
+          "the",
+          "like",
+          "streak",
+          "to",
+          "more",
+          "the",
+          "third"
+        ],
+        "new_words": [
+          "the",
+          "like",
+          "strength",
+          "to",
+          "more",
+          "the",
+          "third",
+          "period"
+        ],
+        "old_len": 7,
+        "new_len": 8,
+        "words_back": 5,
+        "age_ms": 3840,
+        "old_suffix": [
+          "streak",
+          "to",
+          "more",
+          "the",
+          "third"
+        ],
+        "new_suffix": [
+          "strength",
+          "to",
+          "more",
+          "the",
+          "third",
+          "period"
+        ]
+      },
+      {
+        "time_ms": 29440,
+        "first_changed_idx": 4,
+        "old_words": [
+          "the",
+          "like",
+          "strength",
+          "to",
+          "more",
+          "the",
+          "third",
+          "period"
+        ],
+        "new_words": [
+          "the",
+          "like",
+          "strength",
+          "to",
+          "buy",
+          "the",
+          "third",
+          "beer"
+        ],
+        "old_len": 8,
+        "new_len": 8,
+        "words_back": 4,
+        "age_ms": 11520,
+        "old_suffix": [
+          "more",
+          "the",
+          "third",
+          "period"
+        ],
+        "new_suffix": [
+          "buy",
+          "the",
+          "third",
+          "beer"
+        ]
+      },
+      {
+        "time_ms": 30640,
+        "first_changed_idx": 1,
+        "old_words": [
+          "the",
+          "like",
+          "strength",
+          "to",
+          "buy",
+          "the",
+          "third",
+          "beer"
+        ],
+        "new_words": [
+          "the",
+          "lake",
+          "strike",
+          "to",
+          "buy",
+          "the",
+          "third",
+          "beer"
+        ],
+        "old_len": 8,
+        "new_len": 8,
+        "words_back": 7,
+        "age_ms": 25520,
+        "old_suffix": [
+          "like",
+          "strength",
+          "to",
+          "buy",
+          "the",
+          "third",
+          "beer"
+        ],
+        "new_suffix": [
+          "lake",
+          "strike",
+          "to",
+          "buy",
+          "the",
+          "third",
+          "beer"
+        ]
+      }
+    ],
+    "finals": {
+      "unconstrained": "the lake strike to buy the third beer",
+      "la3": "the like streak to more the third period",
+      "confla3_075_hyst015": "the lake strike to buy the third beer",
+      "confla3_075_w4_hyst015": "the lake strike to buy the third beer"
+    }
+  },
+  {
+    "trial_id": 209,
+    "day": 14,
+    "ref": "details of this plot were reported two years ago",
+    "word_intervals_ms": [
+      [
+        19120,
+        20080
+      ],
+      [
+        20400,
+        20800
+      ],
+      [
+        21280,
+        21920
+      ],
+      [
+        23680,
+        25680
+      ],
+      [
+        26880,
+        28080
+      ],
+      [
+        29280,
+        31120
+      ],
+      [
+        32000,
+        32880
+      ],
+      [
+        33440,
+        34160
+      ],
+      [
+        34880,
+        35840
+      ]
+    ],
+    "unconstrained_edits": [
+      {
+        "time_ms": 30720,
+        "first_changed_idx": 0,
+        "old_words": [
+          "t",
+          "details",
+          "of",
+          "this",
+          "plot",
+          "we"
+        ],
+        "new_words": [
+          "tentals",
+          "of",
+          "this",
+          "plant",
+          "we"
+        ],
+        "old_len": 6,
+        "new_len": 5,
+        "words_back": 6,
+        "age_ms": 10240,
+        "old_suffix": [
+          "t",
+          "details",
+          "of",
+          "this",
+          "plot",
+          "we"
+        ],
+        "new_suffix": [
+          "tentals",
+          "of",
+          "this",
+          "plant",
+          "we"
+        ]
+      },
+      {
+        "time_ms": 32000,
+        "first_changed_idx": 0,
+        "old_words": [
+          "tentals",
+          "of",
+          "this",
+          "plant",
+          "we"
+        ],
+        "new_words": [
+          "details",
+          "of",
+          "this",
+          "plot",
+          "were",
+          "reported"
+        ],
+        "old_len": 5,
+        "new_len": 6,
+        "words_back": 5,
+        "age_ms": 1280,
+        "old_suffix": [
+          "tentals",
+          "of",
+          "this",
+          "plant",
+          "we"
+        ],
+        "new_suffix": [
+          "details",
+          "of",
+          "this",
+          "plot",
+          "were",
+          "reported"
+        ]
+      },
+      {
+        "time_ms": 33280,
+        "first_changed_idx": 0,
+        "old_words": [
+          "details",
+          "of",
+          "this",
+          "plot",
+          "were",
+          "reported"
+        ],
+        "new_words": [
+          "tentails",
+          "of",
+          "this",
+          "plot",
+          "we",
+          "reported",
+          "to"
+        ],
+        "old_len": 6,
+        "new_len": 7,
+        "words_back": 6,
+        "age_ms": 1280,
+        "old_suffix": [
+          "details",
+          "of",
+          "this",
+          "plot",
+          "were",
+          "reported"
+        ],
+        "new_suffix": [
+          "tentails",
+          "of",
+          "this",
+          "plot",
+          "we",
+          "reported",
+          "to"
+        ]
+      },
+      {
+        "time_ms": 34560,
+        "first_changed_idx": 4,
+        "old_words": [
+          "tentails",
+          "of",
+          "this",
+          "plot",
+          "we",
+          "reported",
+          "to"
+        ],
+        "new_words": [
+          "tentails",
+          "of",
+          "this",
+          "plot",
+          "were",
+          "reported",
+          "to",
+          "years"
+        ],
+        "old_len": 7,
+        "new_len": 8,
+        "words_back": 3,
+        "age_ms": 1280,
+        "old_suffix": [
+          "we",
+          "reported",
+          "to"
+        ],
+        "new_suffix": [
+          "were",
+          "reported",
+          "to",
+          "years"
+        ]
+      },
+      {
+        "time_ms": 35840,
+        "first_changed_idx": 0,
+        "old_words": [
+          "tentails",
+          "of",
+          "this",
+          "plot",
+          "were",
+          "reported",
+          "to",
+          "years"
+        ],
+        "new_words": [
+          "tentals",
+          "of",
+          "this",
+          "plot",
+          "were",
+          "reported",
+          "two",
+          "years",
+          "ago"
+        ],
+        "old_len": 8,
+        "new_len": 9,
+        "words_back": 8,
+        "age_ms": 2560,
+        "old_suffix": [
+          "tentails",
+          "of",
+          "this",
+          "plot",
+          "were",
+          "reported",
+          "to",
+          "years"
+        ],
+        "new_suffix": [
+          "tentals",
+          "of",
+          "this",
+          "plot",
+          "were",
+          "reported",
+          "two",
+          "years",
+          "ago"
+        ]
+      },
+      {
+        "time_ms": 38400,
+        "first_changed_idx": 0,
+        "old_words": [
+          "tentals",
+          "of",
+          "this",
+          "plot",
+          "were",
+          "reported",
+          "two",
+          "years",
+          "ago"
+        ],
+        "new_words": [
+          "tentails",
+          "of",
+          "this",
+          "plot",
+          "were",
+          "reported",
+          "two",
+          "years",
+          "ago"
+        ],
+        "old_len": 9,
+        "new_len": 9,
+        "words_back": 9,
+        "age_ms": 2560,
+        "old_suffix": [
+          "tentals",
+          "of",
+          "this",
+          "plot",
+          "were",
+          "reported",
+          "two",
+          "years",
+          "ago"
+        ],
+        "new_suffix": [
+          "tentails",
+          "of",
+          "this",
+          "plot",
+          "were",
+          "reported",
+          "two",
+          "years",
+          "ago"
+        ]
+      },
+      {
+        "time_ms": 39680,
+        "first_changed_idx": 0,
+        "old_words": [
+          "tentails",
+          "of",
+          "this",
+          "plot",
+          "were",
+          "reported",
+          "two",
+          "years",
+          "ago"
+        ],
+        "new_words": [
+          "attails",
+          "of",
+          "this",
+          "plot",
+          "were",
+          "reported",
+          "two",
+          "years",
+          "ago"
+        ],
+        "old_len": 9,
+        "new_len": 9,
+        "words_back": 9,
+        "age_ms": 1280,
+        "old_suffix": [
+          "tentails",
+          "of",
+          "this",
+          "plot",
+          "were",
+          "reported",
+          "two",
+          "years",
+          "ago"
+        ],
+        "new_suffix": [
+          "attails",
+          "of",
+          "this",
+          "plot",
+          "were",
+          "reported",
+          "two",
+          "years",
+          "ago"
+        ]
+      }
+    ],
+    "finals": {
+      "unconstrained": "attails of this plot were reported two years ago",
+      "la3": "t details of this plot we reported two years ago",
+      "confla3_075_hyst015": "attails of this plot were reported two years ago",
+      "confla3_075_w4_hyst015": "attails of this plot were reported two years ago"
+    }
+  },
+  {
+    "trial_id": 45,
+    "day": 9,
+    "ref": "everything trump wants to do threatens everything trudeau wants to do",
+    "word_intervals_ms": [
+      [
+        4000,
+        4880
+      ],
+      [
+        5920,
+        7120
+      ],
+      [
+        8400,
+        9840
+      ],
+      [
+        10640,
+        11440
+      ],
+      [
+        12640,
+        13840
+      ],
+      [
+        15200,
+        17040
+      ],
+      [
+        18240,
+        19840
+      ],
+      [
+        20800,
+        22240
+      ],
+      [
+        23440,
+        24880
+      ],
+      [
+        25760,
+        26640
+      ],
+      [
+        27760,
+        28960
+      ]
+    ],
+    "unconstrained_edits": [
+      {
+        "time_ms": 24320,
+        "first_changed_idx": 7,
+        "old_words": [
+          "everything",
+          "trump",
+          "was",
+          "to",
+          "do",
+          "thirties",
+          "everything",
+          "trudo"
+        ],
+        "new_words": [
+          "everything",
+          "trump",
+          "was",
+          "to",
+          "do",
+          "thirties",
+          "everything",
+          "trudhoe"
+        ],
+        "old_len": 8,
+        "new_len": 8,
+        "words_back": 1,
+        "age_ms": 1280,
+        "old_suffix": [
+          "trudo"
+        ],
+        "new_suffix": [
+          "trudhoe"
+        ]
+      },
+      {
+        "time_ms": 26880,
+        "first_changed_idx": 7,
+        "old_words": [
+          "everything",
+          "trump",
+          "was",
+          "to",
+          "do",
+          "thirties",
+          "everything",
+          "trudhoe",
+          "was"
+        ],
+        "new_words": [
+          "everything",
+          "trump",
+          "was",
+          "to",
+          "do",
+          "thirties",
+          "everything",
+          "trudow",
+          "was",
+          "to"
+        ],
+        "old_len": 9,
+        "new_len": 10,
+        "words_back": 2,
+        "age_ms": 2560,
+        "old_suffix": [
+          "trudhoe",
+          "was"
+        ],
+        "new_suffix": [
+          "trudow",
+          "was",
+          "to"
+        ]
+      },
+      {
+        "time_ms": 28160,
+        "first_changed_idx": 7,
+        "old_words": [
+          "everything",
+          "trump",
+          "was",
+          "to",
+          "do",
+          "thirties",
+          "everything",
+          "trudow",
+          "was",
+          "to"
+        ],
+        "new_words": [
+          "everything",
+          "trump",
+          "was",
+          "to",
+          "do",
+          "thirties",
+          "everything",
+          "trudoe",
+          "was",
+          "to"
+        ],
+        "old_len": 10,
+        "new_len": 10,
+        "words_back": 3,
+        "age_ms": 1280,
+        "old_suffix": [
+          "trudow",
+          "was",
+          "to"
+        ],
+        "new_suffix": [
+          "trudoe",
+          "was",
+          "to"
+        ]
+      },
+      {
+        "time_ms": 29440,
+        "first_changed_idx": 7,
+        "old_words": [
+          "everything",
+          "trump",
+          "was",
+          "to",
+          "do",
+          "thirties",
+          "everything",
+          "trudoe",
+          "was",
+          "to"
+        ],
+        "new_words": [
+          "everything",
+          "trump",
+          "was",
+          "to",
+          "do",
+          "thirties",
+          "everything",
+          "trudeau",
+          "was",
+          "to",
+          "do"
+        ],
+        "old_len": 10,
+        "new_len": 11,
+        "words_back": 3,
+        "age_ms": 1280,
+        "old_suffix": [
+          "trudoe",
+          "was",
+          "to"
+        ],
+        "new_suffix": [
+          "trudeau",
+          "was",
+          "to",
+          "do"
+        ]
+      },
+      {
+        "time_ms": 30720,
+        "first_changed_idx": 7,
+        "old_words": [
+          "everything",
+          "trump",
+          "was",
+          "to",
+          "do",
+          "thirties",
+          "everything",
+          "trudeau",
+          "was",
+          "to",
+          "do"
+        ],
+        "new_words": [
+          "everything",
+          "trump",
+          "was",
+          "to",
+          "do",
+          "thirties",
+          "everything",
+          "trudoe",
+          "was",
+          "to",
+          "do"
+        ],
+        "old_len": 11,
+        "new_len": 11,
+        "words_back": 4,
+        "age_ms": 1280,
+        "old_suffix": [
+          "trudeau",
+          "was",
+          "to",
+          "do"
+        ],
+        "new_suffix": [
+          "trudoe",
+          "was",
+          "to",
+          "do"
+        ]
+      },
+      {
+        "time_ms": 32000,
+        "first_changed_idx": 7,
+        "old_words": [
+          "everything",
+          "trump",
+          "was",
+          "to",
+          "do",
+          "thirties",
+          "everything",
+          "trudoe",
+          "was",
+          "to",
+          "do"
+        ],
+        "new_words": [
+          "everything",
+          "trump",
+          "was",
+          "to",
+          "do",
+          "thirties",
+          "everything",
+          "trudeau",
+          "was",
+          "to",
+          "do"
+        ],
+        "old_len": 11,
+        "new_len": 11,
+        "words_back": 4,
+        "age_ms": 1280,
+        "old_suffix": [
+          "trudoe",
+          "was",
+          "to",
+          "do"
+        ],
+        "new_suffix": [
+          "trudeau",
+          "was",
+          "to",
+          "do"
+        ]
+      }
+    ],
+    "finals": {
+      "unconstrained": "everything trump was to do thirties everything Trudeau was to do",
+      "la3": "everything trump was to do thirties everything Trudeau was to do",
+      "confla3_075_hyst015": "everything trump was to do thirties everything Trudeau was to do",
+      "confla3_075_w4_hyst015": "everything trump was to do thirties everything Trudeau was to do"
+    }
+  },
+  {
+    "trial_id": 214,
+    "day": 10,
+    "ref": "pasquale thinks a similar argument should be made for search engines",
+    "word_intervals_ms": [
+      [
+        4400,
+        5280
+      ],
+      [
+        6160,
+        7280
+      ],
+      [
+        8240,
+        9280
+      ],
+      [
+        10320,
+        12080
+      ],
+      [
+        12960,
+        14400
+      ],
+      [
+        15200,
+        16160
+      ],
+      [
+        17040,
+        17920
+      ],
+      [
+        18800,
+        19760
+      ],
+      [
+        20640,
+        21600
+      ],
+      [
+        22400,
+        23360
+      ],
+      [
+        24400,
+        25760
+      ]
+    ],
+    "unconstrained_edits": [
+      {
+        "time_ms": 8960,
+        "first_changed_idx": 1,
+        "old_words": [
+          "spousewell",
+          "these"
+        ],
+        "new_words": [
+          "spousewell",
+          "this"
+        ],
+        "old_len": 2,
+        "new_len": 2,
+        "words_back": 1,
+        "age_ms": 1280,
+        "old_suffix": [
+          "these"
+        ],
+        "new_suffix": [
+          "this"
+        ]
+      },
+      {
+        "time_ms": 14080,
+        "first_changed_idx": 0,
+        "old_words": [
+          "spousewell",
+          "this",
+          "a",
+          "similar"
+        ],
+        "new_words": [
+          "spouse",
+          "well",
+          "this",
+          "a",
+          "similar"
+        ],
+        "old_len": 4,
+        "new_len": 5,
+        "words_back": 4,
+        "age_ms": 7680,
+        "old_suffix": [
+          "spousewell",
+          "this",
+          "a",
+          "similar"
+        ],
+        "new_suffix": [
+          "spouse",
+          "well",
+          "this",
+          "a",
+          "similar"
+        ]
+      },
+      {
+        "time_ms": 16640,
+        "first_changed_idx": 2,
+        "old_words": [
+          "spouse",
+          "well",
+          "this",
+          "a",
+          "similar",
+          "argument"
+        ],
+        "new_words": [
+          "spouse",
+          "well",
+          "these",
+          "a",
+          "similar",
+          "argument",
+          "should"
+        ],
+        "old_len": 6,
+        "new_len": 7,
+        "words_back": 4,
+        "age_ms": 2560,
+        "old_suffix": [
+          "this",
+          "a",
+          "similar",
+          "argument"
+        ],
+        "new_suffix": [
+          "these",
+          "a",
+          "similar",
+          "argument",
+          "should"
+        ]
+      },
+      {
+        "time_ms": 28160,
+        "first_changed_idx": 0,
+        "old_words": [
+          "spouse",
+          "well",
+          "these",
+          "a",
+          "similar",
+          "argument",
+          "should",
+          "be",
+          "made",
+          "for",
+          "search",
+          "engines"
+        ],
+        "new_words": [
+          "spicewell",
+          "this",
+          "a",
+          "similar",
+          "argument",
+          "should",
+          "be",
+          "made",
+          "for",
+          "search",
+          "engines"
+        ],
+        "old_len": 12,
+        "new_len": 11,
+        "words_back": 12,
+        "age_ms": 14080,
+        "old_suffix": [
+          "spouse",
+          "well",
+          "these",
+          "a",
+          "similar",
+          "argument",
+          "should",
+          "be",
+          "made",
+          "for",
+          "search",
+          "engines"
+        ],
+        "new_suffix": [
+          "spicewell",
+          "this",
+          "a",
+          "similar",
+          "argument",
+          "should",
+          "be",
+          "made",
+          "for",
+          "search",
+          "engines"
+        ]
+      },
+      {
+        "time_ms": 29440,
+        "first_changed_idx": 0,
+        "old_words": [
+          "spicewell",
+          "this",
+          "a",
+          "similar",
+          "argument",
+          "should",
+          "be",
+          "made",
+          "for",
+          "search",
+          "engines"
+        ],
+        "new_words": [
+          "spousewell",
+          "this",
+          "a",
+          "similar",
+          "argument",
+          "should",
+          "be",
+          "made",
+          "for",
+          "search",
+          "engines"
+        ],
+        "old_len": 11,
+        "new_len": 11,
+        "words_back": 11,
+        "age_ms": 1280,
+        "old_suffix": [
+          "spicewell",
+          "this",
+          "a",
+          "similar",
+          "argument",
+          "should",
+          "be",
+          "made",
+          "for",
+          "search",
+          "engines"
+        ],
+        "new_suffix": [
+          "spousewell",
+          "this",
+          "a",
+          "similar",
+          "argument",
+          "should",
+          "be",
+          "made",
+          "for",
+          "search",
+          "engines"
+        ]
+      },
+      {
+        "time_ms": 30720,
+        "first_changed_idx": 0,
+        "old_words": [
+          "spousewell",
+          "this",
+          "a",
+          "similar",
+          "argument",
+          "should",
+          "be",
+          "made",
+          "for",
+          "search",
+          "engines"
+        ],
+        "new_words": [
+          "spouse",
+          "well",
+          "these",
+          "a",
+          "similar",
+          "argument",
+          "should",
+          "be",
+          "made",
+          "for",
+          "search",
+          "engines"
+        ],
+        "old_len": 11,
+        "new_len": 12,
+        "words_back": 11,
+        "age_ms": 1280,
+        "old_suffix": [
+          "spousewell",
+          "this",
+          "a",
+          "similar",
+          "argument",
+          "should",
+          "be",
+          "made",
+          "for",
+          "search",
+          "engines"
+        ],
+        "new_suffix": [
+          "spouse",
+          "well",
+          "these",
+          "a",
+          "similar",
+          "argument",
+          "should",
+          "be",
+          "made",
+          "for",
+          "search",
+          "engines"
+        ]
+      }
+    ],
+    "finals": {
+      "unconstrained": "spouse well these a similar argument should be made for search engines",
+      "la3": "spousewell this a similar argument should be made for search engines",
+      "confla3_075_hyst015": "spouse well these a similar argument should be made for search engines",
+      "confla3_075_w4_hyst015": "spouse well these a similar argument should be made for search engines"
+    }
+  },
+  {
+    "trial_id": 639,
+    "day": 3,
+    "ref": "their economy's a little bit weak",
+    "word_intervals_ms": [
+      [
+        2560,
+        3040
+      ],
+      [
+        4240,
+        6080
+      ],
+      [
+        6880,
+        7680
+      ],
+      [
+        8880,
+        10320
+      ],
+      [
+        11120,
+        12080
+      ],
+      [
+        12960,
+        14000
+      ]
+    ],
+    "unconstrained_edits": [
+      {
+        "time_ms": 5120,
+        "first_changed_idx": 0,
+        "old_words": [
+          "there"
+        ],
+        "new_words": [
+          "they're"
+        ],
+        "old_len": 1,
+        "new_len": 1,
+        "words_back": 1,
+        "age_ms": 1280,
+        "old_suffix": [
+          "there"
+        ],
+        "new_suffix": [
+          "they're"
+        ]
+      },
+      {
+        "time_ms": 6400,
+        "first_changed_idx": 0,
+        "old_words": [
+          "they're"
+        ],
+        "new_words": [
+          "their"
+        ],
+        "old_len": 1,
+        "new_len": 1,
+        "words_back": 1,
+        "age_ms": 1280,
+        "old_suffix": [
+          "they're"
+        ],
+        "new_suffix": [
+          "their"
+        ]
+      },
+      {
+        "time_ms": 8960,
+        "first_changed_idx": 0,
+        "old_words": [
+          "their",
+          "onadiments"
+        ],
+        "new_words": [
+          "they're",
+          "antoniments",
+          "a"
+        ],
+        "old_len": 2,
+        "new_len": 3,
+        "words_back": 2,
+        "age_ms": 2560,
+        "old_suffix": [
+          "their",
+          "onadiments"
+        ],
+        "new_suffix": [
+          "they're",
+          "antoniments",
+          "a"
+        ]
+      },
+      {
+        "time_ms": 12800,
+        "first_changed_idx": 0,
+        "old_words": [
+          "they're",
+          "antoniments",
+          "a",
+          "little"
+        ],
+        "new_words": [
+          "there",
+          "inhibits",
+          "a",
+          "little",
+          "bit"
+        ],
+        "old_len": 4,
+        "new_len": 5,
+        "words_back": 4,
+        "age_ms": 3840,
+        "old_suffix": [
+          "they're",
+          "antoniments",
+          "a",
+          "little"
+        ],
+        "new_suffix": [
+          "there",
+          "inhibits",
+          "a",
+          "little",
+          "bit"
+        ]
+      },
+      {
+        "time_ms": 14080,
+        "first_changed_idx": 1,
+        "old_words": [
+          "there",
+          "inhibits",
+          "a",
+          "little",
+          "bit"
+        ],
+        "new_words": [
+          "there",
+          "are",
+          "an",
+          "anramids",
+          "a",
+          "little",
+          "bit"
+        ],
+        "old_len": 5,
+        "new_len": 7,
+        "words_back": 4,
+        "age_ms": 1280,
+        "old_suffix": [
+          "inhibits",
+          "a",
+          "little",
+          "bit"
+        ],
+        "new_suffix": [
+          "are",
+          "an",
+          "anramids",
+          "a",
+          "little",
+          "bit"
+        ]
+      },
+      {
+        "time_ms": 14720,
+        "first_changed_idx": 0,
+        "old_words": [
+          "there",
+          "are",
+          "an",
+          "anramids",
+          "a",
+          "little",
+          "bit"
+        ],
+        "new_words": [
+          "their",
+          "benefits",
+          "a",
+          "little",
+          "bit",
+          "weak"
+        ],
+        "old_len": 7,
+        "new_len": 6,
+        "words_back": 7,
+        "age_ms": 1920,
+        "old_suffix": [
+          "there",
+          "are",
+          "an",
+          "anramids",
+          "a",
+          "little",
+          "bit"
+        ],
+        "new_suffix": [
+          "their",
+          "benefits",
+          "a",
+          "little",
+          "bit",
+          "weak"
+        ]
+      }
+    ],
+    "finals": {
+      "unconstrained": "their benefits a little bit weak",
+      "la3": "they're antoniments a little bit weak",
+      "confla3_075_hyst015": "they're ahead of its a little bit quick",
+      "confla3_075_w4_hyst015": "they're ahead of its a little bit quick"
+    }
+  },
+  {
+    "trial_id": 7,
+    "day": 14,
+    "ref": "and if i'm so blessed by the gods i'll never have to kill again",
+    "word_intervals_ms": [
+      [
+        16720,
+        17200
+      ],
+      [
+        17440,
+        17840
+      ],
+      [
+        18640,
+        19520
+      ],
+      [
+        20640,
+        21840
+      ],
+      [
+        22720,
+        23840
+      ],
+      [
+        24640,
+        25520
+      ],
+      [
+        25840,
+        26240
+      ],
+      [
+        27040,
+        28080
+      ],
+      [
+        28960,
+        29840
+      ],
+      [
+        30800,
+        32160
+      ],
+      [
+        33120,
+        34080
+      ],
+      [
+        35040,
+        35920
+      ],
+      [
+        36960,
+        38160
+      ],
+      [
+        39040,
+        40320
+      ]
+    ],
+    "unconstrained_edits": [
+      {
+        "time_ms": 25600,
+        "first_changed_idx": 4,
+        "old_words": [
+          "and",
+          "if",
+          "i'm",
+          "so",
+          "blessed"
+        ],
+        "new_words": [
+          "and",
+          "if",
+          "i'm",
+          "so",
+          "placed"
+        ],
+        "old_len": 5,
+        "new_len": 5,
+        "words_back": 1,
+        "age_ms": 1280,
+        "old_suffix": [
+          "blessed"
+        ],
+        "new_suffix": [
+          "placed"
+        ]
+      },
+      {
+        "time_ms": 30720,
+        "first_changed_idx": 8,
+        "old_words": [
+          "and",
+          "if",
+          "i'm",
+          "so",
+          "placed",
+          "by",
+          "the",
+          "gods",
+          "i"
+        ],
+        "new_words": [
+          "and",
+          "if",
+          "i'm",
+          "so",
+          "placed",
+          "by",
+          "the",
+          "gods",
+          "i'll"
+        ],
+        "old_len": 9,
+        "new_len": 9,
+        "words_back": 1,
+        "age_ms": 1280,
+        "old_suffix": [
+          "i"
+        ],
+        "new_suffix": [
+          "i'll"
+        ]
+      },
+      {
+        "time_ms": 35840,
+        "first_changed_idx": 10,
+        "old_words": [
+          "and",
+          "if",
+          "i'm",
+          "so",
+          "placed",
+          "by",
+          "the",
+          "gods",
+          "i'll",
+          "never",
+          "half"
+        ],
+        "new_words": [
+          "and",
+          "if",
+          "i'm",
+          "so",
+          "placed",
+          "by",
+          "the",
+          "gods",
+          "i'll",
+          "never",
+          "have",
+          "to"
+        ],
+        "old_len": 11,
+        "new_len": 12,
+        "words_back": 1,
+        "age_ms": 1280,
+        "old_suffix": [
+          "half"
+        ],
+        "new_suffix": [
+          "have",
+          "to"
+        ]
+      },
+      {
+        "time_ms": 40960,
+        "first_changed_idx": 12,
+        "old_words": [
+          "and",
+          "if",
+          "i'm",
+          "so",
+          "placed",
+          "by",
+          "the",
+          "gods",
+          "i'll",
+          "never",
+          "have",
+          "to",
+          "kill"
+        ],
+        "new_words": [
+          "and",
+          "if",
+          "i'm",
+          "so",
+          "placed",
+          "by",
+          "the",
+          "gods",
+          "i'll",
+          "never",
+          "have",
+          "to",
+          "yell",
+          "again"
+        ],
+        "old_len": 13,
+        "new_len": 14,
+        "words_back": 1,
+        "age_ms": 2560,
+        "old_suffix": [
+          "kill"
+        ],
+        "new_suffix": [
+          "yell",
+          "again"
+        ]
+      },
+      {
+        "time_ms": 42240,
+        "first_changed_idx": 12,
+        "old_words": [
+          "and",
+          "if",
+          "i'm",
+          "so",
+          "placed",
+          "by",
+          "the",
+          "gods",
+          "i'll",
+          "never",
+          "have",
+          "to",
+          "yell",
+          "again"
+        ],
+        "new_words": [
+          "and",
+          "if",
+          "i'm",
+          "so",
+          "placed",
+          "by",
+          "the",
+          "gods",
+          "i'll",
+          "never",
+          "have",
+          "to",
+          "kill",
+          "again"
+        ],
+        "old_len": 14,
+        "new_len": 14,
+        "words_back": 2,
+        "age_ms": 1280,
+        "old_suffix": [
+          "yell",
+          "again"
+        ],
+        "new_suffix": [
+          "kill",
+          "again"
+        ]
+      }
+    ],
+    "finals": {
+      "unconstrained": "and if i'm so placed by the gods i'll never have to kill again",
+      "la3": "and if i'm so placed by the gods i'll never have to kill again",
+      "confla3_075_hyst015": "and if i'm so placed by the gods i'll never have to kill again",
+      "confla3_075_w4_hyst015": "and if i'm so placed by the gods i'll never have to kill again"
+    }
+  },
+  {
+    "trial_id": 485,
+    "day": 29,
+    "ref": "pets can be a lot of trouble",
+    "word_intervals_ms": [
+      [
+        31120,
+        31600
+      ],
+      [
+        32160,
+        32800
+      ],
+      [
+        33200,
+        33680
+      ],
+      [
+        34240,
+        34640
+      ],
+      [
+        34960,
+        35440
+      ],
+      [
+        35920,
+        36320
+      ],
+      [
+        36800,
+        37680
+      ]
+    ],
+    "unconstrained_edits": [
+      {
+        "time_ms": 34560,
+        "first_changed_idx": 0,
+        "old_words": [
+          "bets",
+          "yet"
+        ],
+        "new_words": [
+          "buts",
+          "can't",
+          "be",
+          "a"
+        ],
+        "old_len": 2,
+        "new_len": 4,
+        "words_back": 2,
+        "age_ms": 2560,
+        "old_suffix": [
+          "bets",
+          "yet"
+        ],
+        "new_suffix": [
+          "buts",
+          "can't",
+          "be",
+          "a"
+        ]
+      },
+      {
+        "time_ms": 37120,
+        "first_changed_idx": 1,
+        "old_words": [
+          "buts",
+          "can't",
+          "be",
+          "a",
+          "late"
+        ],
+        "new_words": [
+          "buts",
+          "can",
+          "be",
+          "a",
+          "lot",
+          "of"
+        ],
+        "old_len": 5,
+        "new_len": 6,
+        "words_back": 4,
+        "age_ms": 2560,
+        "old_suffix": [
+          "can't",
+          "be",
+          "a",
+          "late"
+        ],
+        "new_suffix": [
+          "can",
+          "be",
+          "a",
+          "lot",
+          "of"
+        ]
+      },
+      {
+        "time_ms": 38400,
+        "first_changed_idx": 0,
+        "old_words": [
+          "buts",
+          "can",
+          "be",
+          "a",
+          "lot",
+          "of"
+        ],
+        "new_words": [
+          "butts",
+          "get",
+          "me",
+          "a",
+          "load",
+          "of",
+          "trouble"
+        ],
+        "old_len": 6,
+        "new_len": 7,
+        "words_back": 6,
+        "age_ms": 3840,
+        "old_suffix": [
+          "buts",
+          "can",
+          "be",
+          "a",
+          "lot",
+          "of"
+        ],
+        "new_suffix": [
+          "butts",
+          "get",
+          "me",
+          "a",
+          "load",
+          "of",
+          "trouble"
+        ]
+      },
+      {
+        "time_ms": 39680,
+        "first_changed_idx": 0,
+        "old_words": [
+          "butts",
+          "get",
+          "me",
+          "a",
+          "load",
+          "of",
+          "trouble"
+        ],
+        "new_words": [
+          "buts",
+          "can",
+          "be",
+          "a",
+          "lot",
+          "of",
+          "trouble"
+        ],
+        "old_len": 7,
+        "new_len": 7,
+        "words_back": 7,
+        "age_ms": 1280,
+        "old_suffix": [
+          "butts",
+          "get",
+          "me",
+          "a",
+          "load",
+          "of",
+          "trouble"
+        ],
+        "new_suffix": [
+          "buts",
+          "can",
+          "be",
+          "a",
+          "lot",
+          "of",
+          "trouble"
+        ]
+      }
+    ],
+    "finals": {
+      "unconstrained": "buts can be a lot of trouble",
+      "la3": "buts can be a lot of trouble",
+      "confla3_075_hyst015": "buts can be a lot of trouble",
+      "confla3_075_w4_hyst015": "buts can be a lot of trouble"
+    }
+  },
+  {
+    "trial_id": 529,
+    "day": 23,
+    "ref": "recycling law depends on your city",
+    "word_intervals_ms": [
+      [
+        5120,
+        6320
+      ],
+      [
+        7280,
+        8240
+      ],
+      [
+        9840,
+        11920
+      ],
+      [
+        12720,
+        13600
+      ],
+      [
+        14880,
+        16320
+      ],
+      [
+        18320,
+        20880
+      ]
+    ],
+    "unconstrained_edits": [
+      {
+        "time_ms": 8960,
+        "first_changed_idx": 0,
+        "old_words": [
+          "resealing"
+        ],
+        "new_words": [
+          "reselling",
+          "law"
+        ],
+        "old_len": 1,
+        "new_len": 2,
+        "words_back": 1,
+        "age_ms": 1280,
+        "old_suffix": [
+          "resealing"
+        ],
+        "new_suffix": [
+          "reselling",
+          "law"
+        ]
+      },
+      {
+        "time_ms": 15360,
+        "first_changed_idx": 0,
+        "old_words": [
+          "reselling",
+          "law",
+          "depends",
+          "on"
+        ],
+        "new_words": [
+          "reseculating",
+          "law",
+          "depends",
+          "on"
+        ],
+        "old_len": 4,
+        "new_len": 4,
+        "words_back": 4,
+        "age_ms": 6400,
+        "old_suffix": [
+          "reselling",
+          "law",
+          "depends",
+          "on"
+        ],
+        "new_suffix": [
+          "reseculating",
+          "law",
+          "depends",
+          "on"
+        ]
+      },
+      {
+        "time_ms": 20480,
+        "first_changed_idx": 0,
+        "old_words": [
+          "reseculating",
+          "law",
+          "depends",
+          "on",
+          "your"
+        ],
+        "new_words": [
+          "reselling",
+          "law",
+          "depends",
+          "on",
+          "your"
+        ],
+        "old_len": 5,
+        "new_len": 5,
+        "words_back": 5,
+        "age_ms": 5120,
+        "old_suffix": [
+          "reseculating",
+          "law",
+          "depends",
+          "on",
+          "your"
+        ],
+        "new_suffix": [
+          "reselling",
+          "law",
+          "depends",
+          "on",
+          "your"
+        ]
+      },
+      {
+        "time_ms": 21760,
+        "first_changed_idx": 0,
+        "old_words": [
+          "reselling",
+          "law",
+          "depends",
+          "on",
+          "your"
+        ],
+        "new_words": [
+          "rececling",
+          "law",
+          "depends",
+          "on",
+          "your",
+          "city"
+        ],
+        "old_len": 5,
+        "new_len": 6,
+        "words_back": 5,
+        "age_ms": 1280,
+        "old_suffix": [
+          "reselling",
+          "law",
+          "depends",
+          "on",
+          "your"
+        ],
+        "new_suffix": [
+          "rececling",
+          "law",
+          "depends",
+          "on",
+          "your",
+          "city"
+        ]
+      }
+    ],
+    "finals": {
+      "unconstrained": "rececling law depends on your city",
+      "la3": "reselling law depends on your city",
+      "confla3_075_hyst015": "rececling law depends on your city",
+      "confla3_075_w4_hyst015": "rececling law depends on your city"
+    }
+  },
+  {
+    "trial_id": 10,
+    "day": 9,
+    "ref": "this is the price paid for counting eggs rather than chicken embryos",
+    "word_intervals_ms": [
+      [
+        3440,
+        3920
+      ],
+      [
+        5040,
+        6160
+      ],
+      [
+        7280,
+        8400
+      ],
+      [
+        9680,
+        11200
+      ],
+      [
+        12160,
+        13200
+      ],
+      [
+        14320,
+        15520
+      ],
+      [
+        16480,
+        17840
+      ],
+      [
+        19040,
+        20160
+      ],
+      [
+        21280,
+        22720
+      ],
+      [
+        23760,
+        24880
+      ],
+      [
+        25920,
+        27520
+      ],
+      [
+        30960,
+        34960
+      ]
+    ],
+    "unconstrained_edits": [
+      {
+        "time_ms": 28160,
+        "first_changed_idx": 7,
+        "old_words": [
+          "this",
+          "is",
+          "the",
+          "price",
+          "paid",
+          "for",
+          "counting",
+          "aids",
+          "rather",
+          "than"
+        ],
+        "new_words": [
+          "this",
+          "is",
+          "the",
+          "price",
+          "paid",
+          "for",
+          "counting",
+          "eggs",
+          "rather",
+          "than",
+          "chicken"
+        ],
+        "old_len": 10,
+        "new_len": 11,
+        "words_back": 3,
+        "age_ms": 6400,
+        "old_suffix": [
+          "aids",
+          "rather",
+          "than"
+        ],
+        "new_suffix": [
+          "eggs",
+          "rather",
+          "than",
+          "chicken"
+        ]
+      },
+      {
+        "time_ms": 29440,
+        "first_changed_idx": 7,
+        "old_words": [
+          "this",
+          "is",
+          "the",
+          "price",
+          "paid",
+          "for",
+          "counting",
+          "eggs",
+          "rather",
+          "than",
+          "chicken"
+        ],
+        "new_words": [
+          "this",
+          "is",
+          "the",
+          "price",
+          "paid",
+          "for",
+          "counting",
+          "aids",
+          "rather",
+          "than",
+          "chicken"
+        ],
+        "old_len": 11,
+        "new_len": 11,
+        "words_back": 4,
+        "age_ms": 1280,
+        "old_suffix": [
+          "eggs",
+          "rather",
+          "than",
+          "chicken"
+        ],
+        "new_suffix": [
+          "aids",
+          "rather",
+          "than",
+          "chicken"
+        ]
+      },
+      {
+        "time_ms": 30720,
+        "first_changed_idx": 7,
+        "old_words": [
+          "this",
+          "is",
+          "the",
+          "price",
+          "paid",
+          "for",
+          "counting",
+          "aids",
+          "rather",
+          "than",
+          "chicken"
+        ],
+        "new_words": [
+          "this",
+          "is",
+          "the",
+          "price",
+          "paid",
+          "for",
+          "counting",
+          "eggs",
+          "rather",
+          "than",
+          "chicken"
+        ],
+        "old_len": 11,
+        "new_len": 11,
+        "words_back": 4,
+        "age_ms": 1280,
+        "old_suffix": [
+          "aids",
+          "rather",
+          "than",
+          "chicken"
+        ],
+        "new_suffix": [
+          "eggs",
+          "rather",
+          "than",
+          "chicken"
+        ]
+      }
+    ],
+    "finals": {
+      "unconstrained": "this is the price paid for counting eggs rather than chicken",
+      "la3": "this is the price paid for counting aids rather than chicken",
+      "confla3_075_hyst015": "this is the price paid for counting eggs rather than chicken",
+      "confla3_075_w4_hyst015": "this is the price paid for counting eggs rather than chicken"
+    }
+  },
+  {
+    "trial_id": 25,
+    "day": 9,
+    "ref": "the two have since taken some steps toward a rapprochement",
+    "word_intervals_ms": [
+      [
+        2400,
+        2800
+      ],
+      [
+        3920,
+        5040
+      ],
+      [
+        6240,
+        7440
+      ],
+      [
+        8640,
+        9920
+      ],
+      [
+        11040,
+        12480
+      ],
+      [
+        13920,
+        15600
+      ],
+      [
+        16560,
+        17680
+      ],
+      [
+        18560,
+        19680
+      ],
+      [
+        21120,
+        22320
+      ],
+      [
+        23520,
+        25680
+      ]
+    ],
+    "unconstrained_edits": [
+      {
+        "time_ms": 16640,
+        "first_changed_idx": 4,
+        "old_words": [
+          "the",
+          "two",
+          "have",
+          "six",
+          "ticket"
+        ],
+        "new_words": [
+          "the",
+          "two",
+          "have",
+          "six",
+          "taken",
+          "some"
+        ],
+        "old_len": 5,
+        "new_len": 6,
+        "words_back": 1,
+        "age_ms": 3840,
+        "old_suffix": [
+          "ticket"
+        ],
+        "new_suffix": [
+          "taken",
+          "some"
+        ]
+      },
+      {
+        "time_ms": 29440,
+        "first_changed_idx": 4,
+        "old_words": [
+          "the",
+          "two",
+          "have",
+          "six",
+          "taken",
+          "some",
+          "steps",
+          "towards",
+          "a",
+          "replacement"
+        ],
+        "new_words": [
+          "the",
+          "two",
+          "have",
+          "six",
+          "ticket",
+          "some",
+          "steps",
+          "towards",
+          "a",
+          "replacement"
+        ],
+        "old_len": 10,
+        "new_len": 10,
+        "words_back": 6,
+        "age_ms": 12800,
+        "old_suffix": [
+          "taken",
+          "some",
+          "steps",
+          "towards",
+          "a",
+          "replacement"
+        ],
+        "new_suffix": [
+          "ticket",
+          "some",
+          "steps",
+          "towards",
+          "a",
+          "replacement"
+        ]
+      },
+      {
+        "time_ms": 29720,
+        "first_changed_idx": 4,
+        "old_words": [
+          "the",
+          "two",
+          "have",
+          "six",
+          "ticket",
+          "some",
+          "steps",
+          "towards",
+          "a",
+          "replacement"
+        ],
+        "new_words": [
+          "the",
+          "two",
+          "have",
+          "six",
+          "taken",
+          "some",
+          "steps",
+          "towards",
+          "a",
+          "replacement"
+        ],
+        "old_len": 10,
+        "new_len": 10,
+        "words_back": 6,
+        "age_ms": 280,
+        "old_suffix": [
+          "ticket",
+          "some",
+          "steps",
+          "towards",
+          "a",
+          "replacement"
+        ],
+        "new_suffix": [
+          "taken",
+          "some",
+          "steps",
+          "towards",
+          "a",
+          "replacement"
+        ]
+      }
+    ],
+    "finals": {
+      "unconstrained": "the two have six taken some steps towards a replacement",
+      "la3": "the two have six taken some steps towards a replacement",
+      "confla3_075_hyst015": "the two have six taken some steps towards a replacement",
+      "confla3_075_w4_hyst015": "the two have six taken some steps towards a replacement"
+    }
+  },
+  {
+    "trial_id": 91,
+    "day": 30,
+    "ref": "that is why they're kind of behind on work",
+    "word_intervals_ms": [
+      [
+        2000,
+        2480
+      ],
+      [
+        2960,
+        3440
+      ],
+      [
+        3840,
+        4320
+      ],
+      [
+        5120,
+        5920
+      ],
+      [
+        6720,
+        7520
+      ],
+      [
+        7840,
+        8240
+      ],
+      [
+        8960,
+        10160
+      ],
+      [
+        10480,
+        10800
+      ],
+      [
+        11440,
+        12160
+      ]
+    ],
+    "unconstrained_edits": [
+      {
+        "time_ms": 7680,
+        "first_changed_idx": 3,
+        "old_words": [
+          "that",
+          "is",
+          "why",
+          "there"
+        ],
+        "new_words": [
+          "that",
+          "is",
+          "why",
+          "they're"
+        ],
+        "old_len": 4,
+        "new_len": 4,
+        "words_back": 1,
+        "age_ms": 1280,
+        "old_suffix": [
+          "there"
+        ],
+        "new_suffix": [
+          "they're"
+        ]
+      },
+      {
+        "time_ms": 11520,
+        "first_changed_idx": 4,
+        "old_words": [
+          "that",
+          "is",
+          "why",
+          "they're",
+          "trying",
+          "to"
+        ],
+        "new_words": [
+          "that",
+          "is",
+          "why",
+          "they're",
+          "kind",
+          "of",
+          "behind",
+          "on"
+        ],
+        "old_len": 6,
+        "new_len": 8,
+        "words_back": 2,
+        "age_ms": 2560,
+        "old_suffix": [
+          "trying",
+          "to"
+        ],
+        "new_suffix": [
+          "kind",
+          "of",
+          "behind",
+          "on"
+        ]
+      },
+      {
+        "time_ms": 12800,
+        "first_changed_idx": 7,
+        "old_words": [
+          "that",
+          "is",
+          "why",
+          "they're",
+          "kind",
+          "of",
+          "behind",
+          "on"
+        ],
+        "new_words": [
+          "that",
+          "is",
+          "why",
+          "they're",
+          "kind",
+          "of",
+          "behind",
+          "at",
+          "work"
+        ],
+        "old_len": 8,
+        "new_len": 9,
+        "words_back": 1,
+        "age_ms": 1280,
+        "old_suffix": [
+          "on"
+        ],
+        "new_suffix": [
+          "at",
+          "work"
+        ]
+      }
+    ],
+    "finals": {
+      "unconstrained": "that is why they're kind of behind at work",
+      "la3": "that is why they're kind of behind at work",
+      "confla3_075_hyst015": "that is why they're kind of behind at work",
+      "confla3_075_w4_hyst015": "that is why they're kind of behind at work"
+    }
+  },
+  {
+    "trial_id": 144,
+    "day": 10,
+    "ref": "the hercules and rainbow stag beetles are highlights here",
+    "word_intervals_ms": [
+      [
+        2800,
+        3200
+      ],
+      [
+        4400,
+        6560
+      ],
+      [
+        7120,
+        7760
+      ],
+      [
+        10000,
+        12720
+      ],
+      [
+        13520,
+        14480
+      ],
+      [
+        15280,
+        16640
+      ],
+      [
+        17520,
+        18320
+      ],
+      [
+        19280,
+        20800
+      ],
+      [
+        21760,
+        22800
+      ]
+    ],
+    "unconstrained_edits": [
+      {
+        "time_ms": 23040,
+        "first_changed_idx": 7,
+        "old_words": [
+          "the",
+          "circulates",
+          "and",
+          "rabo",
+          "stack",
+          "beetles",
+          "are",
+          "highlights"
+        ],
+        "new_words": [
+          "the",
+          "circulates",
+          "and",
+          "rabo",
+          "stack",
+          "beetles",
+          "are",
+          "all",
+          "let's"
+        ],
+        "old_len": 8,
+        "new_len": 9,
+        "words_back": 1,
+        "age_ms": 1280,
+        "old_suffix": [
+          "highlights"
+        ],
+        "new_suffix": [
+          "all",
+          "let's"
+        ]
+      },
+      {
+        "time_ms": 24320,
+        "first_changed_idx": 8,
+        "old_words": [
+          "the",
+          "circulates",
+          "and",
+          "rabo",
+          "stack",
+          "beetles",
+          "are",
+          "all",
+          "let's"
+        ],
+        "new_words": [
+          "the",
+          "circulates",
+          "and",
+          "rabo",
+          "stack",
+          "beetles",
+          "are",
+          "all",
+          "less",
+          "here"
+        ],
+        "old_len": 9,
+        "new_len": 10,
+        "words_back": 1,
+        "age_ms": 1280,
+        "old_suffix": [
+          "let's"
+        ],
+        "new_suffix": [
+          "less",
+          "here"
+        ]
+      },
+      {
+        "time_ms": 26600,
+        "first_changed_idx": 4,
+        "old_words": [
+          "the",
+          "circulates",
+          "and",
+          "rabo",
+          "stack",
+          "beetles",
+          "are",
+          "all",
+          "less",
+          "here"
+        ],
+        "new_words": [
+          "the",
+          "circulates",
+          "and",
+          "rabo",
+          "tag",
+          "beetles",
+          "are",
+          "all",
+          "less",
+          "here"
+        ],
+        "old_len": 10,
+        "new_len": 10,
+        "words_back": 6,
+        "age_ms": 11240,
+        "old_suffix": [
+          "stack",
+          "beetles",
+          "are",
+          "all",
+          "less",
+          "here"
+        ],
+        "new_suffix": [
+          "tag",
+          "beetles",
+          "are",
+          "all",
+          "less",
+          "here"
+        ]
+      }
+    ],
+    "finals": {
+      "unconstrained": "the circulates and rabo tag beetles are all less here",
+      "la3": "the circulates and rabo stack beetles are all less here",
+      "confla3_075_hyst015": "the circulates and rabo tag beetles are all less here",
+      "confla3_075_w4_hyst015": "the circulates and rabo tag beetles are all less here"
+    }
+  },
+  {
+    "trial_id": 147,
+    "day": 21,
+    "ref": "mother team system amount texas",
+    "word_intervals_ms": [
+      [
+        2720,
+        3440
+      ],
+      [
+        4400,
+        5440
+      ],
+      [
+        6480,
+        7920
+      ],
+      [
+        9120,
+        10640
+      ],
+      [
+        11600,
+        13120
+      ]
+    ],
+    "unconstrained_edits": [
+      {
+        "time_ms": 14080,
+        "first_changed_idx": 3,
+        "old_words": [
+          "mother",
+          "team",
+          "system",
+          "amount"
+        ],
+        "new_words": [
+          "mother",
+          "team",
+          "system",
+          "about",
+          "texas"
+        ],
+        "old_len": 4,
+        "new_len": 5,
+        "words_back": 1,
+        "age_ms": 2560,
+        "old_suffix": [
+          "amount"
+        ],
+        "new_suffix": [
+          "about",
+          "texas"
+        ]
+      },
+      {
+        "time_ms": 15360,
+        "first_changed_idx": 3,
+        "old_words": [
+          "mother",
+          "team",
+          "system",
+          "about",
+          "texas"
+        ],
+        "new_words": [
+          "mother",
+          "team",
+          "system",
+          "amount",
+          "texas"
+        ],
+        "old_len": 5,
+        "new_len": 5,
+        "words_back": 2,
+        "age_ms": 1280,
+        "old_suffix": [
+          "about",
+          "texas"
+        ],
+        "new_suffix": [
+          "amount",
+          "texas"
+        ]
+      },
+      {
+        "time_ms": 19200,
+        "first_changed_idx": 3,
+        "old_words": [
+          "mother",
+          "team",
+          "system",
+          "amount",
+          "texas"
+        ],
+        "new_words": [
+          "mother",
+          "team",
+          "system",
+          "about",
+          "texas"
+        ],
+        "old_len": 5,
+        "new_len": 5,
+        "words_back": 2,
+        "age_ms": 3840,
+        "old_suffix": [
+          "amount",
+          "texas"
+        ],
+        "new_suffix": [
+          "about",
+          "texas"
+        ]
+      }
+    ],
+    "finals": {
+      "unconstrained": "mother team system about texas",
+      "la3": "mother team system amount texas",
+      "confla3_075_hyst015": "mother team system about texas",
+      "confla3_075_w4_hyst015": "mother team system about texas"
+    }
+  }
+]

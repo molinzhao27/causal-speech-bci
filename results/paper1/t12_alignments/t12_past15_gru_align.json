@@ -1,0 +1,106 @@
+{
+  "format": "historical_word_alignments_v1",
+  "scope": "past_only_from_scratch",
+  "init": "none",
+  "dataset": "willett_2023_text",
+  "in_channels": 256,
+  "pretrain_max_day": 15,
+  "manifest": {
+    "past": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15
+    ],
+    "future": [
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23
+    ],
+    "dates": {
+      "0": "2022.04.28",
+      "1": "2022.05.05",
+      "2": "2022.05.17",
+      "3": "2022.05.19",
+      "4": "2022.05.24",
+      "5": "2022.05.26",
+      "6": "2022.06.02",
+      "7": "2022.06.07",
+      "8": "2022.06.14",
+      "9": "2022.06.16",
+      "10": "2022.06.21",
+      "11": "2022.06.23",
+      "12": "2022.06.28",
+      "13": "2022.07.05",
+      "14": "2022.07.14",
+      "15": "2022.07.21",
+      "16": "2022.07.27",
+      "17": "2022.07.29",
+      "18": "2022.08.02",
+      "19": "2022.08.11",
+      "20": "2022.08.13",
+      "21": "2022.08.18",
+      "22": "2022.08.23",
+      "23": "2022.08.25"
+    },
+    "train_index_sha256": "38de156638978a506ce1686788cdf2c68138c1be8164e31e4ea5998547e7b68f",
+    "val_index_sha256": "91bba99847cb7dbd8e725f1c866a60e694b2bdea55301381424b6f6958845bae"
+  },
+  "backbone": "gru_phoneme_ctc",
+  "frame_bins": 4,
+  "frame_ms": 80,
+  "margin": 2,
+  "ctc_checkpoint": "/content/paper1_gate1/checkpoints/t12_past15_scratch_gru_ctc/BEST.pt",
+  "ctc_checkpoint_sha256": "ac037b1e152a40a4fb4bfd571b2d89357fd2dbc3640acb69c37464aed3142263",
+  "ctc_provenance": {
+    "scope": "past_only_from_scratch",
+    "init": null
+  },
+  "npz_file": "t12_past15_gru_align.npz",
+  "npz_sha256": "6ee02fb0cd9704bea59a01bfe302b61644256ed08b47fb79da30926b172a5fbf",
+  "stats": {
+    "train": {
+      "n_trials": 5680,
+      "aligned_trials": 5680,
+      "exact_word_interval_trials": 5651,
+      "exact_word_interval_frac": 0.9948943661971831,
+      "ctc_per": 0.2886994115527801,
+      "median_first_onset_ms": 720.0,
+      "median_word_dur_ms": 480.0
+    },
+    "val": {
+      "n_trials": 298,
+      "aligned_trials": 298,
+      "exact_word_interval_trials": 296,
+      "exact_word_interval_frac": 0.9932885906040269,
+      "ctc_per": 0.36969001148105624,
+      "median_first_onset_ms": 560.0,
+      "median_word_dur_ms": 400.0
+    }
+  },
+  "day25_validation": {
+    "day25_train_trials": 0,
+    "day25_exact_word_trials": 0,
+    "day25_median_first_onset_ms": null,
+    "day25_median_word_dur_ms": null,
+    "reference_neural_to_mic_nonfinal_lead_ms": 510.0
+  },
+  "wall_s": 2037.36539531
+}

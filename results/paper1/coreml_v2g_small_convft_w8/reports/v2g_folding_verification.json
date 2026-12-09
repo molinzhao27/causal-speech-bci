@@ -1,0 +1,100 @@
+{
+  "v2g_small_convft_w8": {
+    "bundle": "/Users/molin/Documents/BIT-Experiments/results/paper1/coreml_v2g_small_convft_w8",
+    "packages": {
+      "CausalV2dEncoder.mlpackage": {
+        "total_bytes": 115741779,
+        "total_mb": 115.741779,
+        "weight_bin_bytes": 114958720,
+        "weight_bin_mb": 114.95872,
+        "model_mlmodel_bytes": 782442,
+        "mil_op_counts": {
+          "causal_step": 2098,
+          "pass2_bidir": 1851
+        }
+      },
+      "WhisperV2dDecoder.mlpackage": {
+        "total_bytes": 140683194,
+        "total_mb": 140.683194,
+        "weight_bin_bytes": 139558784,
+        "weight_bin_mb": 139.558784,
+        "model_mlmodel_bytes": 1123793,
+        "mil_op_counts": {
+          "prefill": 1831,
+          "decode_step_b1": 1927,
+          "ingest_cross_chunk": 52,
+          "decode_step_b3": 1982
+        }
+      }
+    },
+    "sidecars": {
+      "bundle_manifest.json": 17451,
+      "day_affines.bin": 5944320,
+      "sink_states.npz": 9543478,
+      "tokenizer_meta.json": 2256986
+    },
+    "packages_total_bytes": 256424973,
+    "packages_total_mb": 256.424973,
+    "combined_bundle_bytes": 274187208,
+    "combined_bundle_mb": 274.187208
+  },
+  "ref_v2d_small_ep179_w8": {
+    "bundle": "/Users/molin/Documents/BIT-Experiments/results/paper1/coreml_hillclimb/small_trained/bundles/small_trained_ane_bc1s_matmul4d_w8",
+    "packages": {
+      "CausalV2dEncoder.mlpackage": {
+        "total_bytes": 115741779,
+        "total_mb": 115.741779,
+        "weight_bin_bytes": 114958720,
+        "weight_bin_mb": 114.95872,
+        "model_mlmodel_bytes": 782442,
+        "mil_op_counts": {
+          "causal_step": 2098,
+          "pass2_bidir": 1851
+        }
+      },
+      "WhisperV2dDecoder.mlpackage": {
+        "total_bytes": 140683194,
+        "total_mb": 140.683194,
+        "weight_bin_bytes": 139558784,
+        "weight_bin_mb": 139.558784,
+        "model_mlmodel_bytes": 1123793,
+        "mil_op_counts": {
+          "decode_step_b1": 1927,
+          "prefill": 1831,
+          "ingest_cross_chunk": 52,
+          "decode_step_b3": 1982
+        }
+      }
+    },
+    "sidecars": {
+      "bundle_manifest.json": 17330,
+      "day_affines.bin": 4491264,
+      "sink_states.npz": 9543478,
+      "tokenizer_meta.json": 2256986
+    },
+    "packages_total_bytes": 256424973,
+    "packages_total_mb": 256.424973,
+    "combined_bundle_bytes": 272734031,
+    "combined_bundle_mb": 272.734031
+  },
+  "delta_v2g_minus_v2d": {
+    "CausalV2dEncoder.mlpackage": {
+      "weight_bin_bytes_delta": 0,
+      "total_bytes_delta": 0,
+      "mil_op_deltas": {
+        "causal_step": 0,
+        "pass2_bidir": 0
+      }
+    },
+    "WhisperV2dDecoder.mlpackage": {
+      "weight_bin_bytes_delta": 0,
+      "total_bytes_delta": 0,
+      "mil_op_deltas": {
+        "decode_step_b1": 0,
+        "decode_step_b3": 0,
+        "ingest_cross_chunk": 0,
+        "prefill": 0
+      }
+    }
+  }
+}

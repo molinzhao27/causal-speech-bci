@@ -1,0 +1,626 @@
+{
+  "schema_version": 1,
+  "iteration": "sirloin_small_v2g_convft_w8_ALL_16val",
+  "split": "val",
+  "stages": [
+    "parity",
+    "latency",
+    "wer"
+  ],
+  "model": "openai/whisper-small.en",
+  "checkpoint_sha256": "6f2126fcc51a9522b9393a40cb71d2f60a2855d5dc4b1a571c55df3db0562c8b",
+  "is_architecture_stub": false,
+  "export_provenance_verified": true,
+  "compute_units": "ALL",
+  "platform": "macOS-27.3-arm64-arm-64bit",
+  "torch_version": "2.7.1",
+  "coremltools_version": "9.0",
+  "arch_variant": "ane_bc1s",
+  "quant": "w8",
+  "attn_impl": "matmul4d",
+  "replay": {
+    "policy": "confla3_075_hyst015",
+    "beam3_length_penalty": 0.2,
+    "chunk_ms": 320,
+    "max_tokens": 48,
+    "final_flush_bins": 24,
+    "sample_trial": 0,
+    "sample_day": 3,
+    "sample_bins": 664,
+    "pass2": "greedy cued-turn revision; retain live greedy above the revision limit"
+  },
+  "parity": {
+    "causality": {
+      "max_abs_diff": 0.0,
+      "by_cut": {
+        "1": {
+          "encoder_hidden": 0.0,
+          "ctc_blank_prob": 0.0,
+          "chunk_cross_k": 0.0,
+          "chunk_cross_v": 0.0
+        },
+        "15": {
+          "encoder_hidden": 0.0,
+          "ctc_blank_prob": 0.0,
+          "chunk_cross_k": 0.0,
+          "chunk_cross_v": 0.0
+        },
+        "16": {
+          "encoder_hidden": 0.0,
+          "ctc_blank_prob": 0.0,
+          "chunk_cross_k": 0.0,
+          "chunk_cross_v": 0.0
+        },
+        "31": {
+          "encoder_hidden": 0.0,
+          "ctc_blank_prob": 0.0,
+          "chunk_cross_k": 0.0,
+          "chunk_cross_v": 0.0
+        },
+        "48": {
+          "encoder_hidden": 0.0,
+          "ctc_blank_prob": 0.0,
+          "chunk_cross_k": 0.0,
+          "chunk_cross_v": 0.0
+        },
+        "95": {
+          "encoder_hidden": 0.0,
+          "ctc_blank_prob": 0.0,
+          "chunk_cross_k": 0.0,
+          "chunk_cross_v": 0.0
+        },
+        "96": {
+          "encoder_hidden": 0.0,
+          "ctc_blank_prob": 0.0,
+          "chunk_cross_k": 0.0,
+          "chunk_cross_v": 0.0
+        },
+        "159": {
+          "encoder_hidden": 0.0,
+          "ctc_blank_prob": 0.0,
+          "chunk_cross_k": 0.0,
+          "chunk_cross_v": 0.0
+        },
+        "160": {
+          "encoder_hidden": 0.0,
+          "ctc_blank_prob": 0.0,
+          "chunk_cross_k": 0.0,
+          "chunk_cross_v": 0.0
+        }
+      },
+      "atol": 0.0,
+      "passed": true
+    },
+    "numerical": {
+      "causal_hidden": {
+        "max_abs_diff": 0.30857276916503906,
+        "cosine_similarity": 0.9999594691143276
+      },
+      "causal_prefill_logits": {
+        "max_abs_diff": 0.741572380065918,
+        "cosine_similarity": 0.9942045972599348
+      },
+      "causal_step_b1_logits": {
+        "max_abs_diff": 0.9856630563735962,
+        "cosine_similarity": 0.9922282111348519
+      },
+      "causal_step_b3_logits": {
+        "max_abs_diff": 0.8386013507843018,
+        "cosine_similarity": 0.997835958548898
+      },
+      "pass2_hidden": {
+        "max_abs_diff": 0.42403411865234375,
+        "cosine_similarity": 0.999950755334467
+      },
+      "pass2_prefill_logits": {
+        "max_abs_diff": 0.9124054908752441,
+        "cosine_similarity": 0.9985834516405975
+      }
+    }
+  },
+  "latency": {
+    "chunk_start_bin": 320,
+    "chunk_bins": 16,
+    "prefill_tokens": 2,
+    "pass2_bins": 664,
+    "causal_step": {
+      "warmup": 5,
+      "iters": 25,
+      "min_ms": 8.784708,
+      "mean_ms": 8.96284164,
+      "p50_ms": 8.913125,
+      "p90_ms": 9.08985,
+      "p95_ms": 9.1099828,
+      "p99_ms": 9.53869868,
+      "rss_metric": "process_rss",
+      "rss_delta_mb": -516.308992
+    },
+    "prefill": {
+      "warmup": 5,
+      "iters": 25,
+      "min_ms": 6.388208,
+      "mean_ms": 6.47782508,
+      "p50_ms": 6.457125,
+      "p90_ms": 6.5675752,
+      "p95_ms": 6.6075083999999995,
+      "p99_ms": 6.65681192,
+      "rss_metric": "process_rss",
+      "rss_delta_mb": 0.0
+    },
+    "decode_step_b1": {
+      "warmup": 5,
+      "iters": 25,
+      "min_ms": 3.902875,
+      "mean_ms": 3.95102164,
+      "p50_ms": 3.950375,
+      "p90_ms": 3.9936834,
+      "p95_ms": 4.0085338,
+      "p99_ms": 4.01561516,
+      "rss_metric": "process_rss",
+      "rss_delta_mb": 0.0
+    },
+    "decode_step_b3": {
+      "warmup": 5,
+      "iters": 25,
+      "min_ms": 5.249917,
+      "mean_ms": 5.341208439999999,
+      "p50_ms": 5.315917,
+      "p90_ms": 5.4034168,
+      "p95_ms": 5.453217199999999,
+      "p99_ms": 5.49643208,
+      "rss_metric": "process_rss",
+      "rss_delta_mb": 0.0
+    },
+    "decoder_chunk": {
+      "warmup": 5,
+      "iters": 25,
+      "min_ms": 19.444959,
+      "mean_ms": 19.74548352,
+      "p50_ms": 19.605042,
+      "p90_ms": 19.9815334,
+      "p95_ms": 20.230383,
+      "p99_ms": 21.987423759999995,
+      "rss_metric": "process_rss",
+      "rss_delta_mb": 0.180224
+    },
+    "full_chunk": {
+      "warmup": 5,
+      "iters": 25,
+      "min_ms": 33.14175,
+      "mean_ms": 33.82565504,
+      "p50_ms": 33.79975,
+      "p90_ms": 34.622333,
+      "p95_ms": 34.7199502,
+      "p99_ms": 34.79592124,
+      "rss_metric": "process_rss",
+      "rss_delta_mb": -33.800192
+    },
+    "pass2_turn": {
+      "warmup": 5,
+      "iters": 25,
+      "min_ms": 122.557667,
+      "mean_ms": 129.99245000000002,
+      "p50_ms": 132.213167,
+      "p90_ms": 134.35829999999999,
+      "p95_ms": 135.6753664,
+      "p99_ms": 141.26923299999999,
+      "rss_metric": "process_rss",
+      "rss_delta_mb": 0.688128
+    }
+  },
+  "wer": {
+    "split": "val",
+    "n_trials": 16,
+    "cohort_trials": 713,
+    "full_cohort": false,
+    "is_architecture_stub": false,
+    "trained_full_cohort": false,
+    "modes": {
+      "greedy": {
+        "pytorch": {
+          "word_edits": 5,
+          "reference_words": 111,
+          "wer": 0.04504504504504504,
+          "char_edits": 15,
+          "reference_chars": 573,
+          "cer": 0.02617801047120419
+        },
+        "coreml": {
+          "word_edits": 5,
+          "reference_words": 111,
+          "wer": 0.04504504504504504,
+          "char_edits": 15,
+          "reference_chars": 573,
+          "cer": 0.02617801047120419
+        },
+        "delta_pp": 0.0,
+        "cer_delta_pp": 0.0,
+        "rows": [
+          {
+            "trial": 0,
+            "day": 3,
+            "reference": "streaming season is opening boys",
+            "pytorch": "screwing season is opening boys",
+            "coreml": "screwing season is opening boys"
+          },
+          {
+            "trial": 1,
+            "day": 37,
+            "reference": "i'm going to go to the grocery store",
+            "pytorch": "i'm going to go to the grocery store",
+            "coreml": "i'm going to go to the grocery store"
+          },
+          {
+            "trial": 2,
+            "day": 13,
+            "reference": "they was just bad side effects",
+            "pytorch": "they was just bad side effects",
+            "coreml": "they was just bad side effects"
+          },
+          {
+            "trial": 3,
+            "day": 10,
+            "reference": "it could be used to hassle somebody",
+            "pytorch": "it could be used to hassle somebody",
+            "coreml": "it could be used to hassle somebody"
+          },
+          {
+            "trial": 4,
+            "day": 30,
+            "reference": "i studied environmental engineering in college",
+            "pytorch": "i started environmental engineering in college",
+            "coreml": "i started environmental engineering in college"
+          },
+          {
+            "trial": 5,
+            "day": 20,
+            "reference": "can we use this for something",
+            "pytorch": "can we use this for something",
+            "coreml": "can we use this for something"
+          },
+          {
+            "trial": 6,
+            "day": 22,
+            "reference": "this car is super expensive",
+            "pytorch": "this car is super expensive",
+            "coreml": "this car is super expensive"
+          },
+          {
+            "trial": 7,
+            "day": 14,
+            "reference": "and if i'm so blessed by the gods i'll never have to kill again",
+            "pytorch": "and if i'm so blazed by the guards i'll never have to kill again",
+            "coreml": "and if i'm so blazed by the guards i'll never have to kill again"
+          },
+          {
+            "trial": 8,
+            "day": 2,
+            "reference": "i've been pretty successful with that",
+            "pytorch": "i've been pretty successful with that",
+            "coreml": "i've been pretty successful with that"
+          },
+          {
+            "trial": 9,
+            "day": 16,
+            "reference": "it really helps those people",
+            "pytorch": "it really helps those people",
+            "coreml": "it really helps those people"
+          },
+          {
+            "trial": 10,
+            "day": 9,
+            "reference": "this is the price paid for counting eggs rather than chicken embryos",
+            "pytorch": "this is the price paid for counting aids rather than chicken embryos",
+            "coreml": "this is the price paid for counting aids rather than chicken embryos"
+          },
+          {
+            "trial": 11,
+            "day": 30,
+            "reference": "she can do it",
+            "pytorch": "she can do it",
+            "coreml": "she can do it"
+          },
+          {
+            "trial": 12,
+            "day": 37,
+            "reference": "it's not like he had a choice",
+            "pytorch": "it's not like he had a choice",
+            "coreml": "it's not like he had a choice"
+          },
+          {
+            "trial": 13,
+            "day": 34,
+            "reference": "i would contemplate going on a cruise now",
+            "pytorch": "i would contemplate going on a cruise now",
+            "coreml": "i would contemplate going on a cruise now"
+          },
+          {
+            "trial": 14,
+            "day": 9,
+            "reference": "i've got a two year old",
+            "pytorch": "i've got a two year old",
+            "coreml": "i've got a two year old"
+          },
+          {
+            "trial": 15,
+            "day": 40,
+            "reference": "who would they ask for clarification",
+            "pytorch": "who would they ask for clarification",
+            "coreml": "who would they ask for clarification"
+          }
+        ]
+      },
+      "beam3": {
+        "pytorch": {
+          "word_edits": 3,
+          "reference_words": 111,
+          "wer": 0.02702702702702703,
+          "char_edits": 9,
+          "reference_chars": 573,
+          "cer": 0.015706806282722512
+        },
+        "coreml": {
+          "word_edits": 3,
+          "reference_words": 111,
+          "wer": 0.02702702702702703,
+          "char_edits": 9,
+          "reference_chars": 573,
+          "cer": 0.015706806282722512
+        },
+        "delta_pp": 0.0,
+        "cer_delta_pp": 0.0,
+        "rows": [
+          {
+            "trial": 0,
+            "day": 3,
+            "reference": "streaming season is opening boys",
+            "pytorch": "streaming season is opening boys",
+            "coreml": "streaming season is opening boys"
+          },
+          {
+            "trial": 1,
+            "day": 37,
+            "reference": "i'm going to go to the grocery store",
+            "pytorch": "i'm going to go to the grocery store",
+            "coreml": "i'm going to go to the grocery store"
+          },
+          {
+            "trial": 2,
+            "day": 13,
+            "reference": "they was just bad side effects",
+            "pytorch": "they was just bad side effects",
+            "coreml": "they was just bad side effects"
+          },
+          {
+            "trial": 3,
+            "day": 10,
+            "reference": "it could be used to hassle somebody",
+            "pytorch": "it could be used to hassle somebody",
+            "coreml": "it could be used to hassle somebody"
+          },
+          {
+            "trial": 4,
+            "day": 30,
+            "reference": "i studied environmental engineering in college",
+            "pytorch": "i started environmental engineering in college",
+            "coreml": "i started environmental engineering in college"
+          },
+          {
+            "trial": 5,
+            "day": 20,
+            "reference": "can we use this for something",
+            "pytorch": "can we use this for something",
+            "coreml": "can we use this for something"
+          },
+          {
+            "trial": 6,
+            "day": 22,
+            "reference": "this car is super expensive",
+            "pytorch": "this car is super expensive",
+            "coreml": "this car is super expensive"
+          },
+          {
+            "trial": 7,
+            "day": 14,
+            "reference": "and if i'm so blessed by the gods i'll never have to kill again",
+            "pytorch": "and if i'm so blessed by the guards i'll never have to kill again",
+            "coreml": "and if i'm so blessed by the guards i'll never have to kill again"
+          },
+          {
+            "trial": 8,
+            "day": 2,
+            "reference": "i've been pretty successful with that",
+            "pytorch": "i've been pretty successful with that",
+            "coreml": "i've been pretty successful with that"
+          },
+          {
+            "trial": 9,
+            "day": 16,
+            "reference": "it really helps those people",
+            "pytorch": "it really helps those people",
+            "coreml": "it really helps those people"
+          },
+          {
+            "trial": 10,
+            "day": 9,
+            "reference": "this is the price paid for counting eggs rather than chicken embryos",
+            "pytorch": "this is the price paid for counting aids rather than chicken embryos",
+            "coreml": "this is the price paid for counting aids rather than chicken embryos"
+          },
+          {
+            "trial": 11,
+            "day": 30,
+            "reference": "she can do it",
+            "pytorch": "she can do it",
+            "coreml": "she can do it"
+          },
+          {
+            "trial": 12,
+            "day": 37,
+            "reference": "it's not like he had a choice",
+            "pytorch": "it's not like he had a choice",
+            "coreml": "it's not like he had a choice"
+          },
+          {
+            "trial": 13,
+            "day": 34,
+            "reference": "i would contemplate going on a cruise now",
+            "pytorch": "i would contemplate going on a cruise now",
+            "coreml": "i would contemplate going on a cruise now"
+          },
+          {
+            "trial": 14,
+            "day": 9,
+            "reference": "i've got a two year old",
+            "pytorch": "i've got a two year old",
+            "coreml": "i've got a two year old"
+          },
+          {
+            "trial": 15,
+            "day": 40,
+            "reference": "who would they ask for clarification",
+            "pytorch": "who would they ask for clarification",
+            "coreml": "who would they ask for clarification"
+          }
+        ]
+      },
+      "pass2": {
+        "pytorch": {
+          "word_edits": 6,
+          "reference_words": 111,
+          "wer": 0.05405405405405406,
+          "char_edits": 21,
+          "reference_chars": 573,
+          "cer": 0.03664921465968586
+        },
+        "coreml": {
+          "word_edits": 6,
+          "reference_words": 111,
+          "wer": 0.05405405405405406,
+          "char_edits": 21,
+          "reference_chars": 573,
+          "cer": 0.03664921465968586
+        },
+        "delta_pp": 0.0,
+        "cer_delta_pp": 0.0,
+        "rows": [
+          {
+            "trial": 0,
+            "day": 3,
+            "reference": "streaming season is opening boys",
+            "pytorch": "screwing season is opening boys",
+            "coreml": "screwing season is opening boys"
+          },
+          {
+            "trial": 1,
+            "day": 37,
+            "reference": "i'm going to go to the grocery store",
+            "pytorch": "i'm going to go to the grocery store",
+            "coreml": "i'm going to go to the grocery store"
+          },
+          {
+            "trial": 2,
+            "day": 13,
+            "reference": "they was just bad side effects",
+            "pytorch": "they was just bad side effects",
+            "coreml": "they was just bad side effects"
+          },
+          {
+            "trial": 3,
+            "day": 10,
+            "reference": "it could be used to hassle somebody",
+            "pytorch": "it could be used to hassle somebody",
+            "coreml": "it could be used to hassle somebody"
+          },
+          {
+            "trial": 4,
+            "day": 30,
+            "reference": "i studied environmental engineering in college",
+            "pytorch": "i started environmental engineering in college",
+            "coreml": "i started environmental engineering in college"
+          },
+          {
+            "trial": 5,
+            "day": 20,
+            "reference": "can we use this for something",
+            "pytorch": "can we use this for something",
+            "coreml": "can we use this for something"
+          },
+          {
+            "trial": 6,
+            "day": 22,
+            "reference": "this car is super expensive",
+            "pytorch": "this car is super expensive",
+            "coreml": "this car is super expensive"
+          },
+          {
+            "trial": 7,
+            "day": 14,
+            "reference": "and if i'm so blessed by the gods i'll never have to kill again",
+            "pytorch": "and if i'm so blazed by the guards i'll never have to kill again",
+            "coreml": "and if i'm so blazed by the guards i'll never have to kill again"
+          },
+          {
+            "trial": 8,
+            "day": 2,
+            "reference": "i've been pretty successful with that",
+            "pytorch": "i've been pretty susceptible with that",
+            "coreml": "i've been pretty susceptible with that"
+          },
+          {
+            "trial": 9,
+            "day": 16,
+            "reference": "it really helps those people",
+            "pytorch": "it really helps those people",
+            "coreml": "it really helps those people"
+          },
+          {
+            "trial": 10,
+            "day": 9,
+            "reference": "this is the price paid for counting eggs rather than chicken embryos",
+            "pytorch": "this is the price paid for counting aids rather than chicken embryos",
+            "coreml": "this is the price paid for counting aids rather than chicken embryos"
+          },
+          {
+            "trial": 11,
+            "day": 30,
+            "reference": "she can do it",
+            "pytorch": "she can do it",
+            "coreml": "she can do it"
+          },
+          {
+            "trial": 12,
+            "day": 37,
+            "reference": "it's not like he had a choice",
+            "pytorch": "it's not like he had a choice",
+            "coreml": "it's not like he had a choice"
+          },
+          {
+            "trial": 13,
+            "day": 34,
+            "reference": "i would contemplate going on a cruise now",
+            "pytorch": "i would contemplate going on a cruise now",
+            "coreml": "i would contemplate going on a cruise now"
+          },
+          {
+            "trial": 14,
+            "day": 9,
+            "reference": "i've got a two year old",
+            "pytorch": "i've got a two year old",
+            "coreml": "i've got a two year old"
+          },
+          {
+            "trial": 15,
+            "day": 40,
+            "reference": "who would they ask for clarification",
+            "pytorch": "who would they ask for clarification",
+            "coreml": "who would they ask for clarification"
+          }
+        ]
+      }
+    },
+    "pass2_max_bins": 1500,
+    "pass2_fallbacks": 3,
+    "full_gate_eligible": false
+  }
+}

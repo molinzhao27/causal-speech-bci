@@ -1,0 +1,146 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif); color: var(--foreground, #1a1a1a); }
+  .kpi { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
+  .kbox { background: var(--card, #f8fafc); border: 1px solid var(--border, #e5e7eb); border-radius: var(--radius, 8px); padding: 10px 12px; }
+  .kval { font-size: 15px; font-weight: 700; color: var(--chart-2, #0f766e); }
+  .kval.warn { color: var(--warning, #d97706); }
+  .klab { font-size: 11px; color: var(--muted-foreground, #64748b); margin-top: 2px; line-height: 1.3; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .card { background: var(--card, #f8fafc); border: 1px solid var(--border, #e5e7eb); border-radius: var(--radius, 8px); padding: 14px 16px; }
+  .card h3 { margin: 0 0 8px 0; font-size: 13px; font-weight: 600; color: var(--foreground, #1a1a1a); }
+  svg { width: 100%; height: 225px; display: block; }
+  .legend { display: flex; gap: 12px; font-size: 10.5px; margin-top: 6px; color: var(--muted-foreground, #64748b); flex-wrap: wrap; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+  @media (max-width: 600px) { .kpi { grid-template-columns: repeat(2, 1fr); } .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="kpi">
+  <div class="kbox"><div class="kval">9.38% WER</div><div class="klab">Causal Offline (L=0, passes &le;9.5% gate; 6.25% CER)</div></div>
+  <div class="kbox"><div class="kval">10.01% vs 18.96%</div><div class="klab">320ms LA-3 beats Oracle-VAD (-8.95 pp, p&lt;0.0001, 30&times; less flicker)</div></div>
+  <div class="kbox"><div class="kval">0.946–0.950 AUROC</div><div class="klab">Exact matched-(day,t) onset AUROC (0.07–0.09% pre-onset)</div></div>
+  <div class="kbox"><div class="kval warn">0.52–0.86 pp</div><div class="klab">Gate 2 Headroom (Append &minus; Unc) &rarr; NO-GO (&lt;2.0 pp bar)</div></div>
+</div>
+<div class="grid">
+  <div class="card">
+    <h3>A. Streaming WER vs Chunk Size (1280 &rarr; 320 ms)</h3>
+    <svg id="chartA" viewBox="0 0 360 225"></svg>
+    <div class="legend">
+      <span><span class="dot" style="background:var(--chart-2,#0f766e)"></span><b style="color:var(--foreground)">G1 Causal LA-3</b> (t=0)</span>
+      <span><span class="dot" style="background:var(--chart-1,#2563eb)"></span><b style="color:var(--foreground)">G1 AR-tail W2+H</b> (t=0)</span>
+      <span><span class="dot" style="background:var(--warning,#d97706)"></span>G0 Oracle-VAD LA-3</span>
+      <span><span class="dot" style="background:var(--destructive,#dc2626)"></span>G0 t=0 AlignAtt-600</span>
+    </div>
+  </div>
+  <div class="card">
+    <h3>B. Gate 1 Full (320 ms): Accuracy vs Flicker Pareto</h3>
+    <svg id="chartB" viewBox="0 0 360 225"></svg>
+    <div class="legend">
+      <span><span class="dot" style="background:var(--chart-2,#0f766e)"></span>320ms stabilized lag (sUPL=320ms)</span>
+      <span><span class="dot" style="background:var(--muted-foreground,#64748b)"></span>1-word hold (sUPL=2320ms)</span>
+    </div>
+  </div>
+</div>
+<script>
+const D = {"seriesA": {"g1_unc": [9.32, 9.35, 9.32], "g1_w2h": [9.41, 9.67, 9.52], "g1_la3": [9.52, 9.95, 10.01], "g0_aa": [9.38, 10.7, 12.45], "g0_ov": [7.72, 9.5, 18.96]}, "pts320": [{"key": "append_only", "label": "Append-only", "ne": 0.001, "wer": 10.13, "supl": 2320}, {"key": "alignatt_600", "label": "AlignAtt-600", "ne": 0.001, "wer": 9.93, "supl": 2320}, {"key": "la2", "label": "LA-2", "ne": 0.089, "wer": 10.24, "supl": 320}, {"key": "la3", "label": "LA-3 (primary)", "ne": 0.097, "wer": 10.01, "supl": 320}, {"key": "ar_tail_w2_hyst", "label": "AR-tail W2+H", "ne": 0.102, "wer": 9.52, "supl": 320}, {"key": "ar_tail_w4_hyst", "label": "AR-tail W4+H", "ne": 0.122, "wer": 9.44, "supl": 320}, {"key": "unconstrained", "label": "Unconstrained", "ne": 0.26, "wer": 9.32, "supl": 320}, {"key": "conf_085", "label": "Conf 0.85", "ne": 0.275, "wer": 9.32, "supl": 320}]};
+const cs = getComputedStyle(document.documentElement);
+const C1 = cs.getPropertyValue("--chart-1").trim() || "#2563eb";
+const C2 = cs.getPropertyValue("--chart-2").trim() || "#0f766e";
+const CW = cs.getPropertyValue("--warning").trim() || "#d97706";
+const CD = cs.getPropertyValue("--destructive").trim() || "#dc2626";
+const FG = cs.getPropertyValue("--foreground").trim() || "#1a1a1a";
+const MUT = cs.getPropertyValue("--muted-foreground").trim() || "#64748b";
+const GRD = cs.getPropertyValue("--border").trim() || "#e5e7eb";
+
+function el(tag, attrs, text) {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k,v] of Object.entries(attrs || {})) e.setAttribute(k, v);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+(() => {
+  const svg = document.getElementById("chartA");
+  const W=360, H=225, ml=44, mr=44, mt=14, mb=34;
+  const xs = [0, 1, 2];
+  const xLabs = ["1280 ms", "640 ms", "320 ms"];
+  const sx = i => ml + (i/2)*(W-ml-mr);
+  const yMin=6, yMax=20.5;
+  const sy = y => mt + (yMax-y)/(yMax-yMin)*(H-mt-mb);
+
+  for (const yv of [8, 10, 12, 14, 16, 18, 20]) {
+    svg.appendChild(el("line", {x1:ml, x2:W-mr, y1:sy(yv), y2:sy(yv), stroke:GRD, "stroke-opacity":0.55}));
+    svg.appendChild(el("text", {x:ml-6, y:sy(yv)+3, "text-anchor":"end", "font-size":10, fill:MUT}, yv+"%"));
+  }
+  xs.forEach(i => {
+    svg.appendChild(el("line", {x1:sx(i), x2:sx(i), y1:mt, y2:H-mb, stroke:GRD, "stroke-opacity":0.35}));
+    svg.appendChild(el("text", {x:sx(i), y:H-mb+14, "text-anchor":"middle", "font-size":10, fill:MUT}, xLabs[i]));
+  });
+  svg.appendChild(el("text", {x:(ml+W-mr)/2, y:H-4, "text-anchor":"middle", "font-size":10.5, fill:FG}, "Streaming Chunk Size (G0 t=0 LA-3 off-chart: 104–188%)"));
+  svg.appendChild(el("text", {x:11, y:(mt+H-mb)/2, "text-anchor":"middle", "font-size":10.5, fill:FG, transform:`rotate(-90 11 ${(mt+H-mb)/2})`}, "Streaming WER (%)"));
+
+  function line(vals, color, dash, dyEnd) {
+    const d = vals.map((y,i) => (i?"L":"M")+sx(i).toFixed(1)+","+sy(y).toFixed(1)).join(" ");
+    svg.appendChild(el("path", {d, fill:"none", stroke:color, "stroke-width": dash ? 1.8 : 2.3, "stroke-dasharray": dash || ""}));
+    vals.forEach((y,i) => svg.appendChild(el("circle", {cx:sx(i), cy:sy(y), r:3.4, fill:color})));
+    const last = vals[2];
+    svg.appendChild(el("text", {x:sx(2)+6, y:sy(last)+dyEnd, "text-anchor":"start", "font-size":9.5, "font-weight":700, fill:color}, last.toFixed(1)+"%"));
+  }
+  line(D.seriesA.g0_ov, CW, "4,2", 3);
+  line(D.seriesA.g0_aa, CD, "3,2", 3);
+  line(D.seriesA.g1_la3, C2, "", -1);
+  line(D.seriesA.g1_w2h, C1, "", 9);
+})();
+
+(() => {
+  const svg = document.getElementById("chartB");
+  const W=360, H=225, ml=52, mr=16, mt=14, mb=34;
+  const xMin=-0.015, xMax=0.31, yMin=9.15, yMax=10.45;
+  const sx = x => ml + (x-xMin)/(xMax-xMin)*(W-ml-mr);
+  const sy = y => mt + (yMax-y)/(yMax-yMin)*(H-mt-mb);
+
+  for (const yv of [9.2, 9.4, 9.6, 9.8, 10.0, 10.2, 10.4]) {
+    svg.appendChild(el("line", {x1:ml, x2:W-mr, y1:sy(yv), y2:sy(yv), stroke:GRD, "stroke-opacity":0.55}));
+    svg.appendChild(el("text", {x:ml-6, y:sy(yv)+3, "text-anchor":"end", "font-size":10, fill:MUT}, yv.toFixed(1)+"%"));
+  }
+  for (const xv of [0.0, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30]) {
+    svg.appendChild(el("line", {x1:sx(xv), x2:sx(xv), y1:mt, y2:H-mb, stroke:GRD, "stroke-opacity":0.35}));
+    svg.appendChild(el("text", {x:sx(xv), y:H-mb+14, "text-anchor":"middle", "font-size":10, fill:MUT}, xv.toFixed(2)));
+  }
+  // Offline reference line
+  svg.appendChild(el("line", {x1:ml, x2:W-mr, y1:sy(9.38), y2:sy(9.38), stroke:MUT, "stroke-dasharray":"3,3", "stroke-opacity":0.7}));
+  svg.appendChild(el("text", {x:ml+4, y:sy(9.38)-4, "font-size":9, fill:MUT}, "Causal offline (9.38%)"));
+
+  svg.appendChild(el("text", {x:(ml+W-mr)/2, y:H-4, "text-anchor":"middle", "font-size":10.5, fill:FG}, "Flicker — Normalized Erasure (NE @ 320 ms)"));
+  svg.appendChild(el("text", {x:11, y:(mt+H-mb)/2, "text-anchor":"middle", "font-size":10.5, fill:FG, transform:`rotate(-90 11 ${(mt+H-mb)/2})`}, "Streaming WER (%)"));
+
+  // Pareto frontier curve connecting fast-display points
+  const fast = D.pts320.filter(p => p.supl < 1000).sort((a,b) => a.ne - b.ne);
+  const d = fast.map((p,i) => (i?"L":"M")+sx(p.ne).toFixed(1)+","+sy(p.wer).toFixed(1)).join(" ");
+  svg.appendChild(el("path", {d, fill:"none", stroke:C2, "stroke-width":1.6, opacity:0.65}));
+
+  const offsets = {
+    "append_only":    [7, -5, "start"],
+    "alignatt_600":   [7, 11, "start"],
+    "la2":            [-6, -7, "end"],
+    "la3":            [7, -4, "start"],
+    "ar_tail_w2_hyst":[-7, 4, "end"],
+    "ar_tail_w4_hyst":[8, -7, "start"],
+    "unconstrained":  [-7, -7, "end"],
+    "conf_085":       [-7, 12, "end"],
+  };
+  for (const p of D.pts320) {
+    const col = p.supl < 1000 ? C2 : MUT;
+    svg.appendChild(el("circle", {cx:sx(p.ne), cy:sy(p.wer), r: p.key==="la3"||p.key==="ar_tail_w2_hyst" ? 4.5 : 3.5, fill:col}));
+    const [dx, dy, anch] = offsets[p.key];
+    svg.appendChild(el("text", {x:sx(p.ne)+dx, y:sy(p.wer)+dy, "text-anchor":anch, "font-size":9, fill:col, "font-weight":600}, p.label));
+  }
+})();
+</script>
+</body>
+</html>

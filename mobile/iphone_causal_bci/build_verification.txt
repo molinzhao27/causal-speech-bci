@@ -1,0 +1,42 @@
+Paper 1 iPhone benchmark verification, historical T15 validation days 0–33
+2026-12-02 • Xcode 27.2 (27B52) • Swift 6.4.2 • arm64 Apple M5 Pro (Mac17,8)
+
+Generic iOS 17+ Release build
+xcodebuild -project mobile/iphone_causal_bci/CausalBCIBench.xcodeproj -scheme CausalBCIBench -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+** BUILD SUCCEEDED **  (0 errors)
+One App Intents metadata warning: this app has no AppIntents.framework dependency.
+Automatic Apple Development signing is configured for device installation. Signing was disabled for this generic build.
+Verified Release/PosixSpawn with an empty launch debugger, both thread checkers off, GPU frame capture and Metal API validation disabled.
+Compared all 12 packaged spike files, token bytes and bundle manifest byte-for-byte against Resources. All three compiled models are present.
+
+PyTorch and Swift checks
+~/envs/bit-mac/bin/python -m pytest -q tests/test_causal_coreml_export.py tests/test_causal_fettuccine_whisper.py tests/test_causal_fettuccine_train.py tests/test_fettuccine_streaming.py tests/test_confabulation_and_streaming.py tests/test_causal_future_recal.py
+89 passed (7 export tests), 38 upstream tracing/generation warnings.
+Swift LA-3 commit-length comparison against Python: 0 divergences in 1,024 seeded cases, including contraction merges.
+Stride-3 Accelerate check: maximum at element offset 6 returned vocabulary index 2.
+
+~/envs/bit-mac/bin/python scripts/export_causal_coreml.py --val-only --verify-existing
+Core ML validation on packaged inputs: 1,528/1,528 exact token sequences and exact text, including 1,492 nonterminal hypotheses.
+Maximum future-perturbation difference 0.0 at causal boundaries 16, 32, 128 and 256; minimum encoder cosine similarity 0.999594 over 48 comparisons.
+All three policies had 0.0 pp final WER difference. The 12-session bundle has 9/92 LA-3 edits (9.78%), relative to 10.01% over 535 historical trials.
+Four additional long trials cover the upper buckets, including the 1,520-bin bucket.
+
+Decoder provenance
+With the original decoder, CPU Only had 3 unconstrained partial mismatches on required showcases 33 and 537. Both encoders returned identical cross-attention values across the three compute modes at these arrivals.
+Only the decoder was re-exported. FP32 transformer arithmetic with FP16 lexical table and external caches increased its package from 93.41 to 135.49 MiB.
+The original decoder is preserved at .inputs/original_fp16/WhisperDecoderStep.mlpackage. A fresh conversion from the exporter reproduced the shipped decoder protobuf and weight payload (semantic equality and byte equality, respectively).
+
+Headless Swift replay of the shipping models, unpaced, one run per allowed compute mode
+Each run processed 12 trials × 3 policies, 758 LA-3 chunks, 758 unconstrained chunks and 12 whole sentences. Every token sequence and every text matched PyTorch across all three runs. All final WER differences were 0.0 pp.
+Each run validated 36 intermediate atomic writes with completed=false and one final write with completed=true. A separate paced cancellation recovered one completed trial from disk with completed=false.
+Measured p50/p95 milliseconds per update, Mac only. Elapsed wall time includes model planning, warmup, inference and snapshot verification.
+
+Compute units       LA-3           Unconstrained    Whole sentence   Wall (s)
+CPU + GPU           45.6/120.2     45.6/115.4       49.5/65.0        81
+CPU Only            28.7/80.6      28.8/81.6        71.6/79.1        53
+All                 43.2/110.0     44.4/113.7       60.0/80.5        77
+
+Trial 4: minimum first aligned draft lag relative to word end was -160 ms in both live policies, before adding compute. The previous -2,720 ms artifact was absent in all three compute modes.
+Trial 303: “chore” preceded “joy”. LA-3 first draft lag was 320 ms, first exact and final stabilization lags were both 960 ms before compute.
+Offline comparator subsets contained 92 total reference words, 85 correctly decoded by LA-3 and 90 by unconstrained.
+Physical iPhone timing, signing, foreground transitions and display-refresh callbacks await a device run.

@@ -1,0 +1,4118 @@
+{
+  "schema_version": 1,
+  "iteration": "sirloin_small_v2g_convft_w8_NE_64val",
+  "split": "val",
+  "stages": [
+    "sizes",
+    "plans",
+    "parity",
+    "latency",
+    "wer"
+  ],
+  "model": "openai/whisper-small.en",
+  "checkpoint_sha256": "6f2126fcc51a9522b9393a40cb71d2f60a2855d5dc4b1a571c55df3db0562c8b",
+  "is_architecture_stub": false,
+  "export_provenance_verified": true,
+  "compute_units": "CPU_AND_NE",
+  "platform": "macOS-27.3-arm64-arm-64bit",
+  "torch_version": "2.7.1",
+  "coremltools_version": "9.0",
+  "arch_variant": "ane_bc1s",
+  "quant": "w8",
+  "attn_impl": "matmul4d",
+  "sizes": {
+    "packages": {
+      "/Users/molin/Documents/BIT-Experiments/results/paper1/coreml_v2g_small_convft_w8/CausalV2dEncoder.mlpackage": {
+        "total_bytes": 115741779,
+        "total_mb": 115.741779,
+        "weights_mb": 114.95872,
+        "model_mlmodel_mb": 0.782442
+      },
+      "/Users/molin/Documents/BIT-Experiments/results/paper1/coreml_v2g_small_convft_w8/WhisperV2dDecoder.mlpackage": {
+        "total_bytes": 140683194,
+        "total_mb": 140.683194,
+        "weights_mb": 139.558784,
+        "model_mlmodel_mb": 1.123793
+      }
+    },
+    "sidecar_bytes": {
+      "/Users/molin/Documents/BIT-Experiments/results/paper1/coreml_v2g_small_convft_w8/bundle_manifest.json": 17451,
+      "/Users/molin/Documents/BIT-Experiments/results/paper1/coreml_v2g_small_convft_w8/day_affines.bin": 5944320,
+      "/Users/molin/Documents/BIT-Experiments/results/paper1/coreml_v2g_small_convft_w8/sink_states.npz": 9543478,
+      "/Users/molin/Documents/BIT-Experiments/results/paper1/coreml_v2g_small_convft_w8/tokenizer_meta.json": 2256986
+    },
+    "combined_bundle_bytes": 274187208,
+    "combined_bundle_mb": 274.187208
+  },
+  "plans": {
+    "ALL": {
+      "causal_step": {
+        "function_name": "causal_step",
+        "op_counts": {
+          "ANE": 0,
+          "GPU": 1531,
+          "CPU": 0,
+          "OTHER": 119
+        },
+        "op_pct": {
+          "ANE": 0.0,
+          "GPU": 92.78787878787878,
+          "CPU": 0.0,
+          "OTHER": 7.212121212121212
+        },
+        "cost_weights": {
+          "ANE": 0.0,
+          "GPU": 0.9812281511259546,
+          "CPU": 0.0,
+          "OTHER": 0.0
+        },
+        "ops_without_cost": 119,
+        "constant_declarations": 448,
+        "ane_cost_pct": 0.0,
+        "gpu_cost_pct": 100.0,
+        "cpu_cost_pct": 0.0,
+        "other_cost_pct": 0.0,
+        "top_non_ane_ops": [
+          {
+            "op_type": "ios18.slice_update",
+            "output_name": "enc_k_cache_internal_tensor_assign_1_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.02916173257746739
+          },
+          {
+            "op_type": "ios18.slice_update",
+            "output_name": "enc_v_cache_internal_tensor_assign_1_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.02916173257746739
+          },
+          {
+            "op_type": "ios18.concat",
+            "output_name": "value_5_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.01945127768091087
+          },
+          {
+            "op_type": "ios18.concat",
+            "output_name": "value_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.01945127768091087
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "var_5501_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.019436088790296235
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "var_5543_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.019436088790296235
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "cache_1_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010536116163900298
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "cache_3_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010536116163900298
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "cache_5_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010536116163900298
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "cache_7_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010536116163900298
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "cache_9_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010536116163900298
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "cache_11_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010536116163900298
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "cache_13_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010536116163900298
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "cache_15_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010536116163900298
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "cache_17_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010536116163900298
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "cache_19_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010536116163900298
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "cache_21_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010536116163900298
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "cache_23_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010536116163900298
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "cache_25_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010536116163900298
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "cache_27_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010536116163900298
+          }
+        ],
+        "package": "CausalV2dEncoder.mlpackage",
+        "compute_units": "ALL"
+      },
+      "pass2_bidir": {
+        "function_name": "pass2_bidir",
+        "op_counts": {
+          "ANE": 0,
+          "GPU": 1331,
+          "CPU": 0,
+          "OTHER": 119
+        },
+        "op_pct": {
+          "ANE": 0.0,
+          "GPU": 91.79310344827586,
+          "CPU": 0.0,
+          "OTHER": 8.206896551724139
+        },
+        "cost_weights": {
+          "ANE": 0.0,
+          "GPU": 0.9999999999999921,
+          "CPU": 0.0,
+          "OTHER": 0.0
+        },
+        "ops_without_cost": 119,
+        "constant_declarations": 401,
+        "ane_cost_pct": 0.0,
+        "gpu_cost_pct": 100.0,
+        "cpu_cost_pct": 0.0,
+        "other_cost_pct": 0.0,
+        "top_non_ane_ops": [
+          {
+            "op_type": "ios18.add",
+            "output_name": "var_1415_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010853159574044216
+          },
+          {
+            "op_type": "ios18.add",
+            "output_name": "var_1550_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010853159574044216
+          },
+          {
+            "op_type": "ios18.add",
+            "output_name": "var_1685_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010853159574044216
+          },
+          {
+            "op_type": "ios18.add",
+            "output_name": "var_1820_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010853159574044216
+          },
+          {
+            "op_type": "ios18.add",
+            "output_name": "var_1955_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010853159574044216
+          },
+          {
+            "op_type": "ios18.add",
+            "output_name": "var_2090_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010853159574044216
+          },
+          {
+            "op_type": "ios18.add",
+            "output_name": "var_2225_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010853159574044216
+          },
+          {
+            "op_type": "ios18.add",
+            "output_name": "var_2360_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010853159574044216
+          },
+          {
+            "op_type": "ios18.add",
+            "output_name": "var_2495_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010853159574044216
+          },
+          {
+            "op_type": "ios18.add",
+            "output_name": "var_2630_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010853159574044216
+          },
+          {
+            "op_type": "ios18.add",
+            "output_name": "var_2765_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010853159574044216
+          },
+          {
+            "op_type": "ios18.add",
+            "output_name": "var_2900_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010853159574044216
+          },
+          {
+            "op_type": "ios18.softmax",
+            "output_name": "var_1416_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010852866317244842
+          },
+          {
+            "op_type": "ios18.softmax",
+            "output_name": "var_1551_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010852866317244842
+          },
+          {
+            "op_type": "ios18.softmax",
+            "output_name": "var_1686_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010852866317244842
+          },
+          {
+            "op_type": "ios18.softmax",
+            "output_name": "var_1821_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010852866317244842
+          },
+          {
+            "op_type": "ios18.softmax",
+            "output_name": "var_1956_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010852866317244842
+          },
+          {
+            "op_type": "ios18.softmax",
+            "output_name": "var_2091_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010852866317244842
+          },
+          {
+            "op_type": "ios18.softmax",
+            "output_name": "var_2226_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010852866317244842
+          },
+          {
+            "op_type": "ios18.softmax",
+            "output_name": "var_2361_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010852866317244842
+          }
+        ],
+        "package": "CausalV2dEncoder.mlpackage",
+        "compute_units": "ALL"
+      },
+      "ingest_cross_chunk": {
+        "function_name": "ingest_cross_chunk",
+        "op_counts": {
+          "ANE": 0,
+          "GPU": 25,
+          "CPU": 0,
+          "OTHER": 0
+        },
+        "op_pct": {
+          "ANE": 0.0,
+          "GPU": 100.0,
+          "CPU": 0.0,
+          "OTHER": 0.0
+        },
+        "cost_weights": {
+          "ANE": 0.0,
+          "GPU": 1.0000000000000002,
+          "CPU": 0.0,
+          "OTHER": 0.0
+        },
+        "ops_without_cost": 0,
+        "constant_declarations": 27,
+        "ane_cost_pct": 0.0,
+        "gpu_cost_pct": 100.0,
+        "cpu_cost_pct": 0.0,
+        "other_cost_pct": 0.0,
+        "top_non_ane_ops": [
+          {
+            "op_type": "ios18.slice_update",
+            "output_name": "cross_k_cache_internal_tensor_assign_1_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.1207691644597843
+          },
+          {
+            "op_type": "ios18.slice_update",
+            "output_name": "cross_v_cache_internal_tensor_assign_1_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.1207691644597843
+          },
+          {
+            "op_type": "ios18.concat",
+            "output_name": "value_1_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.08055469773472802
+          },
+          {
+            "op_type": "ios18.concat",
+            "output_name": "value_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.08055469773472802
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "var_114_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.08049179510630128
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "var_156_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.08049179510630128
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "var_36_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.08024006167588027
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "var_69_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.08024006167588027
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "var_21_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.040340312954147785
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "var_54_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.040340312954147785
+          },
+          {
+            "op_type": "ios18.read_state",
+            "output_name": "read_state_0",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.04027734886736401
+          },
+          {
+            "op_type": "ios18.read_state",
+            "output_name": "read_state_1",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.04027734886736401
+          },
+          {
+            "op_type": "ios18.write_state",
+            "output_name": "",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.04027734886736401
+          },
+          {
+            "op_type": "ios18.write_state",
+            "output_name": "",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.04027734886736401
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "var_75_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.006083592045373126
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "var_87_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.006083592045373126
+          },
+          {
+            "op_type": "ios18.read_state",
+            "output_name": "read_state_2",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.006041602330104601
+          },
+          {
+            "op_type": "ios18.read_state",
+            "output_name": "read_state_3",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.006041602330104601
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "var_78_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.0014068788454150544
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "var_81_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.0014068788454150544
+          }
+        ],
+        "package": "WhisperV2dDecoder.mlpackage",
+        "compute_units": "ALL"
+      },
+      "prefill": {
+        "function_name": "prefill",
+        "op_counts": {
+          "ANE": 1341,
+          "GPU": 0,
+          "CPU": 23,
+          "OTHER": 100
+        },
+        "op_pct": {
+          "ANE": 91.59836065573771,
+          "GPU": 0.0,
+          "CPU": 1.5710382513661203,
+          "OTHER": 6.830601092896175
+        },
+        "cost_weights": {
+          "ANE": 0.96287935412433,
+          "GPU": 0.0,
+          "CPU": 0.03712064587567348,
+          "OTHER": 0.0
+        },
+        "ops_without_cost": 100,
+        "constant_declarations": 367,
+        "ane_cost_pct": 96.28793541243266,
+        "gpu_cost_pct": 0.0,
+        "cpu_cost_pct": 3.7120645875673346,
+        "other_cost_pct": 0.0,
+        "top_non_ane_ops": [
+          {
+            "op_type": "ios18.gather",
+            "output_name": "var_504_cast_fp16_cast_uint16_cast_uint16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.035032680575499076
+          },
+          {
+            "op_type": "ios18.minimum",
+            "output_name": "var_502",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "var_502_to_int16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "cast_139",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.greater_equal",
+            "output_name": "greater_equal_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.add",
+            "output_name": "add_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "select",
+            "output_name": "select_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "select_0_to_int16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.sub",
+            "output_name": "local_1",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.minimum",
+            "output_name": "minimum_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.maximum",
+            "output_name": "maximum_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "maximum_0_to_uint16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.greater_equal",
+            "output_name": "var_527",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.sub",
+            "output_name": "local_3",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.minimum",
+            "output_name": "minimum_1",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.maximum",
+            "output_name": "maximum_1",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "maximum_1_to_uint16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.greater_equal",
+            "output_name": "var_551",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.sub",
+            "output_name": "local",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.minimum",
+            "output_name": "minimum_2",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          }
+        ],
+        "package": "WhisperV2dDecoder.mlpackage",
+        "compute_units": "ALL"
+      },
+      "decode_step_b1": {
+        "function_name": "decode_step_b1",
+        "op_counts": {
+          "ANE": 1436,
+          "GPU": 0,
+          "CPU": 23,
+          "OTHER": 100
+        },
+        "op_pct": {
+          "ANE": 92.11032713277743,
+          "GPU": 0.0,
+          "CPU": 1.4753046824887748,
+          "OTHER": 6.414368184733804
+        },
+        "cost_weights": {
+          "ANE": 0.9648317996728328,
+          "GPU": 0.0,
+          "CPU": 0.03516820032719596,
+          "OTHER": 0.0
+        },
+        "ops_without_cost": 100,
+        "constant_declarations": 368,
+        "ane_cost_pct": 96.48317996728049,
+        "gpu_cost_pct": 0.0,
+        "cpu_cost_pct": 3.5168200327194943,
+        "other_cost_pct": 0.0,
+        "top_non_ane_ops": [
+          {
+            "op_type": "ios18.gather",
+            "output_name": "var_504_cast_fp16_cast_uint16_cast_uint16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.03318652004868771
+          },
+          {
+            "op_type": "ios18.minimum",
+            "output_name": "var_502",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "var_502_to_int16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "cast_139",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.greater_equal",
+            "output_name": "greater_equal_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.add",
+            "output_name": "add_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "select",
+            "output_name": "select_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "select_0_to_int16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.sub",
+            "output_name": "local_1",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.minimum",
+            "output_name": "minimum_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.maximum",
+            "output_name": "maximum_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "maximum_0_to_uint16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.greater_equal",
+            "output_name": "var_527",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.sub",
+            "output_name": "local_3",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.minimum",
+            "output_name": "minimum_1",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.maximum",
+            "output_name": "maximum_1",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "maximum_1_to_uint16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.greater_equal",
+            "output_name": "var_551",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.sub",
+            "output_name": "local",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.minimum",
+            "output_name": "minimum_2",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          }
+        ],
+        "package": "WhisperV2dDecoder.mlpackage",
+        "compute_units": "ALL"
+      },
+      "decode_step_b3": {
+        "function_name": "decode_step_b3",
+        "op_counts": {
+          "ANE": 1476,
+          "GPU": 0,
+          "CPU": 23,
+          "OTHER": 100
+        },
+        "op_pct": {
+          "ANE": 92.3076923076923,
+          "GPU": 0.0,
+          "CPU": 1.4383989993746091,
+          "OTHER": 6.253908692933083
+        },
+        "cost_weights": {
+          "ANE": 0.9673894565346611,
+          "GPU": 0.0,
+          "CPU": 0.032610543465323674,
+          "OTHER": 0.0
+        },
+        "ops_without_cost": 100,
+        "constant_declarations": 383,
+        "ane_cost_pct": 96.7389456534676,
+        "gpu_cost_pct": 0.0,
+        "cpu_cost_pct": 3.261054346532417,
+        "other_cost_pct": 0.0,
+        "top_non_ane_ops": [
+          {
+            "op_type": "ios18.gather",
+            "output_name": "var_505_cast_fp16_cast_uint16_cast_uint16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.030773195583933263
+          },
+          {
+            "op_type": "ios18.minimum",
+            "output_name": "var_503",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "var_503_to_int16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "cast_188",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.greater_equal",
+            "output_name": "greater_equal_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.add",
+            "output_name": "add_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "select",
+            "output_name": "select_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "select_0_to_int16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.sub",
+            "output_name": "local_1",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.minimum",
+            "output_name": "minimum_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.maximum",
+            "output_name": "maximum_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "maximum_0_to_uint16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.greater_equal",
+            "output_name": "var_528",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.sub",
+            "output_name": "local_3",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.minimum",
+            "output_name": "minimum_1",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.maximum",
+            "output_name": "maximum_1",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "maximum_1_to_uint16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.greater_equal",
+            "output_name": "var_552",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.sub",
+            "output_name": "local",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.minimum",
+            "output_name": "minimum_2",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          }
+        ],
+        "package": "WhisperV2dDecoder.mlpackage",
+        "compute_units": "ALL"
+      }
+    },
+    "CPU_AND_NE": {
+      "causal_step": {
+        "function_name": "causal_step",
+        "op_counts": {
+          "ANE": 1531,
+          "GPU": 0,
+          "CPU": 0,
+          "OTHER": 119
+        },
+        "op_pct": {
+          "ANE": 92.78787878787878,
+          "GPU": 0.0,
+          "CPU": 0.0,
+          "OTHER": 7.212121212121212
+        },
+        "cost_weights": {
+          "ANE": 0.9648428434969362,
+          "GPU": 0.0,
+          "CPU": 0.0,
+          "OTHER": 0.0
+        },
+        "ops_without_cost": 119,
+        "constant_declarations": 448,
+        "ane_cost_pct": 100.0,
+        "gpu_cost_pct": 0.0,
+        "cpu_cost_pct": 0.0,
+        "other_cost_pct": 0.0,
+        "top_non_ane_ops": [
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_down_0_convs_0_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_down_0_convs_1_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_down_1_convs_0_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_down_1_convs_1_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_down_2_convs_0_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_down_2_convs_1_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_down_3_convs_0_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_down_3_convs_1_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_bottleneck_convs_0_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_bottleneck_convs_1_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_up_0_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_refine_0_convs_0_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_refine_0_convs_1_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_up_1_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_refine_1_convs_0_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_refine_1_convs_1_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_up_2_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_refine_2_convs_0_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_refine_2_convs_1_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_up_3_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          }
+        ],
+        "package": "CausalV2dEncoder.mlpackage",
+        "compute_units": "CPU_AND_NE"
+      },
+      "pass2_bidir": {
+        "function_name": "pass2_bidir",
+        "op_counts": {
+          "ANE": 1331,
+          "GPU": 0,
+          "CPU": 0,
+          "OTHER": 119
+        },
+        "op_pct": {
+          "ANE": 91.79310344827586,
+          "GPU": 0.0,
+          "CPU": 0.0,
+          "OTHER": 8.206896551724139
+        },
+        "cost_weights": {
+          "ANE": 1.0000000000000009,
+          "GPU": 0.0,
+          "CPU": 0.0,
+          "OTHER": 0.0
+        },
+        "ops_without_cost": 119,
+        "constant_declarations": 401,
+        "ane_cost_pct": 100.0,
+        "gpu_cost_pct": 0.0,
+        "cpu_cost_pct": 0.0,
+        "other_cost_pct": 0.0,
+        "top_non_ane_ops": [
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_down_0_convs_0_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_down_0_convs_1_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_down_1_convs_0_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_down_1_convs_1_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_down_2_convs_0_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_down_2_convs_1_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_down_3_convs_0_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_down_3_convs_1_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_bottleneck_convs_0_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_bottleneck_convs_1_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_up_0_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_refine_0_convs_0_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_refine_0_convs_1_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_up_1_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_refine_1_convs_0_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_refine_1_convs_1_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_up_2_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_refine_2_convs_0_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_refine_2_convs_1_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          },
+          {
+            "op_type": "ios18.constexpr_blockwise_shift_scale",
+            "output_name": "network_frontend_up_3_weight_to_fp16_quantized",
+            "preferred_device": "OTHER",
+            "supported_devices": [],
+            "estimated_cost": null
+          }
+        ],
+        "package": "CausalV2dEncoder.mlpackage",
+        "compute_units": "CPU_AND_NE"
+      },
+      "ingest_cross_chunk": {
+        "function_name": "ingest_cross_chunk",
+        "op_counts": {
+          "ANE": 25,
+          "GPU": 0,
+          "CPU": 0,
+          "OTHER": 0
+        },
+        "op_pct": {
+          "ANE": 100.0,
+          "GPU": 0.0,
+          "CPU": 0.0,
+          "OTHER": 0.0
+        },
+        "cost_weights": {
+          "ANE": 1.0,
+          "GPU": 0.0,
+          "CPU": 0.0,
+          "OTHER": 0.0
+        },
+        "ops_without_cost": 0,
+        "constant_declarations": 27,
+        "ane_cost_pct": 100.0,
+        "gpu_cost_pct": 0.0,
+        "cpu_cost_pct": 0.0,
+        "other_cost_pct": 0.0,
+        "top_non_ane_ops": [],
+        "package": "WhisperV2dDecoder.mlpackage",
+        "compute_units": "CPU_AND_NE"
+      },
+      "prefill": {
+        "function_name": "prefill",
+        "op_counts": {
+          "ANE": 1341,
+          "GPU": 0,
+          "CPU": 23,
+          "OTHER": 100
+        },
+        "op_pct": {
+          "ANE": 91.59836065573771,
+          "GPU": 0.0,
+          "CPU": 1.5710382513661203,
+          "OTHER": 6.830601092896175
+        },
+        "cost_weights": {
+          "ANE": 0.96287935412433,
+          "GPU": 0.0,
+          "CPU": 0.03712064587567348,
+          "OTHER": 0.0
+        },
+        "ops_without_cost": 100,
+        "constant_declarations": 367,
+        "ane_cost_pct": 96.28793541243266,
+        "gpu_cost_pct": 0.0,
+        "cpu_cost_pct": 3.7120645875673346,
+        "other_cost_pct": 0.0,
+        "top_non_ane_ops": [
+          {
+            "op_type": "ios18.gather",
+            "output_name": "var_504_cast_fp16_cast_uint16_cast_uint16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 0.035032680575499076
+          },
+          {
+            "op_type": "ios18.minimum",
+            "output_name": "var_502",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "var_502_to_int16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "cast_139",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.greater_equal",
+            "output_name": "greater_equal_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.add",
+            "output_name": "add_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "select",
+            "output_name": "select_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "select_0_to_int16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.sub",
+            "output_name": "local_1",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.minimum",
+            "output_name": "minimum_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.maximum",
+            "output_name": "maximum_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "maximum_0_to_uint16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.greater_equal",
+            "output_name": "var_527",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.sub",
+            "output_name": "local_3",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.minimum",
+            "output_name": "minimum_1",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.maximum",
+            "output_name": "maximum_1",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "maximum_1_to_uint16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.greater_equal",
+            "output_name": "var_551",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.sub",
+            "output_name": "local",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          },
+          {
+            "op_type": "ios18.minimum",
+            "output_name": "minimum_2",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.490751364428893e-05
+          }
+        ],
+        "package": "WhisperV2dDecoder.mlpackage",
+        "compute_units": "CPU_AND_NE"
+      },
+      "decode_step_b1": {
+        "function_name": "decode_step_b1",
+        "op_counts": {
+          "ANE": 1436,
+          "GPU": 0,
+          "CPU": 23,
+          "OTHER": 100
+        },
+        "op_pct": {
+          "ANE": 92.11032713277743,
+          "GPU": 0.0,
+          "CPU": 1.4753046824887748,
+          "OTHER": 6.414368184733804
+        },
+        "cost_weights": {
+          "ANE": 0.9648317996728328,
+          "GPU": 0.0,
+          "CPU": 0.03516820032719596,
+          "OTHER": 0.0
+        },
+        "ops_without_cost": 100,
+        "constant_declarations": 368,
+        "ane_cost_pct": 96.48317996728049,
+        "gpu_cost_pct": 0.0,
+        "cpu_cost_pct": 3.5168200327194943,
+        "other_cost_pct": 0.0,
+        "top_non_ane_ops": [
+          {
+            "op_type": "ios18.gather",
+            "output_name": "var_504_cast_fp16_cast_uint16_cast_uint16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 0.03318652004868771
+          },
+          {
+            "op_type": "ios18.minimum",
+            "output_name": "var_502",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "var_502_to_int16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "cast_139",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.greater_equal",
+            "output_name": "greater_equal_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.add",
+            "output_name": "add_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "select",
+            "output_name": "select_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "select_0_to_int16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.sub",
+            "output_name": "local_1",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.minimum",
+            "output_name": "minimum_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.maximum",
+            "output_name": "maximum_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "maximum_0_to_uint16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.greater_equal",
+            "output_name": "var_527",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.sub",
+            "output_name": "local_3",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.minimum",
+            "output_name": "minimum_1",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.maximum",
+            "output_name": "maximum_1",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "maximum_1_to_uint16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.greater_equal",
+            "output_name": "var_551",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.sub",
+            "output_name": "local",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          },
+          {
+            "op_type": "ios18.minimum",
+            "output_name": "minimum_2",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 9.007637629583013e-05
+          }
+        ],
+        "package": "WhisperV2dDecoder.mlpackage",
+        "compute_units": "CPU_AND_NE"
+      },
+      "decode_step_b3": {
+        "function_name": "decode_step_b3",
+        "op_counts": {
+          "ANE": 1476,
+          "GPU": 0,
+          "CPU": 23,
+          "OTHER": 100
+        },
+        "op_pct": {
+          "ANE": 92.3076923076923,
+          "GPU": 0.0,
+          "CPU": 1.4383989993746091,
+          "OTHER": 6.253908692933083
+        },
+        "cost_weights": {
+          "ANE": 0.9673894565346611,
+          "GPU": 0.0,
+          "CPU": 0.032610543465323674,
+          "OTHER": 0.0
+        },
+        "ops_without_cost": 100,
+        "constant_declarations": 383,
+        "ane_cost_pct": 96.7389456534676,
+        "gpu_cost_pct": 0.0,
+        "cpu_cost_pct": 3.261054346532417,
+        "other_cost_pct": 0.0,
+        "top_non_ane_ops": [
+          {
+            "op_type": "ios18.gather",
+            "output_name": "var_505_cast_fp16_cast_uint16_cast_uint16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 0.030773195583933263
+          },
+          {
+            "op_type": "ios18.minimum",
+            "output_name": "var_503",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "var_503_to_int16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "cast_188",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.greater_equal",
+            "output_name": "greater_equal_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.add",
+            "output_name": "add_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "select",
+            "output_name": "select_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "select_0_to_int16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.sub",
+            "output_name": "local_1",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.minimum",
+            "output_name": "minimum_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.maximum",
+            "output_name": "maximum_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "maximum_0_to_uint16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.greater_equal",
+            "output_name": "var_528",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.sub",
+            "output_name": "local_3",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.minimum",
+            "output_name": "minimum_1",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.maximum",
+            "output_name": "maximum_1",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "maximum_1_to_uint16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.greater_equal",
+            "output_name": "var_552",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.sub",
+            "output_name": "local",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          },
+          {
+            "op_type": "ios18.minimum",
+            "output_name": "minimum_2",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 8.351581279047368e-05
+          }
+        ],
+        "package": "WhisperV2dDecoder.mlpackage",
+        "compute_units": "CPU_AND_NE"
+      }
+    }
+  },
+  "plan_errors": 0,
+  "replay": {
+    "policy": "confla3_075_hyst015",
+    "beam3_length_penalty": 0.2,
+    "chunk_ms": 320,
+    "max_tokens": 48,
+    "final_flush_bins": 24,
+    "sample_trial": 0,
+    "sample_day": 3,
+    "sample_bins": 664,
+    "pass2": "greedy cued-turn revision; retain live greedy above the revision limit"
+  },
+  "parity": {
+    "causality": {
+      "max_abs_diff": 0.0,
+      "by_cut": {
+        "1": {
+          "encoder_hidden": 0.0,
+          "ctc_blank_prob": 0.0,
+          "chunk_cross_k": 0.0,
+          "chunk_cross_v": 0.0
+        },
+        "15": {
+          "encoder_hidden": 0.0,
+          "ctc_blank_prob": 0.0,
+          "chunk_cross_k": 0.0,
+          "chunk_cross_v": 0.0
+        },
+        "16": {
+          "encoder_hidden": 0.0,
+          "ctc_blank_prob": 0.0,
+          "chunk_cross_k": 0.0,
+          "chunk_cross_v": 0.0
+        },
+        "31": {
+          "encoder_hidden": 0.0,
+          "ctc_blank_prob": 0.0,
+          "chunk_cross_k": 0.0,
+          "chunk_cross_v": 0.0
+        },
+        "48": {
+          "encoder_hidden": 0.0,
+          "ctc_blank_prob": 0.0,
+          "chunk_cross_k": 0.0,
+          "chunk_cross_v": 0.0
+        },
+        "95": {
+          "encoder_hidden": 0.0,
+          "ctc_blank_prob": 0.0,
+          "chunk_cross_k": 0.0,
+          "chunk_cross_v": 0.0
+        },
+        "96": {
+          "encoder_hidden": 0.0,
+          "ctc_blank_prob": 0.0,
+          "chunk_cross_k": 0.0,
+          "chunk_cross_v": 0.0
+        },
+        "159": {
+          "encoder_hidden": 0.0,
+          "ctc_blank_prob": 0.0,
+          "chunk_cross_k": 0.0,
+          "chunk_cross_v": 0.0
+        },
+        "160": {
+          "encoder_hidden": 0.0,
+          "ctc_blank_prob": 0.0,
+          "chunk_cross_k": 0.0,
+          "chunk_cross_v": 0.0
+        }
+      },
+      "atol": 0.0,
+      "passed": true
+    },
+    "numerical": {
+      "causal_hidden": {
+        "max_abs_diff": 0.37892723083496094,
+        "cosine_similarity": 0.9999081412994228
+      },
+      "causal_prefill_logits": {
+        "max_abs_diff": 0.7301684617996216,
+        "cosine_similarity": 0.9941061499417564
+      },
+      "causal_step_b1_logits": {
+        "max_abs_diff": 1.0325380563735962,
+        "cosine_similarity": 0.9912004726593229
+      },
+      "causal_step_b3_logits": {
+        "max_abs_diff": 0.9321603775024414,
+        "cosine_similarity": 0.9977273883519266
+      },
+      "pass2_hidden": {
+        "max_abs_diff": 16.355663299560547,
+        "cosine_similarity": 0.9471916795758402
+      },
+      "pass2_prefill_logits": {
+        "max_abs_diff": 1.579498052597046,
+        "cosine_similarity": 0.9956091324929046
+      }
+    }
+  },
+  "latency": {
+    "chunk_start_bin": 320,
+    "chunk_bins": 16,
+    "prefill_tokens": 2,
+    "pass2_bins": 664,
+    "causal_step": {
+      "warmup": 5,
+      "iters": 25,
+      "min_ms": 6.978208,
+      "mean_ms": 7.071721559999999,
+      "p50_ms": 7.056333,
+      "p90_ms": 7.1338162,
+      "p95_ms": 7.146933799999999,
+      "p99_ms": 7.29771824,
+      "rss_metric": "process_rss",
+      "rss_delta_mb": 0.0
+    },
+    "prefill": {
+      "warmup": 5,
+      "iters": 25,
+      "min_ms": 6.365959,
+      "mean_ms": 6.41683996,
+      "p50_ms": 6.419375,
+      "p90_ms": 6.4483496,
+      "p95_ms": 6.4688504,
+      "p99_ms": 6.48811824,
+      "rss_metric": "process_rss",
+      "rss_delta_mb": 0.0
+    },
+    "decode_step_b1": {
+      "warmup": 5,
+      "iters": 25,
+      "min_ms": 3.913708,
+      "mean_ms": 3.9977050000000003,
+      "p50_ms": 3.97925,
+      "p90_ms": 4.1051834,
+      "p95_ms": 4.1255162,
+      "p99_ms": 4.14609176,
+      "rss_metric": "process_rss",
+      "rss_delta_mb": 0.0
+    },
+    "decode_step_b3": {
+      "warmup": 5,
+      "iters": 25,
+      "min_ms": 5.294208,
+      "mean_ms": 5.353531639999999,
+      "p50_ms": 5.337167,
+      "p90_ms": 5.3957163999999995,
+      "p95_ms": 5.43345,
+      "p99_ms": 5.46608616,
+      "rss_metric": "process_rss",
+      "rss_delta_mb": 0.0
+    },
+    "decoder_chunk": {
+      "warmup": 5,
+      "iters": 25,
+      "min_ms": 19.423583,
+      "mean_ms": 19.54403336,
+      "p50_ms": 19.538875,
+      "p90_ms": 19.6340498,
+      "p95_ms": 19.6460002,
+      "p99_ms": 19.649097,
+      "rss_metric": "process_rss",
+      "rss_delta_mb": 0.0
+    },
+    "full_chunk": {
+      "warmup": 5,
+      "iters": 25,
+      "min_ms": 30.265541,
+      "mean_ms": 30.67070656,
+      "p50_ms": 30.626416,
+      "p90_ms": 30.9279168,
+      "p95_ms": 30.9773336,
+      "p99_ms": 31.202872,
+      "rss_metric": "process_rss",
+      "rss_delta_mb": 0.098304
+    },
+    "pass2_turn": {
+      "warmup": 5,
+      "iters": 25,
+      "min_ms": 200.458542,
+      "mean_ms": 202.26915004000003,
+      "p50_ms": 202.261833,
+      "p90_ms": 203.5377584,
+      "p95_ms": 203.728642,
+      "p99_ms": 204.11294508,
+      "rss_metric": "process_rss",
+      "rss_delta_mb": 0.0
+    }
+  },
+  "wer": {
+    "split": "val",
+    "n_trials": 64,
+    "cohort_trials": 713,
+    "full_cohort": false,
+    "is_architecture_stub": false,
+    "trained_full_cohort": false,
+    "modes": {
+      "greedy": {
+        "pytorch": {
+          "word_edits": 21,
+          "reference_words": 417,
+          "wer": 0.050359712230215826,
+          "char_edits": 56,
+          "reference_chars": 2137,
+          "cer": 0.026204960224613945
+        },
+        "coreml": {
+          "word_edits": 20,
+          "reference_words": 417,
+          "wer": 0.047961630695443645,
+          "char_edits": 58,
+          "reference_chars": 2137,
+          "cer": 0.0271408516612073
+        },
+        "delta_pp": -0.23980815347721812,
+        "cer_delta_pp": 0.09358914365933564,
+        "rows": [
+          {
+            "trial": 0,
+            "day": 3,
+            "reference": "streaming season is opening boys",
+            "pytorch": "screwing season is opening boys",
+            "coreml": "screwing season is opening boys"
+          },
+          {
+            "trial": 1,
+            "day": 37,
+            "reference": "i'm going to go to the grocery store",
+            "pytorch": "i'm going to go to the grocery store",
+            "coreml": "i'm going to go to the grocery store"
+          },
+          {
+            "trial": 2,
+            "day": 13,
+            "reference": "they was just bad side effects",
+            "pytorch": "they was just bad side effects",
+            "coreml": "they was just bad side effects"
+          },
+          {
+            "trial": 3,
+            "day": 10,
+            "reference": "it could be used to hassle somebody",
+            "pytorch": "it could be used to hassle somebody",
+            "coreml": "it could be used to hassle somebody"
+          },
+          {
+            "trial": 4,
+            "day": 30,
+            "reference": "i studied environmental engineering in college",
+            "pytorch": "i started environmental engineering in college",
+            "coreml": "i started environmental engineering in college"
+          },
+          {
+            "trial": 5,
+            "day": 20,
+            "reference": "can we use this for something",
+            "pytorch": "can we use this for something",
+            "coreml": "can we use this for something"
+          },
+          {
+            "trial": 6,
+            "day": 22,
+            "reference": "this car is super expensive",
+            "pytorch": "this car is super expensive",
+            "coreml": "this car is super expensive"
+          },
+          {
+            "trial": 7,
+            "day": 14,
+            "reference": "and if i'm so blessed by the gods i'll never have to kill again",
+            "pytorch": "and if i'm so blazed by the guards i'll never have to kill again",
+            "coreml": "and if i'm so blazed by the guards i'll never have to yell again"
+          },
+          {
+            "trial": 8,
+            "day": 2,
+            "reference": "i've been pretty successful with that",
+            "pytorch": "i've been pretty successful with that",
+            "coreml": "i've been pretty successful with that"
+          },
+          {
+            "trial": 9,
+            "day": 16,
+            "reference": "it really helps those people",
+            "pytorch": "it really helps those people",
+            "coreml": "it really helps those people"
+          },
+          {
+            "trial": 10,
+            "day": 9,
+            "reference": "this is the price paid for counting eggs rather than chicken embryos",
+            "pytorch": "this is the price paid for counting aids rather than chicken embryos",
+            "coreml": "this is the price paid for counting aids rather than chicken embryos"
+          },
+          {
+            "trial": 11,
+            "day": 30,
+            "reference": "she can do it",
+            "pytorch": "she can do it",
+            "coreml": "she can do it"
+          },
+          {
+            "trial": 12,
+            "day": 37,
+            "reference": "it's not like he had a choice",
+            "pytorch": "it's not like he had a choice",
+            "coreml": "it's not like he had a choice"
+          },
+          {
+            "trial": 13,
+            "day": 34,
+            "reference": "i would contemplate going on a cruise now",
+            "pytorch": "i would contemplate going on a cruise now",
+            "coreml": "i would contemplate going on a cruise now"
+          },
+          {
+            "trial": 14,
+            "day": 9,
+            "reference": "i've got a two year old",
+            "pytorch": "i've got a two year old",
+            "coreml": "i've got a two year old"
+          },
+          {
+            "trial": 15,
+            "day": 40,
+            "reference": "who would they ask for clarification",
+            "pytorch": "who would they ask for clarification",
+            "coreml": "who would they ask for clarification"
+          },
+          {
+            "trial": 16,
+            "day": 6,
+            "reference": "they can if they want to",
+            "pytorch": "they can if they want to",
+            "coreml": "they can if they want to"
+          },
+          {
+            "trial": 17,
+            "day": 2,
+            "reference": "sometimes they're not very open",
+            "pytorch": "sometimes they're not very open",
+            "coreml": "sometimes they're not very open"
+          },
+          {
+            "trial": 18,
+            "day": 8,
+            "reference": "not in terms of north and south",
+            "pytorch": "not in terms of north and south",
+            "coreml": "not in terms of north and south"
+          },
+          {
+            "trial": 19,
+            "day": 2,
+            "reference": "the grand canyon",
+            "pytorch": "the grand canyon",
+            "coreml": "the grand canyon"
+          },
+          {
+            "trial": 20,
+            "day": 2,
+            "reference": "he put up all of his ash trays",
+            "pytorch": "he put up all of his ashtrays",
+            "coreml": "he put up all of his ash trees"
+          },
+          {
+            "trial": 21,
+            "day": 10,
+            "reference": "like the old hank williams",
+            "pytorch": "like the old ache Williams",
+            "coreml": "like the old ache Williams"
+          },
+          {
+            "trial": 22,
+            "day": 37,
+            "reference": "that's what i was about to say",
+            "pytorch": "that's what i was about to say",
+            "coreml": "that's what i was about to say"
+          },
+          {
+            "trial": 23,
+            "day": 18,
+            "reference": "i feel that we should help them",
+            "pytorch": "i feel that we should help them",
+            "coreml": "i feel that we should help them"
+          },
+          {
+            "trial": 24,
+            "day": 2,
+            "reference": "i'm originally from maine",
+            "pytorch": "i'm originally from band",
+            "coreml": "i'm originally from band"
+          },
+          {
+            "trial": 25,
+            "day": 9,
+            "reference": "the two have since taken some steps toward a rapprochement",
+            "pytorch": "the two have since taken some steps towards a replacement",
+            "coreml": "the two have since taken some steps towards a replacement"
+          },
+          {
+            "trial": 26,
+            "day": 6,
+            "reference": "a house full of snow",
+            "pytorch": "a house full of snow",
+            "coreml": "a house full of snow"
+          },
+          {
+            "trial": 27,
+            "day": 23,
+            "reference": "i have lived in illinois and dallas",
+            "pytorch": "i have lived in illinois and dallas",
+            "coreml": "i have lived in illinois and dallas"
+          },
+          {
+            "trial": 28,
+            "day": 38,
+            "reference": "my husband travels frequently",
+            "pytorch": "my husband travels frequently",
+            "coreml": "my husband travels frequently"
+          },
+          {
+            "trial": 29,
+            "day": 25,
+            "reference": "he wanted to walk for miles",
+            "pytorch": "he wanted to walk for miles",
+            "coreml": "he wanted to walk for miles"
+          },
+          {
+            "trial": 30,
+            "day": 5,
+            "reference": "they are the detroit delegates",
+            "pytorch": "they are the detroit tellegaz",
+            "coreml": "they are the detroit tellegaz"
+          },
+          {
+            "trial": 31,
+            "day": 35,
+            "reference": "that's the only pollution that's been there",
+            "pytorch": "that's the only pollution that's been there",
+            "coreml": "that's the only pollution that's been there"
+          },
+          {
+            "trial": 32,
+            "day": 38,
+            "reference": "take a stash of books or small quiet toys",
+            "pytorch": "take a stash of books or small quiet toys",
+            "coreml": "take a stash of books or small quiet toys"
+          },
+          {
+            "trial": 33,
+            "day": 22,
+            "reference": "it seems like you walk quicker",
+            "pytorch": "it seems like you walk quicker",
+            "coreml": "it seems like you walk quicker"
+          },
+          {
+            "trial": 34,
+            "day": 29,
+            "reference": "i'm interested in having it in my office",
+            "pytorch": "i'm interested in having hit in my office",
+            "coreml": "i'm interested in having hit in my office"
+          },
+          {
+            "trial": 35,
+            "day": 38,
+            "reference": "they're not buying homes",
+            "pytorch": "they're not buying homes",
+            "coreml": "they're not buying homes"
+          },
+          {
+            "trial": 36,
+            "day": 2,
+            "reference": "his side of the family",
+            "pytorch": "his side of the family",
+            "coreml": "his side of the family"
+          },
+          {
+            "trial": 37,
+            "day": 6,
+            "reference": "what do you like to do this time of year",
+            "pytorch": "what do you like to do this time of year",
+            "coreml": "what do you like to do this time of year"
+          },
+          {
+            "trial": 38,
+            "day": 40,
+            "reference": "so that's got everybody excited",
+            "pytorch": "so that's not everybody started",
+            "coreml": "so that's not everybody started"
+          },
+          {
+            "trial": 39,
+            "day": 36,
+            "reference": "were you calling me from texas",
+            "pytorch": "were you calling me from texas",
+            "coreml": "were you calling me from texas"
+          },
+          {
+            "trial": 40,
+            "day": 31,
+            "reference": "i hope everything works out up there",
+            "pytorch": "i hope everything works out up there",
+            "coreml": "i hope everything works out up there"
+          },
+          {
+            "trial": 41,
+            "day": 25,
+            "reference": "they must think if they can live with this decision",
+            "pytorch": "they must think if they can live with this decision",
+            "coreml": "they must think if they can live with this decision"
+          },
+          {
+            "trial": 42,
+            "day": 38,
+            "reference": "selling bottles of water",
+            "pytorch": "selling bottles of water",
+            "coreml": "selling bottles of water"
+          },
+          {
+            "trial": 43,
+            "day": 35,
+            "reference": "it's kind of like drawing this line",
+            "pytorch": "it's kind of like drawing this line",
+            "coreml": "it's kind of like drawing this line"
+          },
+          {
+            "trial": 44,
+            "day": 43,
+            "reference": "whatever they tell you is a lie",
+            "pytorch": "whatever they tell you is a lie",
+            "coreml": "whatever they tell you is a lie"
+          },
+          {
+            "trial": 45,
+            "day": 9,
+            "reference": "everything trump wants to do threatens everything trudeau wants to do",
+            "pytorch": "everything trump wants to do thirties everything Trudeau wants to do",
+            "coreml": "everything trump wants to do thirties everything Trudeau wants to do"
+          },
+          {
+            "trial": 46,
+            "day": 1,
+            "reference": "and it also helps when they were winning",
+            "pytorch": "and it also helps when they were reading",
+            "coreml": "and it also helps when they were reading"
+          },
+          {
+            "trial": 47,
+            "day": 26,
+            "reference": "there are some awful places in that country",
+            "pytorch": "there are some awful places in that country",
+            "coreml": "there are some awful places in that country"
+          },
+          {
+            "trial": 48,
+            "day": 34,
+            "reference": "the acid rain situation or the ozone depletion",
+            "pytorch": "the acid rain situation or the ozone depletion",
+            "coreml": "the acid rain situation or the ozone depletion"
+          },
+          {
+            "trial": 49,
+            "day": 10,
+            "reference": "a visual comparison of various distances",
+            "pytorch": "a visual comparison of various distances",
+            "coreml": "a visual comparison of various distances"
+          },
+          {
+            "trial": 50,
+            "day": 19,
+            "reference": "i can't believe this is true",
+            "pytorch": "i can't believe this is true",
+            "coreml": "i can't believe this is true"
+          },
+          {
+            "trial": 51,
+            "day": 2,
+            "reference": "crime is too much",
+            "pytorch": "crime is too much",
+            "coreml": "crime is too much"
+          },
+          {
+            "trial": 52,
+            "day": 22,
+            "reference": "do you find yourself funny",
+            "pytorch": "do you find yourself funny",
+            "coreml": "do you find yourself funny"
+          },
+          {
+            "trial": 53,
+            "day": 17,
+            "reference": "others said they were disappointed",
+            "pytorch": "others said they were disappointed",
+            "coreml": "others said they were disappointed"
+          },
+          {
+            "trial": 54,
+            "day": 22,
+            "reference": "so i made my own version",
+            "pytorch": "so i made my own version",
+            "coreml": "so i made my own version"
+          },
+          {
+            "trial": 55,
+            "day": 24,
+            "reference": "i am here for my friend's company",
+            "pytorch": "i am here for my friends company",
+            "coreml": "i am here for my friends company"
+          },
+          {
+            "trial": 56,
+            "day": 11,
+            "reference": "we think it's good",
+            "pytorch": "we think it's good",
+            "coreml": "we think it's good"
+          },
+          {
+            "trial": 57,
+            "day": 39,
+            "reference": "the rich people started leaving the city",
+            "pytorch": "the rest people started living the city",
+            "coreml": "the rest people started living the city"
+          },
+          {
+            "trial": 58,
+            "day": 26,
+            "reference": "keeps to their own turf",
+            "pytorch": "keeps to their own turf",
+            "coreml": "keeps to their own turf"
+          },
+          {
+            "trial": 59,
+            "day": 23,
+            "reference": "they make less money in this season with snow",
+            "pytorch": "they make less money in this season with snow",
+            "coreml": "they make less money in this season with snow"
+          },
+          {
+            "trial": 60,
+            "day": 36,
+            "reference": "i was raised in this area",
+            "pytorch": "i was raised in this area",
+            "coreml": "i was raised in this area"
+          },
+          {
+            "trial": 61,
+            "day": 23,
+            "reference": "tax season is certainly interesting",
+            "pytorch": "tax season is certainly interesting",
+            "coreml": "tax season is certainly interesting"
+          },
+          {
+            "trial": 62,
+            "day": 26,
+            "reference": "i'm glad to hear that",
+            "pytorch": "i'm glad to hear that",
+            "coreml": "i'm glad to hear that"
+          },
+          {
+            "trial": 63,
+            "day": 24,
+            "reference": "luxury does not have to be expensive",
+            "pytorch": "lusury does not have to be expensive",
+            "coreml": "luxury does not have to be expensive"
+          }
+        ]
+      },
+      "beam3": {
+        "pytorch": {
+          "word_edits": 18,
+          "reference_words": 417,
+          "wer": 0.04316546762589928,
+          "char_edits": 49,
+          "reference_chars": 2137,
+          "cer": 0.022929340196537203
+        },
+        "coreml": {
+          "word_edits": 16,
+          "reference_words": 417,
+          "wer": 0.03836930455635491,
+          "char_edits": 48,
+          "reference_chars": 2137,
+          "cer": 0.022461394478240523
+        },
+        "delta_pp": -0.4796163069544369,
+        "cer_delta_pp": -0.046794571829667994,
+        "rows": [
+          {
+            "trial": 0,
+            "day": 3,
+            "reference": "streaming season is opening boys",
+            "pytorch": "streaming season is opening boys",
+            "coreml": "streaming season is opening boys"
+          },
+          {
+            "trial": 1,
+            "day": 37,
+            "reference": "i'm going to go to the grocery store",
+            "pytorch": "i'm going to go to the grocery store",
+            "coreml": "i'm going to go to the grocery store"
+          },
+          {
+            "trial": 2,
+            "day": 13,
+            "reference": "they was just bad side effects",
+            "pytorch": "they was just bad side effects",
+            "coreml": "they was just bad side effects"
+          },
+          {
+            "trial": 3,
+            "day": 10,
+            "reference": "it could be used to hassle somebody",
+            "pytorch": "it could be used to hassle somebody",
+            "coreml": "it could be used to hassle somebody"
+          },
+          {
+            "trial": 4,
+            "day": 30,
+            "reference": "i studied environmental engineering in college",
+            "pytorch": "i started environmental engineering in college",
+            "coreml": "i started environmental engineering in college"
+          },
+          {
+            "trial": 5,
+            "day": 20,
+            "reference": "can we use this for something",
+            "pytorch": "can we use this for something",
+            "coreml": "can we use this for something"
+          },
+          {
+            "trial": 6,
+            "day": 22,
+            "reference": "this car is super expensive",
+            "pytorch": "this car is super expensive",
+            "coreml": "this car is super expensive"
+          },
+          {
+            "trial": 7,
+            "day": 14,
+            "reference": "and if i'm so blessed by the gods i'll never have to kill again",
+            "pytorch": "and if i'm so blessed by the guards i'll never have to kill again",
+            "coreml": "and if i'm so blessed by the guards i'll never have to kill again"
+          },
+          {
+            "trial": 8,
+            "day": 2,
+            "reference": "i've been pretty successful with that",
+            "pytorch": "i've been pretty successful with that",
+            "coreml": "i've been pretty successful with that"
+          },
+          {
+            "trial": 9,
+            "day": 16,
+            "reference": "it really helps those people",
+            "pytorch": "it really helps those people",
+            "coreml": "it really helps those people"
+          },
+          {
+            "trial": 10,
+            "day": 9,
+            "reference": "this is the price paid for counting eggs rather than chicken embryos",
+            "pytorch": "this is the price paid for counting aids rather than chicken embryos",
+            "coreml": "this is the price paid for counting aids rather than chicken embryos"
+          },
+          {
+            "trial": 11,
+            "day": 30,
+            "reference": "she can do it",
+            "pytorch": "she can do it",
+            "coreml": "she can do it"
+          },
+          {
+            "trial": 12,
+            "day": 37,
+            "reference": "it's not like he had a choice",
+            "pytorch": "it's not like he had a choice",
+            "coreml": "it's not like he had a choice"
+          },
+          {
+            "trial": 13,
+            "day": 34,
+            "reference": "i would contemplate going on a cruise now",
+            "pytorch": "i would contemplate going on a cruise now",
+            "coreml": "i would contemplate going on a cruise now"
+          },
+          {
+            "trial": 14,
+            "day": 9,
+            "reference": "i've got a two year old",
+            "pytorch": "i've got a two year old",
+            "coreml": "i've got a two year old"
+          },
+          {
+            "trial": 15,
+            "day": 40,
+            "reference": "who would they ask for clarification",
+            "pytorch": "who would they ask for clarification",
+            "coreml": "who would they ask for clarification"
+          },
+          {
+            "trial": 16,
+            "day": 6,
+            "reference": "they can if they want to",
+            "pytorch": "they can if they want to",
+            "coreml": "they can if they want to"
+          },
+          {
+            "trial": 17,
+            "day": 2,
+            "reference": "sometimes they're not very open",
+            "pytorch": "sometimes they're not very open",
+            "coreml": "sometimes they're not very open"
+          },
+          {
+            "trial": 18,
+            "day": 8,
+            "reference": "not in terms of north and south",
+            "pytorch": "not in terms of north and south",
+            "coreml": "not in terms of north and south"
+          },
+          {
+            "trial": 19,
+            "day": 2,
+            "reference": "the grand canyon",
+            "pytorch": "the grand canyon",
+            "coreml": "the grand canyon"
+          },
+          {
+            "trial": 20,
+            "day": 2,
+            "reference": "he put up all of his ash trays",
+            "pytorch": "he put up all of his ashtrays",
+            "coreml": "he put up all of his ash trays"
+          },
+          {
+            "trial": 21,
+            "day": 10,
+            "reference": "like the old hank williams",
+            "pytorch": "like the old ache Williams",
+            "coreml": "like the old ache Williams"
+          },
+          {
+            "trial": 22,
+            "day": 37,
+            "reference": "that's what i was about to say",
+            "pytorch": "that's what i was about to say",
+            "coreml": "that's what i was about to say"
+          },
+          {
+            "trial": 23,
+            "day": 18,
+            "reference": "i feel that we should help them",
+            "pytorch": "i feel that we should help them",
+            "coreml": "i feel that we should help them"
+          },
+          {
+            "trial": 24,
+            "day": 2,
+            "reference": "i'm originally from maine",
+            "pytorch": "i'm originally from band",
+            "coreml": "i'm originally from band"
+          },
+          {
+            "trial": 25,
+            "day": 9,
+            "reference": "the two have since taken some steps toward a rapprochement",
+            "pytorch": "the two have since taken some steps towards a replacement",
+            "coreml": "the two have since taken some steps towards a replacement"
+          },
+          {
+            "trial": 26,
+            "day": 6,
+            "reference": "a house full of snow",
+            "pytorch": "a house full of snow",
+            "coreml": "a house full of snow"
+          },
+          {
+            "trial": 27,
+            "day": 23,
+            "reference": "i have lived in illinois and dallas",
+            "pytorch": "i have lived in illinois and dallas",
+            "coreml": "i have lived in illinois and dallas"
+          },
+          {
+            "trial": 28,
+            "day": 38,
+            "reference": "my husband travels frequently",
+            "pytorch": "my husband travels frequently",
+            "coreml": "my husband travels frequently"
+          },
+          {
+            "trial": 29,
+            "day": 25,
+            "reference": "he wanted to walk for miles",
+            "pytorch": "he wanted to walk for miles",
+            "coreml": "he wanted to walk for miles"
+          },
+          {
+            "trial": 30,
+            "day": 5,
+            "reference": "they are the detroit delegates",
+            "pytorch": "they are the detroit telagos",
+            "coreml": "they are the detroit telagos"
+          },
+          {
+            "trial": 31,
+            "day": 35,
+            "reference": "that's the only pollution that's been there",
+            "pytorch": "that's the only pollution that's been there",
+            "coreml": "that's the only pollution that's been there"
+          },
+          {
+            "trial": 32,
+            "day": 38,
+            "reference": "take a stash of books or small quiet toys",
+            "pytorch": "take a stash of books or small quiet toys",
+            "coreml": "take a stash of books or small quiet toys"
+          },
+          {
+            "trial": 33,
+            "day": 22,
+            "reference": "it seems like you walk quicker",
+            "pytorch": "it seems like you walk quicker",
+            "coreml": "it seems like you walk quicker"
+          },
+          {
+            "trial": 34,
+            "day": 29,
+            "reference": "i'm interested in having it in my office",
+            "pytorch": "i'm interested in having hit in my office",
+            "coreml": "i'm interested in having hit in my office"
+          },
+          {
+            "trial": 35,
+            "day": 38,
+            "reference": "they're not buying homes",
+            "pytorch": "they're not buying homes",
+            "coreml": "they're not buying homes"
+          },
+          {
+            "trial": 36,
+            "day": 2,
+            "reference": "his side of the family",
+            "pytorch": "his side of the family",
+            "coreml": "his side of the family"
+          },
+          {
+            "trial": 37,
+            "day": 6,
+            "reference": "what do you like to do this time of year",
+            "pytorch": "what do you like to do this time of year",
+            "coreml": "what do you like to do this time of year"
+          },
+          {
+            "trial": 38,
+            "day": 40,
+            "reference": "so that's got everybody excited",
+            "pytorch": "so that's not everybody started",
+            "coreml": "so that's not everybody started"
+          },
+          {
+            "trial": 39,
+            "day": 36,
+            "reference": "were you calling me from texas",
+            "pytorch": "were you calling me from texas",
+            "coreml": "were you calling me from texas"
+          },
+          {
+            "trial": 40,
+            "day": 31,
+            "reference": "i hope everything works out up there",
+            "pytorch": "i hope everything works out up there",
+            "coreml": "i hope everything works out up there"
+          },
+          {
+            "trial": 41,
+            "day": 25,
+            "reference": "they must think if they can live with this decision",
+            "pytorch": "they must think if they can live with this decision",
+            "coreml": "they must think if they can live with this decision"
+          },
+          {
+            "trial": 42,
+            "day": 38,
+            "reference": "selling bottles of water",
+            "pytorch": "selling bottles of water",
+            "coreml": "selling bottles of water"
+          },
+          {
+            "trial": 43,
+            "day": 35,
+            "reference": "it's kind of like drawing this line",
+            "pytorch": "it's kind of like drawing this line",
+            "coreml": "it's kind of like drawing this line"
+          },
+          {
+            "trial": 44,
+            "day": 43,
+            "reference": "whatever they tell you is a lie",
+            "pytorch": "whatever they tell you is a lie",
+            "coreml": "whatever they tell you is a lie"
+          },
+          {
+            "trial": 45,
+            "day": 9,
+            "reference": "everything trump wants to do threatens everything trudeau wants to do",
+            "pytorch": "everything trump wants to do thirties everything Trudeau wants to do",
+            "coreml": "everything trump wants to do thirties everything Trudeau wants to do"
+          },
+          {
+            "trial": 46,
+            "day": 1,
+            "reference": "and it also helps when they were winning",
+            "pytorch": "and it also helps when they were reading",
+            "coreml": "and it also helps when they were reading"
+          },
+          {
+            "trial": 47,
+            "day": 26,
+            "reference": "there are some awful places in that country",
+            "pytorch": "there are some awful places in that country",
+            "coreml": "there are some awful places in that country"
+          },
+          {
+            "trial": 48,
+            "day": 34,
+            "reference": "the acid rain situation or the ozone depletion",
+            "pytorch": "the acid rain situation or the ozone depletion",
+            "coreml": "the acid rain situation or the ozone depletion"
+          },
+          {
+            "trial": 49,
+            "day": 10,
+            "reference": "a visual comparison of various distances",
+            "pytorch": "a visual comparison of various distances",
+            "coreml": "a visual comparison of various distances"
+          },
+          {
+            "trial": 50,
+            "day": 19,
+            "reference": "i can't believe this is true",
+            "pytorch": "i can't believe this is true",
+            "coreml": "i can't believe this is true"
+          },
+          {
+            "trial": 51,
+            "day": 2,
+            "reference": "crime is too much",
+            "pytorch": "crime is too much",
+            "coreml": "crime is too much"
+          },
+          {
+            "trial": 52,
+            "day": 22,
+            "reference": "do you find yourself funny",
+            "pytorch": "do you find yourself funny",
+            "coreml": "do you find yourself funny"
+          },
+          {
+            "trial": 53,
+            "day": 17,
+            "reference": "others said they were disappointed",
+            "pytorch": "others said they were disappointed",
+            "coreml": "others said they were disappointed"
+          },
+          {
+            "trial": 54,
+            "day": 22,
+            "reference": "so i made my own version",
+            "pytorch": "so i made my own version",
+            "coreml": "so i made my own version"
+          },
+          {
+            "trial": 55,
+            "day": 24,
+            "reference": "i am here for my friend's company",
+            "pytorch": "i am here for my friends company",
+            "coreml": "i am here for my friends company"
+          },
+          {
+            "trial": 56,
+            "day": 11,
+            "reference": "we think it's good",
+            "pytorch": "we think it's good",
+            "coreml": "we think it's good"
+          },
+          {
+            "trial": 57,
+            "day": 39,
+            "reference": "the rich people started leaving the city",
+            "pytorch": "the rest people started living the city",
+            "coreml": "the rest people started living the city"
+          },
+          {
+            "trial": 58,
+            "day": 26,
+            "reference": "keeps to their own turf",
+            "pytorch": "keeps to their own turf",
+            "coreml": "keeps to their own turf"
+          },
+          {
+            "trial": 59,
+            "day": 23,
+            "reference": "they make less money in this season with snow",
+            "pytorch": "they make less money in this season with snow",
+            "coreml": "they make less money in this season with snow"
+          },
+          {
+            "trial": 60,
+            "day": 36,
+            "reference": "i was raised in this area",
+            "pytorch": "i was raised in this area",
+            "coreml": "i was raised in this area"
+          },
+          {
+            "trial": 61,
+            "day": 23,
+            "reference": "tax season is certainly interesting",
+            "pytorch": "tax season is certainly interesting",
+            "coreml": "tax season is certainly interesting"
+          },
+          {
+            "trial": 62,
+            "day": 26,
+            "reference": "i'm glad to hear that",
+            "pytorch": "i'm glad to hear that",
+            "coreml": "i'm glad to hear that"
+          },
+          {
+            "trial": 63,
+            "day": 24,
+            "reference": "luxury does not have to be expensive",
+            "pytorch": "luxury does not have to be expensive",
+            "coreml": "luxury does not have to be expensive"
+          }
+        ]
+      },
+      "pass2": {
+        "pytorch": {
+          "word_edits": 20,
+          "reference_words": 417,
+          "wer": 0.047961630695443645,
+          "char_edits": 69,
+          "reference_chars": 2137,
+          "cer": 0.03228825456247075
+        },
+        "coreml": {
+          "word_edits": 21,
+          "reference_words": 417,
+          "wer": 0.050359712230215826,
+          "char_edits": 70,
+          "reference_chars": 2137,
+          "cer": 0.03275620028076743
+        },
+        "delta_pp": 0.23980815347721812,
+        "cer_delta_pp": 0.04679457182966765,
+        "rows": [
+          {
+            "trial": 0,
+            "day": 3,
+            "reference": "streaming season is opening boys",
+            "pytorch": "screwing season is opening boys",
+            "coreml": "screwing season is opening boys"
+          },
+          {
+            "trial": 1,
+            "day": 37,
+            "reference": "i'm going to go to the grocery store",
+            "pytorch": "i'm going to go to the grocery store",
+            "coreml": "i'm going to go to the grocery store"
+          },
+          {
+            "trial": 2,
+            "day": 13,
+            "reference": "they was just bad side effects",
+            "pytorch": "they was just bad side effects",
+            "coreml": "they was just bad side effects"
+          },
+          {
+            "trial": 3,
+            "day": 10,
+            "reference": "it could be used to hassle somebody",
+            "pytorch": "it could be used to hassle somebody",
+            "coreml": "it could be used to hassle somebody"
+          },
+          {
+            "trial": 4,
+            "day": 30,
+            "reference": "i studied environmental engineering in college",
+            "pytorch": "i started environmental engineering in college",
+            "coreml": "i started environmental engineering in college"
+          },
+          {
+            "trial": 5,
+            "day": 20,
+            "reference": "can we use this for something",
+            "pytorch": "can we use this for something",
+            "coreml": "can we use this for something"
+          },
+          {
+            "trial": 6,
+            "day": 22,
+            "reference": "this car is super expensive",
+            "pytorch": "this car is super expensive",
+            "coreml": "this car is super expensive"
+          },
+          {
+            "trial": 7,
+            "day": 14,
+            "reference": "and if i'm so blessed by the gods i'll never have to kill again",
+            "pytorch": "and if i'm so blazed by the guards i'll never have to kill again",
+            "coreml": "and if i'm so blazed by the guards i'll never have to yell again"
+          },
+          {
+            "trial": 8,
+            "day": 2,
+            "reference": "i've been pretty successful with that",
+            "pytorch": "i've been pretty susceptible with that",
+            "coreml": "i've been pretty susceptible with that"
+          },
+          {
+            "trial": 9,
+            "day": 16,
+            "reference": "it really helps those people",
+            "pytorch": "it really helps those people",
+            "coreml": "it really helps those people"
+          },
+          {
+            "trial": 10,
+            "day": 9,
+            "reference": "this is the price paid for counting eggs rather than chicken embryos",
+            "pytorch": "this is the price paid for counting aids rather than chicken embryos",
+            "coreml": "this is the price paid for counting aids rather than chicken embryos"
+          },
+          {
+            "trial": 11,
+            "day": 30,
+            "reference": "she can do it",
+            "pytorch": "she can do it",
+            "coreml": "she can do it"
+          },
+          {
+            "trial": 12,
+            "day": 37,
+            "reference": "it's not like he had a choice",
+            "pytorch": "it's not like he had a choice",
+            "coreml": "it's not like he had a choice"
+          },
+          {
+            "trial": 13,
+            "day": 34,
+            "reference": "i would contemplate going on a cruise now",
+            "pytorch": "i would contemplate going on a cruise now",
+            "coreml": "i would contemplate going on a cruise now"
+          },
+          {
+            "trial": 14,
+            "day": 9,
+            "reference": "i've got a two year old",
+            "pytorch": "i've got a two year old",
+            "coreml": "i've got a two year old"
+          },
+          {
+            "trial": 15,
+            "day": 40,
+            "reference": "who would they ask for clarification",
+            "pytorch": "who would they ask for clarification",
+            "coreml": "who would they ask for clarification"
+          },
+          {
+            "trial": 16,
+            "day": 6,
+            "reference": "they can if they want to",
+            "pytorch": "they can if they want to",
+            "coreml": "they can if they want to"
+          },
+          {
+            "trial": 17,
+            "day": 2,
+            "reference": "sometimes they're not very open",
+            "pytorch": "sometimes they're not very open",
+            "coreml": "sometimes they're not very open"
+          },
+          {
+            "trial": 18,
+            "day": 8,
+            "reference": "not in terms of north and south",
+            "pytorch": "not in terms of north and south",
+            "coreml": "not in terms of north and south"
+          },
+          {
+            "trial": 19,
+            "day": 2,
+            "reference": "the grand canyon",
+            "pytorch": "the great canyon",
+            "coreml": "the great canyon"
+          },
+          {
+            "trial": 20,
+            "day": 2,
+            "reference": "he put up all of his ash trays",
+            "pytorch": "he put up all of his axe trays",
+            "coreml": "he put up all of his axe trays"
+          },
+          {
+            "trial": 21,
+            "day": 10,
+            "reference": "like the old hank williams",
+            "pytorch": "like the old ache Williams",
+            "coreml": "like the old ache Williams"
+          },
+          {
+            "trial": 22,
+            "day": 37,
+            "reference": "that's what i was about to say",
+            "pytorch": "that's what i was about to say",
+            "coreml": "that's what i was about to say"
+          },
+          {
+            "trial": 23,
+            "day": 18,
+            "reference": "i feel that we should help them",
+            "pytorch": "i feel that we should help them",
+            "coreml": "i feel that we should help them"
+          },
+          {
+            "trial": 24,
+            "day": 2,
+            "reference": "i'm originally from maine",
+            "pytorch": "i'm originally from bed",
+            "coreml": "i'm originally from bed"
+          },
+          {
+            "trial": 25,
+            "day": 9,
+            "reference": "the two have since taken some steps toward a rapprochement",
+            "pytorch": "the two have since taken some steps towards a replacement",
+            "coreml": "the two have since taken some steps towards a replacement"
+          },
+          {
+            "trial": 26,
+            "day": 6,
+            "reference": "a house full of snow",
+            "pytorch": "a house full of snow",
+            "coreml": "a house full of snow"
+          },
+          {
+            "trial": 27,
+            "day": 23,
+            "reference": "i have lived in illinois and dallas",
+            "pytorch": "i have lived in illinois and dallas",
+            "coreml": "i have lived in illinois and dallas"
+          },
+          {
+            "trial": 28,
+            "day": 38,
+            "reference": "my husband travels frequently",
+            "pytorch": "my husband travels frequently",
+            "coreml": "my husband travels frequently"
+          },
+          {
+            "trial": 29,
+            "day": 25,
+            "reference": "he wanted to walk for miles",
+            "pytorch": "he wanted to walk for miles",
+            "coreml": "he wanted to walk for miles"
+          },
+          {
+            "trial": 30,
+            "day": 5,
+            "reference": "they are the detroit delegates",
+            "pytorch": "they are the detroit delegates",
+            "coreml": "they are the detroit telagos"
+          },
+          {
+            "trial": 31,
+            "day": 35,
+            "reference": "that's the only pollution that's been there",
+            "pytorch": "that's the only pollution that's been there",
+            "coreml": "that's the only pollution that's been there"
+          },
+          {
+            "trial": 32,
+            "day": 38,
+            "reference": "take a stash of books or small quiet toys",
+            "pytorch": "take a stash of books or small quiet toys",
+            "coreml": "take a stash of books or small quiet toys"
+          },
+          {
+            "trial": 33,
+            "day": 22,
+            "reference": "it seems like you walk quicker",
+            "pytorch": "it seems like you walk quicker",
+            "coreml": "it seems like you walk quicker"
+          },
+          {
+            "trial": 34,
+            "day": 29,
+            "reference": "i'm interested in having it in my office",
+            "pytorch": "i'm interested in having head in my office",
+            "coreml": "i'm interested in having head in my office"
+          },
+          {
+            "trial": 35,
+            "day": 38,
+            "reference": "they're not buying homes",
+            "pytorch": "they're not buying homes",
+            "coreml": "they're not buying homes"
+          },
+          {
+            "trial": 36,
+            "day": 2,
+            "reference": "his side of the family",
+            "pytorch": "his side of the family",
+            "coreml": "his side of the family"
+          },
+          {
+            "trial": 37,
+            "day": 6,
+            "reference": "what do you like to do this time of year",
+            "pytorch": "what do you like to do this time of year",
+            "coreml": "what do you like to do this time of year"
+          },
+          {
+            "trial": 38,
+            "day": 40,
+            "reference": "so that's got everybody excited",
+            "pytorch": "so that's not everybody excited",
+            "coreml": "so that's not everybody excited"
+          },
+          {
+            "trial": 39,
+            "day": 36,
+            "reference": "were you calling me from texas",
+            "pytorch": "were you calling me from texas",
+            "coreml": "were you calling me from texas"
+          },
+          {
+            "trial": 40,
+            "day": 31,
+            "reference": "i hope everything works out up there",
+            "pytorch": "i hope everything works out up there",
+            "coreml": "i hope everything works out up there"
+          },
+          {
+            "trial": 41,
+            "day": 25,
+            "reference": "they must think if they can live with this decision",
+            "pytorch": "they must think if they can live with this decision",
+            "coreml": "they must think if they can live with this decision"
+          },
+          {
+            "trial": 42,
+            "day": 38,
+            "reference": "selling bottles of water",
+            "pytorch": "selling powders of water",
+            "coreml": "selling bottles of water"
+          },
+          {
+            "trial": 43,
+            "day": 35,
+            "reference": "it's kind of like drawing this line",
+            "pytorch": "it's kind of like drawing this line",
+            "coreml": "it's kind of like drawing this line"
+          },
+          {
+            "trial": 44,
+            "day": 43,
+            "reference": "whatever they tell you is a lie",
+            "pytorch": "whatever name tell you is a lie",
+            "coreml": "whatever may tell you is a lie"
+          },
+          {
+            "trial": 45,
+            "day": 9,
+            "reference": "everything trump wants to do threatens everything trudeau wants to do",
+            "pytorch": "everything trump wants to do thirties everything Trudeau wants to do",
+            "coreml": "everything trump wants to do thirties everything Trudeau wants to do"
+          },
+          {
+            "trial": 46,
+            "day": 1,
+            "reference": "and it also helps when they were winning",
+            "pytorch": "and it also helps when they were reading",
+            "coreml": "and it also helps when they were reading"
+          },
+          {
+            "trial": 47,
+            "day": 26,
+            "reference": "there are some awful places in that country",
+            "pytorch": "there are some awful policies in that country",
+            "coreml": "there are some awful police in that country"
+          },
+          {
+            "trial": 48,
+            "day": 34,
+            "reference": "the acid rain situation or the ozone depletion",
+            "pytorch": "the acid rain situation or the ozone depletion",
+            "coreml": "the acid rain situation or the ozone depletion"
+          },
+          {
+            "trial": 49,
+            "day": 10,
+            "reference": "a visual comparison of various distances",
+            "pytorch": "a visual comparison of various distances",
+            "coreml": "a visual comparison of various distances"
+          },
+          {
+            "trial": 50,
+            "day": 19,
+            "reference": "i can't believe this is true",
+            "pytorch": "i can't believe this is true",
+            "coreml": "i can't believe this is true"
+          },
+          {
+            "trial": 51,
+            "day": 2,
+            "reference": "crime is too much",
+            "pytorch": "crime is too much",
+            "coreml": "crime is too much"
+          },
+          {
+            "trial": 52,
+            "day": 22,
+            "reference": "do you find yourself funny",
+            "pytorch": "do you find yourself funny",
+            "coreml": "do you find yourself funny"
+          },
+          {
+            "trial": 53,
+            "day": 17,
+            "reference": "others said they were disappointed",
+            "pytorch": "others said they were disappointed",
+            "coreml": "others said they were disappointed"
+          },
+          {
+            "trial": 54,
+            "day": 22,
+            "reference": "so i made my own version",
+            "pytorch": "so i made my own version",
+            "coreml": "so i made my own version"
+          },
+          {
+            "trial": 55,
+            "day": 24,
+            "reference": "i am here for my friend's company",
+            "pytorch": "i am here for my friend's company",
+            "coreml": "i am here for my friend's company"
+          },
+          {
+            "trial": 56,
+            "day": 11,
+            "reference": "we think it's good",
+            "pytorch": "we think it's good",
+            "coreml": "we think it's good"
+          },
+          {
+            "trial": 57,
+            "day": 39,
+            "reference": "the rich people started leaving the city",
+            "pytorch": "the rich people started living the city",
+            "coreml": "the rich people started living the city"
+          },
+          {
+            "trial": 58,
+            "day": 26,
+            "reference": "keeps to their own turf",
+            "pytorch": "keeps to their own turf",
+            "coreml": "keeps to their own turf"
+          },
+          {
+            "trial": 59,
+            "day": 23,
+            "reference": "they make less money in this season with snow",
+            "pytorch": "they make less money in this season with snow",
+            "coreml": "they make less money in this season with snow"
+          },
+          {
+            "trial": 60,
+            "day": 36,
+            "reference": "i was raised in this area",
+            "pytorch": "i was raised in this area",
+            "coreml": "i was raised in this area"
+          },
+          {
+            "trial": 61,
+            "day": 23,
+            "reference": "tax season is certainly interesting",
+            "pytorch": "tax season is certainly interesting",
+            "coreml": "tax season is certainly interesting"
+          },
+          {
+            "trial": 62,
+            "day": 26,
+            "reference": "i'm glad to hear that",
+            "pytorch": "i'm glad to hear that",
+            "coreml": "i'm glad to hear that"
+          },
+          {
+            "trial": 63,
+            "day": 24,
+            "reference": "luxury does not have to be expensive",
+            "pytorch": "luxury does not have to be expensive",
+            "coreml": "luxury does not have to be expensive"
+          }
+        ]
+      }
+    },
+    "pass2_max_bins": 1500,
+    "pass2_fallbacks": 4,
+    "full_gate_eligible": false
+  }
+}

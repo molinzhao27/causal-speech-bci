@@ -1,0 +1,1 @@
+| sirloin_small_ep179_w8_535val | openai/whisper-small.en | ane_bc1s / matmul4d / w8 | 272.73 | causal_step 92.8/100.0%, decode_step_b1 92.1/96.5%, pass2_bidir 91.8/100.0% | 7.03/7.11 | 4.06/5.59 | 27.12/43.78 | 198.60 | 25.88814/0.00000000 | greedy 6.45% (+0.14 pp), beam3 6.02% (+0.06 pp), pass2 6.40% (+0.37 pp) | measured, 535/535 val |

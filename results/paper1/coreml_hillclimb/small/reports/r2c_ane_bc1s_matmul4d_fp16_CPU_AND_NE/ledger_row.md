@@ -1,0 +1,1 @@
+| small_r2c_fp16 | openai/whisper-small.en | ane_bc1s / matmul4d / fp16 | 522.97 | causal_step 100.0/100.0%, decode_step_b1 98.4/96.5%, pass2_bidir 100.0/100.0% | 7.63/7.88 | 4.71/6.15 | 49.94/51.84 | 183.60 | 39.74523/0.00000000 | — | architecture stub |

@@ -1,0 +1,6 @@
+.inputs/
+*.xcuserstate
+xcuserdata/
+Resources/*.mlpackage/
+Resources/Spikes/
+Verification/build/

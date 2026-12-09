@@ -1,0 +1,78 @@
+{
+  "coresident_CPU_AND_NE": {
+    "mode": "coresident",
+    "compute_units": "CPU_AND_NE",
+    "baseline": {
+      "rss_mb": 294.953125,
+      "peak_rss_mb": 295.59375
+    },
+    "after_compile": {
+      "rss_mb": 356.046875,
+      "peak_rss_mb": 358.125
+    },
+    "after_encoder_load": {
+      "rss_mb": 381.03125,
+      "peak_rss_mb": 490.703125
+    },
+    "after_coresident_load": {
+      "rss_mb": 577.65625,
+      "peak_rss_mb": 710.71875
+    },
+    "after_unload": {
+      "rss_mb": 577.609375,
+      "peak_rss_mb": 710.71875
+    }
+  },
+  "staged_reload_CPU_AND_NE": {
+    "mode": "staged_reload",
+    "compute_units": "CPU_AND_NE",
+    "baseline": {
+      "rss_mb": 296.4375,
+      "peak_rss_mb": 297.078125
+    },
+    "after_compile": {
+      "rss_mb": 357.4375,
+      "peak_rss_mb": 359.515625
+    },
+    "stage1_encoder_causal": {
+      "rss_mb": 378.484375,
+      "peak_rss_mb": 485.71875
+    },
+    "stage2_decoder_b1": {
+      "rss_mb": 578.890625,
+      "peak_rss_mb": 711.953125
+    },
+    "stage3_pass2_bidir": {
+      "rss_mb": 527.59375,
+      "peak_rss_mb": 711.953125
+    },
+    "after_unload": {
+      "rss_mb": 527.578125,
+      "peak_rss_mb": 711.953125
+    }
+  },
+  "coresident_ALL": {
+    "mode": "coresident",
+    "compute_units": "ALL",
+    "baseline": {
+      "rss_mb": 296.890625,
+      "peak_rss_mb": 298.296875
+    },
+    "after_compile": {
+      "rss_mb": 358.09375,
+      "peak_rss_mb": 360.171875
+    },
+    "after_encoder_load": {
+      "rss_mb": 608.015625,
+      "peak_rss_mb": 717.65625
+    },
+    "after_coresident_load": {
+      "rss_mb": 755.703125,
+      "peak_rss_mb": 1077.71875
+    },
+    "after_unload": {
+      "rss_mb": 538.765625,
+      "peak_rss_mb": 1077.71875
+    }
+  }
+}

@@ -1,0 +1,1 @@
+| small_r3_w8 | openai/whisper-small.en | ane_bc1s / matmul4d / w8 | 272.10 | causal_step 92.6/100.0%, decode_step_b1 91.9/96.4%, pass2_bidir 91.7/100.0% | 7.36/7.47 | 4.36/5.72 | 22.67/24.68 | 180.07 | 40.08898/0.00000000 | — | architecture stub |

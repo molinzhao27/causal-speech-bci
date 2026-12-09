@@ -1,0 +1,1355 @@
+{
+  "schema_version": 1,
+  "iteration": "base_r2b",
+  "split": "val",
+  "stages": [
+    "sizes",
+    "plans",
+    "parity",
+    "latency",
+    "wer"
+  ],
+  "model": "openai/whisper-base.en",
+  "checkpoint_sha256": "7a5100a5a8e9597fd89f51af65503313e7ca218925c93b4398e62a1954a90249",
+  "is_architecture_stub": false,
+  "export_provenance_verified": true,
+  "compute_units": "ALL",
+  "platform": "macOS-27.3-arm64-arm-64bit",
+  "torch_version": "2.7.1",
+  "coremltools_version": "9.0",
+  "arch_variant": "ane_bc1s",
+  "quant": "fp16",
+  "attn_impl": "matmul4d",
+  "sizes": {
+    "packages": {
+      "/Users/molin/Documents/BIT-Experiments/results/paper1/coreml_hillclimb/base/bundles/r2b_ane_bc1s_matmul4d_fp16/CausalV2dEncoder.mlpackage": {
+        "total_bytes": 60930016,
+        "total_mb": 60.930016,
+        "weights_mb": 60.405056,
+        "model_mlmodel_mb": 0.524343
+      },
+      "/Users/molin/Documents/BIT-Experiments/results/paper1/coreml_hillclimb/base/bundles/r2b_ane_bc1s_matmul4d_fp16/WhisperV2dDecoder.mlpackage": {
+        "total_bytes": 98368798,
+        "total_mb": 98.368798,
+        "weights_mb": 97.760512,
+        "model_mlmodel_mb": 0.607669
+      }
+    },
+    "sidecar_bytes": {
+      "/Users/molin/Documents/BIT-Experiments/results/paper1/coreml_hillclimb/base/bundles/r2b_ane_bc1s_matmul4d_fp16/bundle_manifest.json": 16736,
+      "/Users/molin/Documents/BIT-Experiments/results/paper1/coreml_hillclimb/base/bundles/r2b_ane_bc1s_matmul4d_fp16/day_affines.bin": 4491264,
+      "/Users/molin/Documents/BIT-Experiments/results/paper1/coreml_hillclimb/base/bundles/r2b_ane_bc1s_matmul4d_fp16/sink_states.npz": 99350,
+      "/Users/molin/Documents/BIT-Experiments/results/paper1/coreml_hillclimb/base/bundles/r2b_ane_bc1s_matmul4d_fp16/tokenizer_meta.json": 2256986
+    },
+    "combined_bundle_bytes": 166163150,
+    "combined_bundle_mb": 166.16315
+  },
+  "plans": {
+    "ALL": {
+      "causal_step": {
+        "function_name": "causal_step",
+        "package": "CausalV2dEncoder.mlpackage",
+        "compute_units": "ALL",
+        "error_type": "RuntimeError",
+        "error": "{\n    NSLocalizedDescription = \"This MLModel doesn't support the multi-function description sytnax.\";\n}"
+      },
+      "pass2_bidir": {
+        "function_name": "pass2_bidir",
+        "op_counts": {
+          "ANE": 0,
+          "GPU": 930,
+          "CPU": 0,
+          "OTHER": 0
+        },
+        "op_pct": {
+          "ANE": 0.0,
+          "GPU": 100.0,
+          "CPU": 0.0,
+          "OTHER": 0.0
+        },
+        "cost_weights": {
+          "ANE": 0.0,
+          "GPU": 0.9999999999999918,
+          "CPU": 0.0,
+          "OTHER": 0.0
+        },
+        "ops_without_cost": 0,
+        "constant_declarations": 361,
+        "ane_cost_pct": 0.0,
+        "gpu_cost_pct": 100.0,
+        "cpu_cost_pct": 0.0,
+        "other_cost_pct": 0.0,
+        "top_non_ane_ops": [
+          {
+            "op_type": "ios18.add",
+            "output_name": "var_1259_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.019733437480654013
+          },
+          {
+            "op_type": "ios18.add",
+            "output_name": "var_1394_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.019733437480654013
+          },
+          {
+            "op_type": "ios18.add",
+            "output_name": "var_1529_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.019733437480654013
+          },
+          {
+            "op_type": "ios18.add",
+            "output_name": "var_1664_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.019733437480654013
+          },
+          {
+            "op_type": "ios18.add",
+            "output_name": "var_1799_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.019733437480654013
+          },
+          {
+            "op_type": "ios18.add",
+            "output_name": "var_1934_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.019733437480654013
+          },
+          {
+            "op_type": "ios18.softmax",
+            "output_name": "var_1260_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.019732637683176648
+          },
+          {
+            "op_type": "ios18.softmax",
+            "output_name": "var_1395_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.019732637683176648
+          },
+          {
+            "op_type": "ios18.softmax",
+            "output_name": "var_1530_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.019732637683176648
+          },
+          {
+            "op_type": "ios18.softmax",
+            "output_name": "var_1665_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.019732637683176648
+          },
+          {
+            "op_type": "ios18.softmax",
+            "output_name": "var_1800_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.019732637683176648
+          },
+          {
+            "op_type": "ios18.softmax",
+            "output_name": "var_1935_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.019732637683176648
+          },
+          {
+            "op_type": "ios18.conv",
+            "output_name": "x_33_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.012513736745522207
+          },
+          {
+            "op_type": "ios18.conv",
+            "output_name": "input_99_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.008371022110119508
+          },
+          {
+            "op_type": "ios18.conv",
+            "output_name": "input_109_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.008371022110119508
+          },
+          {
+            "op_type": "ios18.conv",
+            "output_name": "input_119_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.008371022110119508
+          },
+          {
+            "op_type": "ios18.conv",
+            "output_name": "input_129_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.008371022110119508
+          },
+          {
+            "op_type": "ios18.conv",
+            "output_name": "input_139_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.008371022110119508
+          },
+          {
+            "op_type": "ios18.conv",
+            "output_name": "input_149_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.008371022110119508
+          },
+          {
+            "op_type": "ios18.conv",
+            "output_name": "var_1320_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.008364896971990153
+          }
+        ],
+        "package": "CausalV2dEncoder.mlpackage",
+        "compute_units": "ALL"
+      },
+      "ingest_cross_chunk": {
+        "function_name": "ingest_cross_chunk",
+        "op_counts": {
+          "ANE": 0,
+          "GPU": 47,
+          "CPU": 0,
+          "OTHER": 0
+        },
+        "op_pct": {
+          "ANE": 0.0,
+          "GPU": 100.0,
+          "CPU": 0.0,
+          "OTHER": 0.0
+        },
+        "cost_weights": {
+          "ANE": 0.0,
+          "GPU": 0.9999999999999997,
+          "CPU": 0.0,
+          "OTHER": 0.0
+        },
+        "ops_without_cost": 0,
+        "constant_declarations": 35,
+        "ane_cost_pct": 0.0,
+        "gpu_cost_pct": 100.0,
+        "cpu_cost_pct": 0.0,
+        "other_cost_pct": 0.0,
+        "top_non_ane_ops": [
+          {
+            "op_type": "ios18.slice_update",
+            "output_name": "cross_k_cache_internal_tensor_assign_1_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.14933324190660274
+          },
+          {
+            "op_type": "ios18.slice_update",
+            "output_name": "cross_v_cache_internal_tensor_assign_1_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.14933324190660274
+          },
+          {
+            "op_type": "ios18.slice_update",
+            "output_name": "result_1_internal_tensor_assign_1_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.09986666842504145
+          },
+          {
+            "op_type": "ios18.slice_update",
+            "output_name": "result_internal_tensor_assign_1_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.09986666842504145
+          },
+          {
+            "op_type": "ios18.gather",
+            "output_name": "old_1_cast_fp16_cast_uint16_cast_uint16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.050088924287620455
+          },
+          {
+            "op_type": "ios18.gather",
+            "output_name": "old_cast_fp16_cast_uint16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.050088924287620455
+          },
+          {
+            "op_type": "ios18.read_state",
+            "output_name": "read_state_0",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.04977768400660256
+          },
+          {
+            "op_type": "ios18.read_state",
+            "output_name": "read_state_1",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.04977768400660256
+          },
+          {
+            "op_type": "ios18.write_state",
+            "output_name": "",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.04977768400660256
+          },
+          {
+            "op_type": "ios18.write_state",
+            "output_name": "",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.04977768400660256
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "var_143_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.007622334454707729
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "var_155_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.007622334454707729
+          },
+          {
+            "op_type": "ios18.read_state",
+            "output_name": "read_state_2",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.007466652600990383
+          },
+          {
+            "op_type": "ios18.read_state",
+            "output_name": "read_state_3",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.007466652600990383
+          },
+          {
+            "op_type": "ios18.minimum",
+            "output_name": "begin_1",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.005216170321929211
+          },
+          {
+            "op_type": "ios18.sub",
+            "output_name": "var_24",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.005216170321929211
+          },
+          {
+            "op_type": "ios18.sub",
+            "output_name": "rel_1",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.005216170321929211
+          },
+          {
+            "op_type": "ios18.add",
+            "output_name": "var_28",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.005216170321929211
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "var_28_to_int16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.005216170321929211
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "cast_11",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.005216170321929211
+          }
+        ],
+        "package": "WhisperV2dDecoder.mlpackage",
+        "compute_units": "ALL"
+      },
+      "prefill": {
+        "function_name": "prefill",
+        "op_counts": {
+          "ANE": 737,
+          "GPU": 0,
+          "CPU": 33,
+          "OTHER": 0
+        },
+        "op_pct": {
+          "ANE": 95.71428571428571,
+          "GPU": 0.0,
+          "CPU": 4.285714285714286,
+          "OTHER": 0.0
+        },
+        "cost_weights": {
+          "ANE": 0.9123522995661681,
+          "GPU": 0.0,
+          "CPU": 0.08764770043384999,
+          "OTHER": 0.0
+        },
+        "ops_without_cost": 0,
+        "constant_declarations": 274,
+        "ane_cost_pct": 91.23522995661516,
+        "gpu_cost_pct": 0.0,
+        "cpu_cost_pct": 8.76477004338484,
+        "other_cost_pct": 0.0,
+        "top_non_ane_ops": [
+          {
+            "op_type": "ios18.gather",
+            "output_name": "selected_1_cast_fp16_cast_uint16_cast_uint16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.07756177866240895
+          },
+          {
+            "op_type": "ios18.greater_equal",
+            "output_name": "var_291",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.logical_or",
+            "output_name": "var_292",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.minimum",
+            "output_name": "minimum_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.maximum",
+            "output_name": "maximum_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "maximum_0_to_int16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "cast_89",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.greater_equal",
+            "output_name": "greater_equal_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.add",
+            "output_name": "add_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "select",
+            "output_name": "select_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "select_0_to_int16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.greater_equal",
+            "output_name": "var_346",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.less",
+            "output_name": "var_347",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.sub",
+            "output_name": "local_3",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.minimum",
+            "output_name": "minimum_1",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.maximum",
+            "output_name": "maximum_1",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "maximum_1_to_uint16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.greater_equal",
+            "output_name": "var_373",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.less",
+            "output_name": "var_374",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.sub",
+            "output_name": "local_5",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          }
+        ],
+        "package": "WhisperV2dDecoder.mlpackage",
+        "compute_units": "ALL"
+      },
+      "decode_step_b1": {
+        "function_name": "decode_step_b1",
+        "package": "WhisperV2dDecoder.mlpackage",
+        "compute_units": "ALL",
+        "error_type": "RuntimeError",
+        "error": "{\n    NSLocalizedDescription = \"This MLModel doesn't support the multi-function description sytnax.\";\n}"
+      },
+      "decode_step_b3": {
+        "function_name": "decode_step_b3",
+        "op_counts": {
+          "ANE": 0,
+          "GPU": 774,
+          "CPU": 0,
+          "OTHER": 0
+        },
+        "op_pct": {
+          "ANE": 0.0,
+          "GPU": 100.0,
+          "CPU": 0.0,
+          "OTHER": 0.0
+        },
+        "cost_weights": {
+          "ANE": 0.0,
+          "GPU": 1.0000000000000155,
+          "CPU": 0.0,
+          "OTHER": 0.0
+        },
+        "ops_without_cost": 0,
+        "constant_declarations": 273,
+        "ane_cost_pct": 0.0,
+        "gpu_cost_pct": 100.0,
+        "cpu_cost_pct": 0.0,
+        "other_cost_pct": 0.0,
+        "top_non_ane_ops": [
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "var_697_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010922160343698568
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "var_709_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010922160343698568
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "var_1081_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010922160343698568
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "var_1093_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010922160343698568
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "var_1465_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010922160343698568
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "var_1477_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010922160343698568
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "var_1849_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010922160343698568
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "var_1861_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010922160343698568
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "var_2233_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010922160343698568
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "var_2245_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010922160343698568
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "var_2617_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010922160343698568
+          },
+          {
+            "op_type": "ios18.slice_by_index",
+            "output_name": "var_2629_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.010922160343698568
+          },
+          {
+            "op_type": "ios18.gather",
+            "output_name": "selected_1_cast_fp16_cast_uint16_cast_uint16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU"
+            ],
+            "estimated_cost": 0.009987792991708943
+          },
+          {
+            "op_type": "ios18.gather",
+            "output_name": "selected_3_cast_fp16_cast_uint16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.009987792991708943
+          },
+          {
+            "op_type": "ios18.gather",
+            "output_name": "selected_5_cast_fp16_cast_uint16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.009987792991708943
+          },
+          {
+            "op_type": "ios18.read_state",
+            "output_name": "read_state_2",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.00936183335671072
+          },
+          {
+            "op_type": "ios18.read_state",
+            "output_name": "read_state_3",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.00936183335671072
+          },
+          {
+            "op_type": "tile",
+            "output_name": "k_7_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.006241231761156507
+          },
+          {
+            "op_type": "tile",
+            "output_name": "v_5_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.006241231761156507
+          },
+          {
+            "op_type": "tile",
+            "output_name": "k_13_cast_fp16",
+            "preferred_device": "GPU",
+            "supported_devices": [
+              "CPU",
+              "GPU",
+              "ANE"
+            ],
+            "estimated_cost": 0.006241231761156507
+          }
+        ],
+        "package": "WhisperV2dDecoder.mlpackage",
+        "compute_units": "ALL"
+      }
+    },
+    "CPU_AND_NE": {
+      "causal_step": {
+        "function_name": "causal_step",
+        "package": "CausalV2dEncoder.mlpackage",
+        "compute_units": "CPU_AND_NE",
+        "error_type": "RuntimeError",
+        "error": "{\n    NSLocalizedDescription = \"This MLModel doesn't support the multi-function description sytnax.\";\n}"
+      },
+      "pass2_bidir": {
+        "function_name": "pass2_bidir",
+        "op_counts": {
+          "ANE": 927,
+          "GPU": 0,
+          "CPU": 3,
+          "OTHER": 0
+        },
+        "op_pct": {
+          "ANE": 99.6774193548387,
+          "GPU": 0.0,
+          "CPU": 0.3225806451612903,
+          "OTHER": 0.0
+        },
+        "cost_weights": {
+          "ANE": 0.9926606103714255,
+          "GPU": 0.0,
+          "CPU": 0.007339389628578956,
+          "OTHER": 0.0
+        },
+        "ops_without_cost": 0,
+        "constant_declarations": 361,
+        "ane_cost_pct": 99.26606103714211,
+        "gpu_cost_pct": 0.0,
+        "cpu_cost_pct": 0.7339389628578924,
+        "other_cost_pct": 0.0,
+        "top_non_ane_ops": [
+          {
+            "op_type": "ios18.cast",
+            "output_name": "cast_5",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 0.00403499055227136
+          },
+          {
+            "op_type": "ios16.reduce_min",
+            "output_name": "reduce_min_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 0.0032343022453108204
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "var_227",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 7.009683099677487e-05
+          }
+        ],
+        "package": "CausalV2dEncoder.mlpackage",
+        "compute_units": "CPU_AND_NE"
+      },
+      "ingest_cross_chunk": {
+        "function_name": "ingest_cross_chunk",
+        "package": "WhisperV2dDecoder.mlpackage",
+        "compute_units": "CPU_AND_NE",
+        "error_type": "RuntimeError",
+        "error": "{\n    NSLocalizedDescription = \"This MLModel doesn't support the multi-function description sytnax.\";\n}"
+      },
+      "prefill": {
+        "function_name": "prefill",
+        "op_counts": {
+          "ANE": 737,
+          "GPU": 0,
+          "CPU": 33,
+          "OTHER": 0
+        },
+        "op_pct": {
+          "ANE": 95.71428571428571,
+          "GPU": 0.0,
+          "CPU": 4.285714285714286,
+          "OTHER": 0.0
+        },
+        "cost_weights": {
+          "ANE": 0.9123522995661681,
+          "GPU": 0.0,
+          "CPU": 0.08764770043384999,
+          "OTHER": 0.0
+        },
+        "ops_without_cost": 0,
+        "constant_declarations": 274,
+        "ane_cost_pct": 91.23522995661516,
+        "gpu_cost_pct": 0.0,
+        "cpu_cost_pct": 8.76477004338484,
+        "other_cost_pct": 0.0,
+        "top_non_ane_ops": [
+          {
+            "op_type": "ios18.gather",
+            "output_name": "selected_1_cast_fp16_cast_uint16_cast_uint16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 0.07756177866240895
+          },
+          {
+            "op_type": "ios18.greater_equal",
+            "output_name": "var_291",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.logical_or",
+            "output_name": "var_292",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.minimum",
+            "output_name": "minimum_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.maximum",
+            "output_name": "maximum_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "maximum_0_to_int16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "cast_89",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.greater_equal",
+            "output_name": "greater_equal_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.add",
+            "output_name": "add_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "select",
+            "output_name": "select_0",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "select_0_to_int16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.greater_equal",
+            "output_name": "var_346",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.less",
+            "output_name": "var_347",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.sub",
+            "output_name": "local_3",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.minimum",
+            "output_name": "minimum_1",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.maximum",
+            "output_name": "maximum_1",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.cast",
+            "output_name": "maximum_1_to_uint16",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.greater_equal",
+            "output_name": "var_373",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.less",
+            "output_name": "var_374",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          },
+          {
+            "op_type": "ios18.sub",
+            "output_name": "local_5",
+            "preferred_device": "CPU",
+            "supported_devices": [
+              "CPU"
+            ],
+            "estimated_cost": 0.00031518505535753057
+          }
+        ],
+        "package": "WhisperV2dDecoder.mlpackage",
+        "compute_units": "CPU_AND_NE"
+      },
+      "decode_step_b1": {
+        "function_name": "decode_step_b1",
+        "package": "WhisperV2dDecoder.mlpackage",
+        "compute_units": "CPU_AND_NE",
+        "error_type": "RuntimeError",
+        "error": "{\n    NSLocalizedDescription = \"This MLModel doesn't support the multi-function description sytnax.\";\n}"
+      },
+      "decode_step_b3": {
+        "function_name": "decode_step_b3",
+        "package": "WhisperV2dDecoder.mlpackage",
+        "compute_units": "CPU_AND_NE",
+        "error_type": "RuntimeError",
+        "error": "{\n    NSLocalizedDescription = \"This MLModel doesn't support the multi-function description sytnax.\";\n}"
+      }
+    }
+  },
+  "plan_errors": 6,
+  "replay": {
+    "policy": "confla3_075_hyst015",
+    "beam3_length_penalty": 0.2,
+    "chunk_ms": 320,
+    "max_tokens": 48,
+    "final_flush_bins": 24,
+    "sample_trial": 0,
+    "sample_day": 3,
+    "sample_bins": 664,
+    "pass2": "greedy cued-turn revision; retain live greedy above the revision limit"
+  },
+  "failure": {
+    "stage": "runtime_setup",
+    "error_type": "RuntimeError",
+    "message": "{\n    NSLocalizedDescription = \"`MLModelConfiguration`'s `.functionName` property must be `nil` unless the model type is ML Program.\";\n}"
+  }
+}
