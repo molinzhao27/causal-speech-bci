@@ -1,0 +1,110 @@
+{
+  "epochs": 8,
+  "best_epoch": 4,
+  "best_val_wer": 0.06502673796791444,
+  "selection": "minimum EMA beam_1 overall val WER",
+  "val": {
+    "beam_1": {
+      "overall": {
+        "words": 4675,
+        "edits": 304,
+        "wer": 0.06502673796791444,
+        "trials": 713,
+        "chars": 23294,
+        "char_edits": 925,
+        "cer": 0.03970979651412381
+      },
+      "val-A": {
+        "words": 2429,
+        "edits": 163,
+        "wer": 0.06710580485796624,
+        "trials": 364,
+        "chars": 12073,
+        "char_edits": 505,
+        "cer": 0.04182887434771805
+      },
+      "val-B": {
+        "words": 2246,
+        "edits": 141,
+        "wer": 0.06277827248441674,
+        "trials": 349,
+        "chars": 11221,
+        "char_edits": 420,
+        "cer": 0.037429819089207735
+      },
+      "day_41": {
+        "words": 66,
+        "edits": 23,
+        "wer": 0.3484848484848485,
+        "trials": 11,
+        "chars": 328,
+        "char_edits": 84,
+        "cer": 0.25609756097560976
+      },
+      "rare_lt5": {
+        "words": 668,
+        "edits": 183,
+        "wer": 0.27395209580838326
+      },
+      "unseen_0": {
+        "words": 311,
+        "edits": 123,
+        "wer": 0.3954983922829582
+      }
+    },
+    "beam_3": {
+      "overall": {
+        "words": 4675,
+        "edits": 282,
+        "wer": 0.06032085561497326,
+        "trials": 713,
+        "chars": 23294,
+        "char_edits": 862,
+        "cer": 0.03700523740018889
+      },
+      "val-A": {
+        "words": 2429,
+        "edits": 152,
+        "wer": 0.06257719226018937,
+        "trials": 364,
+        "chars": 12073,
+        "char_edits": 481,
+        "cer": 0.03984096744802452
+      },
+      "val-B": {
+        "words": 2246,
+        "edits": 130,
+        "wer": 0.0578806767586821,
+        "trials": 349,
+        "chars": 11221,
+        "char_edits": 381,
+        "cer": 0.03395419303092416
+      },
+      "day_41": {
+        "words": 66,
+        "edits": 20,
+        "wer": 0.30303030303030304,
+        "trials": 11,
+        "chars": 328,
+        "char_edits": 80,
+        "cer": 0.24390243902439024
+      },
+      "rare_lt5": {
+        "words": 668,
+        "edits": 171,
+        "wer": 0.2559880239520958
+      },
+      "unseen_0": {
+        "words": 311,
+        "edits": 112,
+        "wer": 0.36012861736334406
+      }
+    },
+    "teacher_forced_nll": 0.2811297401642193,
+    "target_tokens": 5705
+  },
+  "active_confusion_frac": 0.9622150644202181,
+  "trainable_params": 1807872,
+  "init_from_ckpt_sha256": "6f2126fcc51a9522b9393a40cb71d2f60a2855d5dc4b1a571c55df3db0562c8b",
+  "teacher_sha256": "c29980910ad0d6322096920e15d0e6c4b0bf6b9ccb8bbb43e252d4b9ed0e6099"
+}
