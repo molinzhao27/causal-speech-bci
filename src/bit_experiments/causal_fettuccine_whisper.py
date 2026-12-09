@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import inspect
 import math
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -1093,6 +1093,7 @@ class CausalFettuccineWhisper(nn.Module):
         rezero_masks_after_day_input: bool = False,
         inter_ctc_layer: int = 0,
         inter_ctc_weight: float = 0.0,
+        audio_rehearsal: bool = False,
     ):
         super().__init__()
         if lookahead_bins not in VALID_LOOKAHEAD_BINS:
@@ -1179,6 +1180,10 @@ class CausalFettuccineWhisper(nn.Module):
             encoder.layerdrop = self.encoder_layerdrop
 
         # Replace mel convolutions with frozen identity pointwise projections (retaining GELUs).
+        if audio_rehearsal:
+            # Keep the actual pretrained filters before installing the neural identity stem.
+            # Deployment loaders omit these modules, even for a rehearsal-trained checkpoint.
+            self.audio_stem = nn.ModuleDict({name: getattr(encoder, name) for name in ("conv1", "conv2")})
         for name in ("conv1", "conv2"):
             pointwise = nn.Conv1d(d_model, d_model, 1, bias=False)
             nn.init.dirac_(pointwise.weight)
@@ -1389,6 +1394,7 @@ class CausalFettuccineWhisper(nn.Module):
         dtype: torch.dtype,
         *,
         lookahead_bins: int | None = -1,
+        frame_causal: bool = False,
     ) -> torch.Tensor:
         device = valid_lengths.device
         bsz = valid_lengths.size(0)
@@ -1402,7 +1408,7 @@ class CausalFettuccineWhisper(nn.Module):
         else:
             sink = self.prefix_sink_bins
             max_k = (((q_idx - sink) // self.chunk_bins) + 1) * self.chunk_bins + sink + int(la)
-            if self.unet_causal_mode in FRAME_CAUSAL_MODES:
+            if frame_causal or self.unet_causal_mode in FRAME_CAUSAL_MODES:
                 max_k = q_idx + 1 + int(la)
             max_k = torch.where(q_idx < sink, sink, max_k)
             allow = valid_q & valid_k & (k_idx < max_k)[None, :, :]
@@ -1551,8 +1557,57 @@ class CausalFettuccineWhisper(nn.Module):
         inputs_embeds = F.gelu(encoder.conv1(neural.transpose(1, 2)))
         inputs_embeds = F.gelu(encoder.conv2(inputs_embeds))
         inputs_embeds = inputs_embeds.permute(0, 2, 1)
+        return self._encoder_tail(inputs_embeds, neural, trial_lens, valid_lengths, bidirectional=bidirectional)
+
+    def encode_audio_rehearsal(
+        self, mel_list: Sequence[torch.Tensor], *, bidirectional: bool = False, causal_stem: bool = True,
+    ) -> BaseModelOutput:
+        """Encode normalized 100 Hz Whisper mels with the pretrained stride-two stem."""
+        if not hasattr(self, "audio_stem"):
+            raise ValueError("Load the training model with audio_rehearsal=True to retain the pretrained stem")
+        if bidirectional and self.mode_embedding is None:
+            raise ValueError("Bidirectional revision requires a dual-mask checkpoint")
+        conv1, conv2 = self.audio_stem["conv1"], self.audio_stem["conv2"]
+        if not mel_list or any(m.ndim != 2 or m.size(0) != conv1.in_channels or m.size(1) == 0
+                               for m in mel_list):
+            raise ValueError(f"Expected nonempty [{conv1.in_channels}, T] mel tensors")
+        mel_lens = [m.size(1) for m in mel_list]
+        lengths = [(n + 1) // 2 for n in mel_lens]
+        if max(lengths) + self.prefix_sink_bins > self.whisper.model.encoder.embed_positions.num_embeddings:
+            raise ValueError("Audio utterance exceeds encoder context; lower the cache duration cap")
+        padded = nn.utils.rnn.pad_sequence([m.T for m in mel_list], batch_first=True).transpose(1, 2)
+        padded = padded.to(conv1.weight)
+        # Cache inputs need no autograd graph. Input-gradient audits can differentiate the
+        # same frozen operations w.r.t. mels while both convolution weights stay frozen.
+        def convolve(x, layer):
+            if causal_stem:
+                return F.gelu(F.conv1d(F.pad(x, (2, 0)), layer.weight, layer.bias, stride=layer.stride))
+            return F.gelu(layer(x))
+
+        with nullcontext() if padded.requires_grad else torch.no_grad():
+            x = convolve(padded, conv1)
+            # With centered filters, a shorter item must see its own right boundary at both layers.
+            if not causal_stem:
+                end = torch.tensor(mel_lens, device=x.device)[:, None]
+                x = x.masked_fill((torch.arange(x.size(-1), device=x.device) >= end)[:, None], 0)
+            x = convolve(x, conv2).transpose(1, 2)
+        valid_lengths = torch.tensor(lengths, device=x.device)
+        valid = torch.arange(x.size(1), device=x.device) < valid_lengths[:, None]
+        x = x.masked_fill(~valid.unsqueeze(-1), 0)
+        out = self._encoder_tail(x, x, lengths, valid_lengths, bidirectional=bidirectional, audio=True)
+        tap = x if self.ctc_tap == "adapter" else out.last_hidden_state[:, self.prefix_sink_bins:]
+        out.__dict__["ctc_logits"] = self.ctc_head(tap)
+        if self.inter_ctc_head is not None:
+            out.__dict__["inter_ctc_logits"] = self.inter_ctc_head(out.inter_hidden)
+        return out
+
+    def _encoder_tail(self, inputs_embeds, neural, trial_lens, valid_lengths, *, bidirectional, audio=False):
+        encoder = self.whisper.model.encoder
+        device = inputs_embeds.device
+        t_enc = inputs_embeds.size(1)
+        observed_bins = max(trial_lens)
         if self.prefix_sink_bins:
-            sink = self.prefix_sink.to(inputs_embeds.dtype).expand(len(trials), -1, -1)
+            sink = self.prefix_sink.to(inputs_embeds.dtype).expand(len(trial_lens), -1, -1)
             inputs_embeds = torch.cat((sink, inputs_embeds), dim=1)
             t_enc += self.prefix_sink_bins
             valid_lengths = valid_lengths + self.prefix_sink_bins
@@ -1566,11 +1621,11 @@ class CausalFettuccineWhisper(nn.Module):
             x = x + self.mode_embedding.weight[int(bidirectional)]
         x = F.dropout(x, p=encoder.dropout, training=encoder.training)
 
-        curriculum = self.training_lookahead_bins if self.training and not bidirectional else 0
+        curriculum = self.training_lookahead_bins if self.training and not bidirectional and not audio else 0
         use_fast_frame_ln = (
             not curriculum and
             self.fast_causal_attn
-            and self.unet_causal_mode in FRAME_CAUSAL_MODES
+            and (audio or self.unet_causal_mode in FRAME_CAUSAL_MODES)
             and not bidirectional
             and self.lookahead_bins == 0
             and getattr(self.whisper.config, "_attn_implementation", "sdpa") == "sdpa"
@@ -1618,7 +1673,11 @@ class CausalFettuccineWhisper(nn.Module):
             attn_dtype = _effective_attn_dtype(x)
             # For positive finite lookahead_bins, apply lookahead ONLY on the final encoder layer so
             # total end-to-end lookahead is strictly <= lookahead_bins (not n_layers * lookahead_bins).
-            if curriculum:
+            if audio and not bidirectional:
+                mask = self._build_encoder_self_attn_mask(valid_lengths, t_enc, attn_dtype,
+                                                          lookahead_bins=0, frame_causal=True)
+                layer_masks = [mask] * len(encoder.layers)
+            elif curriculum:
                 mask = self._build_encoder_self_attn_mask(valid_lengths, t_enc, attn_dtype, lookahead_bins=curriculum)
                 layer_masks = [mask] * len(encoder.layers)
             elif not bidirectional and self.lookahead_bins is not None and self.lookahead_bins > 0 and len(encoder.layers) > 1:
@@ -1654,7 +1713,7 @@ class CausalFettuccineWhisper(nn.Module):
         out.__dict__["valid_lengths"] = valid_lengths
         out.__dict__["valid_lengths_cpu"] = [n + self.prefix_sink_bins for n in trial_lens]
         out.__dict__["encoder_attention_mask"] = enc_attn_mask
-        out.__dict__["window_offsets"] = torch.zeros(len(trials), dtype=torch.long, device=device)
+        out.__dict__["window_offsets"] = torch.zeros(len(trial_lens), dtype=torch.long, device=device)
         if self.ctc_tap == "adapter" or self.phoneme_ctc_head is not None:
             out.__dict__["adapter_out"] = neural[:, :observed_bins]
         if inter_x is not None:
@@ -2699,7 +2758,8 @@ class CausalFettuccineWhisper(nn.Module):
         return scores
 
 
-def load_causal_model(directory: Path, *, max_source_positions: int | None = None) -> tuple[CausalFettuccineWhisper, WhisperTokenizerFast]:
+def load_causal_model(directory: Path, *, max_source_positions: int | None = None,
+                      audio_rehearsal: bool = False) -> tuple[CausalFettuccineWhisper, WhisperTokenizerFast]:
     """Load a CausalFettuccineWhisper architecture and tokenizer from a run directory."""
     directory = Path(directory)
     info = read_run_info(directory)
@@ -2725,6 +2785,7 @@ def load_causal_model(directory: Path, *, max_source_positions: int | None = Non
         wait_token_id=int(info.get("wait_token_id", WHISPER_WAIT_ID)),
         max_source_positions=int(info.get("max_source_positions", 2560) if max_source_positions is None else max_source_positions),
         causal_unet=bool(info.get("causal_unet", True)),
+        audio_rehearsal=audio_rehearsal,
         day_ids=(info.get("manifest", {}).get("past", []) + info["extra_day_ids"] if info.get("extra_day_ids")
                  else info.get("manifest", {}).get("past")),
         **architecture_options(config),
