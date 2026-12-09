@@ -921,6 +921,53 @@ def _teacher_forced_sparse(model, encoder, targets, prompt, *, staged=None, retu
     return valid_logits, valid_labels, labels, ids
 
 
+class AudioRehearsal:
+    """Stream packed mels and accumulate clean-speech gradients on selected neural steps."""
+
+    def __init__(self, cache, tokenizer, eos_id, args):
+        self.args = args
+        self.frames = cache["log_mel"]
+        self.offsets = cache["offsets"][:]
+        sentences = cache["sentence"].asstr()[:].tolist()
+        if (cache.attrs.get("sample_rate") != 16000 or cache.attrs.get("n_mels") != 80
+                or self.frames.ndim != 2 or self.frames.shape[1] != 80 or self.frames.dtype != np.float16
+                or self.offsets.dtype != np.int64 or self.offsets.shape != (len(sentences) + 1,)
+                or not sentences or self.offsets[0] != 0 or self.offsets[-1] != len(self.frames)
+                or np.any(np.diff(self.offsets) <= 0)):
+            raise ValueError("Invalid packed Whisper mel cache")
+        self.targets = [ids + [eos_id] for ids in tokenizer(sentences, add_special_tokens=False).input_ids]
+        self.ctc = [encode_ctc_text_compat(text) for text in sentences] if args.audio_rehearsal_ctc_weight else None
+
+    def backward(self, model, prompt, rng, device):
+        """Normalize CE over all supervised tokens and CTC over all sampled utterances."""
+        args = self.args
+        ids = rng.integers(len(self.targets), size=args.audio_rehearsal_batch_size)
+        n_tokens = sum(len(self.targets[i]) for i in ids)
+        totals = torch.zeros(2, device=device)
+        for start in range(0, len(ids), args.micro_batch_size):
+            rows = ids[start:start + args.micro_batch_size]
+            mels = [torch.from_numpy(self.frames[self.offsets[i]:self.offsets[i + 1]].T) for i in rows]
+            with fd.autocast(device):
+                enc = model.encode_audio_rehearsal(mels, causal_stem=args.audio_rehearsal_causal_stem)
+                logits, labels, _, _ = _teacher_forced_sparse(model, enc, [self.targets[i] for i in rows], prompt)
+                ce = F.cross_entropy(logits.float(), labels, reduction="sum") / n_tokens
+                ctc = ce.new_zeros(())
+                if self.ctc is not None:
+                    targets = [self.ctc[i] for i in rows]
+                    ctc = F.ctc_loss(
+                        enc.ctc_logits.float().log_softmax(-1).transpose(0, 1),
+                        torch.tensor([t for seq in targets for t in seq], dtype=torch.long, device=device),
+                        [n - model.prefix_sink_bins for n in enc.valid_lengths_cpu],
+                        [len(seq) for seq in targets], blank=0, zero_infinity=True,
+                    ) * (len(rows) / len(ids))
+                loss = args.audio_rehearsal_weight * (ce + args.audio_rehearsal_ctc_weight * ctc)
+            # A staged run can freeze every shared parameter until LoRA activation.
+            if loss.requires_grad:
+                loss.backward()
+            totals += torch.stack((ce.detach(), ctc.detach()))
+        return totals
+
+
 def slice_encoder_prefixes(model, encoder, row_indices, crop_bins):
     hidden = encoder.last_hidden_state
     rows = torch.as_tensor(row_indices, device=hidden.device)
@@ -1019,7 +1066,7 @@ def train_dual_view_batch(
     kd_logit_mode: str = "legacy_top_k", kd_trim_teacher_flush: bool = False,
     flush_pad_bins: int = 0, kd_scale: float = 1.0, ema=None, anchors=None, day_anchor_l2=0.,
     label_smoothing=0.0, decoder_batches=None, staged_ctc_batches=None, bucket_denoms: dict | None = None,
-    async_metrics: bool = False,
+    async_metrics: bool = False, audio_backward=None,
 ):
     if kd_logit_mode not in KD_LOGIT_MODES:
         raise ValueError(f"Unsupported --kd-logit-mode {kd_logit_mode!r}; expected one of {KD_LOGIT_MODES}")
@@ -1337,6 +1384,8 @@ def train_dual_view_batch(
         if kd_dec_hidden_weight:
             values.append(dec_hidden_kd)
         metric_rows.append(torch.stack([v.detach() for v in values]))
+    if audio_backward is not None:
+        audio_backward()
     grad_norm = torch.nn.utils.clip_grad_norm_(
         (p for p in model.parameters() if p.requires_grad), 5.0, error_if_nonfinite=not async_metrics
     )
@@ -1577,6 +1626,7 @@ def train_causal_batch(
     decoder_batches: list[torch.Tensor] | None = None,
     bucket_denoms: dict | None = None,
     async_metrics: bool = False,
+    audio_backward=None,
 ) -> dict:
     """Accumulate gradients over micro-batches with token-weighted CE + example-weighted Aux CTC."""
     model.train()
@@ -1638,6 +1688,8 @@ def train_causal_batch(
             inter_t = parts.get("inter_ctc", zero)
             cols.append((inter_t * ctc_w).float())
         metric_rows.append(torch.stack(cols))
+    if audio_backward is not None:
+        audio_backward()
     grad_norm = torch.nn.utils.clip_grad_norm_(
         (p for p in model.parameters() if p.requires_grad), 5.0, error_if_nonfinite=not async_metrics
     )
@@ -2448,6 +2500,12 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--bucket-ctc-norm", choices=("batch", "mega"), default="batch",
                    help="CTC/phoneme-CTC batch scaling under length bucketing ('mega' aligns CTC scale with mega token norm)")
     p.add_argument("--prefetch-batches", type=int, default=2, help="CPU batches to queue (0 runs synchronously)")
+    p.add_argument("--audio-rehearsal-cache", type=Path, help="Packed clean-speech Whisper log-mel cache")
+    p.add_argument("--audio-rehearsal-prob", type=float, default=0., help="Probability per neural optimizer step")
+    p.add_argument("--audio-rehearsal-weight", type=float, default=.5)
+    p.add_argument("--audio-rehearsal-batch-size", type=int, default=16)
+    p.add_argument("--audio-rehearsal-ctc-weight", type=float, default=0.)
+    p.add_argument("--audio-rehearsal-causal-stem", action=argparse.BooleanOptionalAction, default=True)
     p.add_argument("--micro-batch-size", type=int, default=8)
     p.add_argument("--eval-batch-size", type=int, default=0,
                    help="Validation physical batch size (0 defaults to --micro-batch-size)")
@@ -2584,6 +2642,18 @@ def run(args: argparse.Namespace) -> dict:
 
     lookahead = parse_lookahead_bins(args.lookahead_bins)
     cw = _import_causal_module()
+    if not (0 <= args.audio_rehearsal_prob <= 1 and args.audio_rehearsal_batch_size > 0
+            and 0 <= args.audio_rehearsal_weight < math.inf and 0 <= args.audio_rehearsal_ctc_weight < math.inf):
+        raise ValueError("Invalid audio rehearsal probability, batch size or loss weight")
+    if args.audio_rehearsal_prob and args.audio_rehearsal_cache is None:
+        raise ValueError("--audio-rehearsal-prob requires --audio-rehearsal-cache")
+    if args.audio_rehearsal_cache is not None:
+        if args.split != "val" or args.allow_test:
+            raise ValueError("Audio rehearsal requires --val-only")
+        if lookahead != 0 or not args.causal_unet or args.unet_causal_mode not in cw.FRAME_CAUSAL_MODES:
+            raise ValueError("Audio rehearsal requires a frame-causal U-Net and --lookahead-bins 0")
+        if args.extra_train_h5:
+            raise ValueError("--extra-train-h5 fingerprints BIT-test features and cannot run with audio rehearsal")
     out, device = args.out, torch.device(args.device)
     if args.cache is None:
         cache_name = "t12_b2t24_cache.h5" if args.dataset_preset == "t12" else "t15_b2t25_cache.h5"
@@ -2758,11 +2828,17 @@ def run(args: argparse.Namespace) -> dict:
             "conv_recall_floor", "conv_recall_tolerance", "warmup_epochs", "conv_max_wer_regression", "save_eval_snapshots", "resume", "out", "cache", "alignments", "device", "rclone_dest", "rclone_bin", "prefix_eval_max_trials",
             "allow_older_remote_overwrite", *runtime_only_keys, *cw.ARCHITECTURE_DEFAULTS, *V2_SETTINGS, *CONV_SETTINGS,
         }
+        if args.audio_rehearsal_cache is None:
+            ignored_settings.update(k for k in vars(args) if k.startswith("audio_rehearsal_"))
         settings = {
             k: str(v) if isinstance(v, Path) else v
             for k, v in vars(args).items()
             if k not in ignored_settings
         }
+        audio_cache = None
+        if args.audio_rehearsal_cache is not None:
+            audio_cache = files.enter_context(h5py.File(args.audio_rehearsal_cache, "r"))
+            settings["audio_rehearsal_cache_sha256"] = align_mod.file_sha256(args.audio_rehearsal_cache)
         settings.update(v3_settings)
         if not args.all_days:
             settings.pop("all_days")
@@ -2910,7 +2986,8 @@ def run(args: argparse.Namespace) -> dict:
         if args.teacher_ckpt and args.init_from_teacher != "none" and not (out / "run.json").is_file():
             fd.write_json(out / "run.json", run_info)
         try:
-            model, tokenizer = cw.load_causal_model(out)
+            load_options = {"audio_rehearsal": True} if audio_cache is not None else {}
+            model, tokenizer = cw.load_causal_model(out, **load_options)
             model.fast_causal_attn = bool(args.fast_causal_attn)
             _verify_kd_d_model(model, teacher, args.kd_hidden_weight, args.kd_dec_hidden_weight)
             anchors = {} if args.day_anchor_l2 else None
@@ -3135,6 +3212,7 @@ def run(args: argparse.Namespace) -> dict:
         remote_checked_sync = False
         run_json_synced = False
         eos_id = int(model.whisper.config.eos_token_id)
+        audio = AudioRehearsal(audio_cache, tokenizer, eos_id, args) if audio_cache is not None else None
         wait_id = model.wait_token_id
         use_days = model.day_input is not None or getattr(teacher, "day_input", None) is not None
         prompt = tokenizer.prefix_tokens
@@ -3302,9 +3380,17 @@ def run(args: argparse.Namespace) -> dict:
                     model.training_lookahead_bins = next(b for e, b in reversed(schedule) if epoch >= e)
                 lr = optimizer.set_epoch(epoch)
                 raw_batch_stats = []
+                audio_metrics = []
+                if audio is not None:
+                    audio_rng = np.random.default_rng([args.seed, epoch, 3])
+
+                    def audio_backward():
+                        audio_metrics.append(audio.backward(model, prompt, audio_rng, device))
+
                 crop_count = silent_count = total_seen = rescaled_count = 0
                 with fd.prefetch_iter(lambda: training_batches(epoch), args.prefetch_batches) as batches:
                     for examples, decoder_batches, staged_ctc, bucket_denoms in batches:
+                        rehearse = audio is not None and audio_rng.random() < args.audio_rehearsal_prob
                         silent_count += sum(ex["is_silent"] for ex in examples)
                         total_seen += len(examples)
                         if full_view:
@@ -3326,6 +3412,7 @@ def run(args: argparse.Namespace) -> dict:
                                 kd_scale=step_kd_scale, ema=ema, anchors=anchors, day_anchor_l2=args.day_anchor_l2, label_smoothing=args.label_smoothing,
                                 decoder_batches=decoder_batches, staged_ctc_batches=staged_ctc,
                                 bucket_denoms=bucket_denoms, async_metrics=True,
+                                audio_backward=audio_backward if rehearse else None,
                             ))
                         else:
                             crop_count += sum(ex["is_crop"] for ex in examples)
@@ -3334,6 +3421,7 @@ def run(args: argparse.Namespace) -> dict:
                                 lambda_ctc=args.lambda_ctc, label_smoothing=args.label_smoothing,
                                 silence_ctc_weight=args.silence_ctc_weight, decoder_batches=decoder_batches,
                                 bucket_denoms=bucket_denoms, async_metrics=True,
+                                audio_backward=audio_backward if rehearse else None,
                             ))
                             if ema is not None:
                                 update_ema(model, ema)
@@ -3356,6 +3444,16 @@ def run(args: argparse.Namespace) -> dict:
                 )
                 if schedule:
                     record["training_lookahead_bins"] = model.training_lookahead_bins
+                if audio is not None:
+                    record["audio_steps"] = len(audio_metrics)
+                    ce, ctc = torch.stack(audio_metrics).mean(0).tolist() if audio_metrics else (0., 0.)
+                    if not math.isfinite(ce + ctc):
+                        raise RuntimeError("Non-finite audio rehearsal loss")
+                    record["audio_ce_loss"] = ce
+                    if args.audio_rehearsal_ctc_weight:
+                        record["audio_ctc_loss"] = ctc
+                    record["loss"] += (args.audio_rehearsal_weight * (ce + args.audio_rehearsal_ctc_weight * ctc)
+                                       * len(audio_metrics) / len(batch_stats))
                 if getattr(optimizer, "has_lora_group", False):
                     record["lr_lora"] = float(optimizer.param_groups[1]["lr"])
                 if getattr(optimizer, "has_day_group", False):
