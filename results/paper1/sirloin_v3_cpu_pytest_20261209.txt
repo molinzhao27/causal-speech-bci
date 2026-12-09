@@ -1,0 +1,236 @@
+SIRLOIN v3 validation, 2026-12-09
+
+646 distinct tests passed across 25 focused suites. One native CPU_ONLY MLState control skipped on this host.
+CUDA and MPS training were disabled. Reference checkpoint evaluation used BIT-val only.
+
+Focused causal training, streaming and Core ML suites
+$ /Users/molin/envs/bit-mac/bin/python -m pytest -q -rs --disable-warnings tests/test_causal_fettuccine_whisper.py tests/test_causal_fettuccine_train.py tests/test_causal_l0_v2.py tests/test_causal_v2d_upgrades.py tests/test_causal_future_recal.py tests/test_causality_gap_attribution.py tests/test_conv_train_mixture.py tests/test_conversational_streaming.py tests/test_listening_and_causal_scaler.py tests/test_paper1_v2g.py tests/test_paper1_rc5_speedups.py tests/test_paper1_training_speedups.py tests/test_fettuccine_prefetch.py tests/test_fettuccine_streaming.py tests/test_word_augmentations.py tests/test_incremental_encoder.py tests/test_decode_prefill.py tests/test_confabulation_and_streaming.py tests/test_causal_coreml_export.py tests/test_coreml_ane_v2d.py tests/test_coreml_ane_quant.py tests/test_coreml_ane_profiler.py tests/test_sirloin_v3.py
+........................................................................ [ 13%]
+........................................................................ [ 27%]
+........................................................................ [ 41%]
+........................................................................ [ 54%]
+........................................................................ [ 68%]
+........................................................................ [ 82%]
+.....................s.................................................. [ 96%]
+....................                                                     [100%]
+=========================== short test summary info ============================
+SKIPPED [1] tests/test_coreml_ane_v2d.py:249: Native CPU_ONLY MLState unavailable for standalone Apple accumulator on this host
+523 passed, 1 skipped, 128 warnings in 469.98s (0:07:49)
+
+Offline teacher suites in the project training environment
+$ /Users/molin/Documents/BIT-Experiments/.venv/bin/python -m pytest -q -rs --disable-warnings tests/test_fettuccine_frontier_teacher.py tests/test_fettuccine_whisper.py
+........................................................................ [ 59%]
+..................................................                       [100%]
+122 passed, 6 warnings in 24.40s
+
+Packed HDF5 regression added after the combined causal suite collected its tests
+$ /Users/molin/envs/bit-mac/bin/python -m pytest -q -rs --disable-warnings tests/test_sirloin_v3.py::test_packed_source_ids_and_chronology
+.                                                                        [100%]
+1 passed in 1.96s
+
+Entire updated SIRLOIN v3 suite, including both W8 conversions and CPU execution
+$ /Users/molin/envs/bit-mac/bin/python -m pytest -q -rs --disable-warnings tests/test_sirloin_v3.py
+...................                                                      [100%]
+19 passed, 5 warnings in 36.87s
+
+Additional project-environment run covering non-export training and replay
+$ /Users/molin/Documents/BIT-Experiments/.venv/bin/python -m pytest -q -rs --disable-warnings tests/test_causal_fettuccine_whisper.py tests/test_causal_fettuccine_train.py tests/test_causal_l0_v2.py tests/test_causal_v2d_upgrades.py tests/test_causal_future_recal.py tests/test_causality_gap_attribution.py tests/test_conv_train_mixture.py tests/test_conversational_streaming.py tests/test_listening_and_causal_scaler.py tests/test_paper1_v2g.py tests/test_paper1_rc5_speedups.py tests/test_paper1_training_speedups.py tests/test_fettuccine_prefetch.py tests/test_fettuccine_streaming.py tests/test_word_augmentations.py tests/test_incremental_encoder.py tests/test_decode_prefill.py tests/test_confabulation_and_streaming.py tests/test_sirloin_v3.py -k 'not w8_coreml_graph'
+..............................................................s......... [ 16%]
+........................................................................ [ 33%]
+........................................................................ [ 49%]
+............................................s........................... [ 66%]
+........................................................................ [ 83%]
+....................................ss...............ss.s............... [ 99%]
+.                                                                        [100%]
+=========================== short test summary info ============================
+SKIPPED [1] tests/test_decode_prefill.py:10: could not import 'peft': No module named 'peft'
+SKIPPED [1] tests/test_causal_l0_v2.py:723: could not import 'coremltools': No module named 'coremltools'
+SKIPPED [1] tests/test_paper1_v2g.py:329: could not import 'coremltools': No module named 'coremltools'
+SKIPPED [2] tests/test_incremental_encoder.py:45: could not import 'coremltools': No module named 'coremltools'
+SKIPPED [2] tests/test_confabulation_and_streaming.py:206: could not import 'peft': No module named 'peft'
+SKIPPED [1] tests/test_confabulation_and_streaming.py:272: could not import 'peft': No module named 'peft'
+426 passed, 8 skipped, 2 deselected, 17 warnings in 101.33s (0:01:41)
+
+Updated v3 suite in the project training environment
+$ /Users/molin/Documents/BIT-Experiments/.venv/bin/python -m pytest -q -rs --disable-warnings tests/test_sirloin_v3.py -k 'not w8_coreml_graph'
+.................                                                        [100%]
+17 passed, 2 deselected in 20.60s
+
+CPU environments and an older-stack control
+
+The training environment used Torch 2.15.0 and Transformers 5.20.1. The Core ML environment used Torch 2.7.1,
+Transformers 4.48.2 and coremltools 9.0. In the latter environment the pre-existing offline teacher test
+test_default_model_and_optimizer_match_legacy failed its bitwise float32 comparison on both the parent
+and this branch. The complete teacher suites passed in the project training environment above.
+
+Sampled causality and incremental replay
+
+The probe used seed 43, 47 input bins and irregular chunks of 1, 7, 13, 16 and 10. Each future Jacobian covers
+all hidden channels and all future input bins at each of 17 boundaries, in single-trial and batched execution.
+frame_ln_stationary levels=4 center_tau=0.0: max_abs_fp32=8.19563866e-07 future_jacobian_fp64=0.00000000
+frame_ln_stationary levels=4 center_tau=9.5: max_abs_fp32=7.15255737e-07 future_jacobian_fp64=0.00000000
+ema_group_unet levels=3 center_tau=0.0: max_abs_fp32=2.38418579e-07 future_jacobian_fp64=0.00000000
+ema_group_unet levels=3 center_tau=9.5: max_abs_fp32=2.38418579e-07 future_jacobian_fp64=0.00000000
+ema_group_unet levels=4 center_tau=0.0: max_abs_fp32=2.38418579e-07 future_jacobian_fp64=0.00000000
+ema_group_unet levels=4 center_tau=9.5: max_abs_fp32=2.38418579e-07 future_jacobian_fp64=0.00000000
+
+Archived v2g Small validation control
+
+Parent 0093993 and the modified worktree produced the same three SHA-256 digests.
+state tensors: 941 sha256: 32fbaabf726b6929b0ae8ca69291b18f3b7b12f7a3e38878db1cc1d7d830cc9d
+validation trial 0, first 47 frames, encoder: 77a0c82b6fdc0c3772808bee7cf5375878d26cd80801ab9b92ac4ce4c61de500 decoder: 7238e7b418f441bbe847dbb3bb5871e057180b1f70b9b0c3891d90a2f886a076
+
+Wairagkar feature hashing
+
+Fingerprint coverage of official T15 val features: 713/713 trials; no label access.
+Fingerprint coverage of official T15 test features: 713/713 trials; no label access.
+
+The supplied local extra HDF5 data directories were unavailable. Synthetic native and packed HDF5 files
+exercised the 5,617-ID exclusion table, changed feature scales, duplicate trials, recording dates,
+byte/string source IDs and disjoint extra-day maps.
+
+Core ML W8 placement, Apple M5 Pro, macOS 27.3
+
+Standalone W8 encoder and beam-3 decoder functions ran with CPU_AND_NE and explicit state tensors.
+The two-layer encoder fixtures used 512 input channels, 256 hidden dimensions and four attention heads.
+Core ML estimated 100% Neural Engine cost for both encoders. The 64-token test decoder was CPU-preferred.
+The two-layer decoder with Whisper Base width (512), eight heads and the 51,865-token vocabulary received
+67.37% estimated Neural Engine cost. These are host placement estimates. Native MLState and iPhone timing
+are unverified. The pytest W8 checks use the exported packages with explicit state on CPU_ONLY.
+RESULT frame_ln_stationary causal_step {'ANE': 464, 'GPU': 0, 'CPU': 0, 'OTHER': 39} preferred ANE cost % 100.0
+RESULT frame_ln_stationary decode_step_b3 {'ANE': 0, 'GPU': 0, 'CPU': 325, 'OTHER': 18} preferred ANE cost % 0.0
+RESULT ema_group_unet causal_step {'ANE': 1296, 'GPU': 0, 'CPU': 0, 'OTHER': 46} preferred ANE cost % 100.0
+RESULT ema_group_unet decode_step_b3 {'ANE': 0, 'GPU': 0, 'CPU': 325, 'OTHER': 18} preferred ANE cost % 0.0
+RESULT ema_group_unet decode_step_b3 {'ANE': 327, 'GPU': 0, 'CPU': 23, 'OTHER': 20} preferred ANE cost % 67.37062512600544
+
+Earlier single-environment diagnostic (before the final v3 tests were added)
+
+........................................................................ [ 11%]
+........................................................................ [ 22%]
+........................................................................ [ 33%]
+........................................................................ [ 44%]
+........................................................................ [ 55%]
+................................................................F....... [ 67%]
+........................................................................ [ 78%]
+.......................................................................s [ 89%]
+....................................................................     [100%]
+=================================== FAILURES ===================================
+________________ test_default_model_and_optimizer_match_legacy _________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x13bc31930>
+
+    def test_default_model_and_optimizer_match_legacy(monkeypatch):
+        monkeypatch.setattr(fw, "word_augmentation_module", lambda: pytest.fail("default imported word hooks"))
+        pretrained = backbone()
+        torch.manual_seed(27)
+        default = fw.FettuccineWhisper(copy.deepcopy(pretrained))
+        torch.manual_seed(27)
+        reference = fw.FettuccineWhisper(copy.deepcopy(pretrained), (512, 256, 128, 64),
+                                         lora_rank=8, lora_dropout=.25, label_smoothing=0)
+        assert_state_equal(default.state_dict(), reference.state_dict())
+        assert default.day_input is None and default.aux_ctc is None
+        assert default.augment.jitter_steps == 30 and default.augment.max_masked_channels == 16
+        actual = fw.AdamWTwoStage(default, 40)
+        legacy = torch.optim.AdamW(reference.parameters(), lr=1e-3, weight_decay=.1)
+        raw = [torch.randn(17, 512), torch.randn(35, 512)]
+        for epoch in range(40):
+            step, count, high, low = (epoch, 35, .001, .0008) if epoch < 35 else (epoch-35, 5, .0008, .00001)
+            lr = low + (high - low) * (1 + math.cos(math.pi * step / (count - 1))) / 2
+            assert actual.set_epoch(epoch) == lr
+            if epoch not in (0, 35):
+                continue
+            reference.set_lora(epoch >= 35)
+            legacy.param_groups[0]["lr"] = lr
+            torch.manual_seed(epoch)
+            actual.zero_grad()
+            loss = default.loss(raw, [[1, 0, 3], [1, 3]], [4, 5])
+            torch.manual_seed(epoch)
+            legacy.zero_grad()
+            logits = reference(raw, torch.tensor([[4, 5, 1, 0], [4, 5, 1, 3]]))
+            expected = F.cross_entropy(logits.flatten(0, 1), torch.tensor([-100, 1, 0, 3, -100, 1, 3, -100]))
+>           assert torch.equal(loss, expected)
+E           assert False
+E            +  where False = <built-in method equal of type object at 0x10b4045b0>(tensor(2.1277, grad_fn=<DivBackward0>), tensor(2.1277, grad_fn=<NllLossBackward0>))
+E            +    where <built-in method equal of type object at 0x10b4045b0> = torch.equal
+
+tests/test_fettuccine_frontier_teacher.py:77: AssertionError
+=========================== short test summary info ============================
+SKIPPED [1] tests/test_coreml_ane_v2d.py:249: Native CPU_ONLY MLState unavailable for standalone Apple accumulator on this host
+1 failed, 642 passed, 1 skipped, 140 warnings in 403.47s (0:06:43)
+
+Unmodified parent control for that diagnostic
+
+F                                                                        [100%]
+=================================== FAILURES ===================================
+________________ test_default_model_and_optimizer_match_legacy _________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x123b72d10>
+
+    def test_default_model_and_optimizer_match_legacy(monkeypatch):
+        monkeypatch.setattr(fw, "word_augmentation_module", lambda: pytest.fail("default imported word hooks"))
+        pretrained = backbone()
+        torch.manual_seed(27)
+        default = fw.FettuccineWhisper(copy.deepcopy(pretrained))
+        torch.manual_seed(27)
+        reference = fw.FettuccineWhisper(copy.deepcopy(pretrained), (512, 256, 128, 64),
+                                         lora_rank=8, lora_dropout=.25, label_smoothing=0)
+        assert_state_equal(default.state_dict(), reference.state_dict())
+        assert default.day_input is None and default.aux_ctc is None
+        assert default.augment.jitter_steps == 30 and default.augment.max_masked_channels == 16
+        actual = fw.AdamWTwoStage(default, 40)
+        legacy = torch.optim.AdamW(reference.parameters(), lr=1e-3, weight_decay=.1)
+        raw = [torch.randn(17, 512), torch.randn(35, 512)]
+        for epoch in range(40):
+            step, count, high, low = (epoch, 35, .001, .0008) if epoch < 35 else (epoch-35, 5, .0008, .00001)
+            lr = low + (high - low) * (1 + math.cos(math.pi * step / (count - 1))) / 2
+            assert actual.set_epoch(epoch) == lr
+            if epoch not in (0, 35):
+                continue
+            reference.set_lora(epoch >= 35)
+            legacy.param_groups[0]["lr"] = lr
+            torch.manual_seed(epoch)
+            actual.zero_grad()
+            loss = default.loss(raw, [[1, 0, 3], [1, 3]], [4, 5])
+            torch.manual_seed(epoch)
+            legacy.zero_grad()
+            logits = reference(raw, torch.tensor([[4, 5, 1, 0], [4, 5, 1, 3]]))
+            expected = F.cross_entropy(logits.flatten(0, 1), torch.tensor([-100, 1, 0, 3, -100, 1, 3, -100]))
+            assert torch.equal(loss, expected)
+            loss.backward()
+            expected.backward()
+            actual.step()
+            legacy.step()
+>           assert_state_equal(actual.state_dict(), legacy.state_dict())
+
+tests/test_fettuccine_frontier_teacher.py:82:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests/test_fettuccine_frontier_teacher.py:39: in assert_state_equal
+    assert_state_equal(a[k], b[k])
+tests/test_fettuccine_frontier_teacher.py:39: in assert_state_equal
+    assert_state_equal(a[k], b[k])
+tests/test_fettuccine_frontier_teacher.py:39: in assert_state_equal
+    assert_state_equal(a[k], b[k])
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+a = tensor([[[-4.1609e-07, -6.2312e-07, -1.5012e-06],
+         [-2.2983e-06, -1.4687e-06, -2.4959e-06],
+         [ 4.8423e...07, -8.8502e-09],
+         [ 1.1391e-05,  9.0725e-06,  3.0318e-06],
+         [ 4.3574e-06,  2.7819e-06,  8.3973e-07]]])
+b = tensor([[[-4.1609e-07, -6.2312e-07, -1.5012e-06],
+         [-2.2983e-06, -1.4687e-06, -2.4959e-06],
+         [ 4.8423e...07, -8.8498e-09],
+         [ 1.1391e-05,  9.0725e-06,  3.0318e-06],
+         [ 4.3574e-06,  2.7819e-06,  8.3973e-07]]])
+
+    def assert_state_equal(a, b):
+        if isinstance(a, torch.Tensor):
+>           assert torch.equal(a, b)
+E           assert False
+E            +  where False = <built-in method equal of type object at 0x1097c45b0>(tensor([[[-4.1609e-07, -6.2312e-07, -1.5012e-06],\n         [-2.2983e-06, -1.4687e-06, -2.4959e-06],\n         [ 4.8423e...07, -8.8502e-09],\n         [ 1.1391e-05,  9.0725e-06,  3.0318e-06],\n         [ 4.3574e-06,  2.7819e-06,  8.3973e-07]]]), tensor([[[-4.1609e-07, -6.2312e-07, -1.5012e-06],\n         [-2.2983e-06, -1.4687e-06, -2.4959e-06],\n         [ 4.8423e...07, -8.8498e-09],\n         [ 1.1391e-05,  9.0725e-06,  3.0318e-06],\n         [ 4.3574e-06,  2.7819e-06,  8.3973e-07]]]))
+E            +    where <built-in method equal of type object at 0x1097c45b0> = torch.equal
+
+tests/test_fettuccine_frontier_teacher.py:35: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_fettuccine_frontier_teacher.py::test_default_model_and_optimizer_match_legacy
+1 failed in 1.67s

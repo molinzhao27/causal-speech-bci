@@ -27,6 +27,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import build_historical_t15_alignments as align_mod  # noqa: E402
+from bit_experiments.causal_fettuccine_whisper import FRAME_CAUSAL_MODES
 from bit_experiments import fettuccine_data as fd  # noqa: E402
 from bit_experiments import mechinterp, phoneme_frames  # noqa: E402
 from bit_experiments.fettuccine_streaming import (  # noqa: E402
@@ -803,6 +804,8 @@ def _decode_group(
     beam_size: int = 1,
     beam_len_pen: float = 0.6,
     ctc_beam_weight: float = 0.0,
+    ctc_scorer_mode: str = "legacy",
+    save_nbest: int = 0,
     bpe_lexicon_penalty: float = 0.0,
     lexicon=None,
     tokenizer=None,
@@ -816,6 +819,8 @@ def _decode_group(
                     raise ValueError("Beam search requires policies without alignment-head diagnostics")
                 res = model.streaming_beam(
                     enc_out, prompt, comm_key, max_tokens, max_total_tokens=max_tokens,
+                    **(dict(save_nbest=save_nbest) if save_nbest else {}),
+                    **(dict(ctc_scorer_mode=ctc_scorer_mode) if ctc_scorer_mode != "legacy" else {}),
                     beam_size=beam_size, length_penalty=beam_len_pen, allow_wait=allow_wait,
                     **(dict(tokenizer=tokenizer, ctc_beam_weight=ctc_beam_weight, lexicon=lexicon,
                             bpe_lexicon_penalty=bpe_lexicon_penalty) if ctc_beam_weight or bpe_lexicon_penalty else {}),
@@ -825,7 +830,17 @@ def _decode_group(
                     enc_out, prompt, comm_key, max_tokens, allow_empty_start=True,
                     allow_wait=allow_wait, return_attn_peaks=need_attn,
                 )
-        return res.tokens, res.logprobs, res.ended, res.no_speech_probs, res.attn_peaks_bins, res.attn_valid_mass
+        output = (res.tokens, res.logprobs, res.ended, res.no_speech_probs, res.attn_peaks_bins, res.attn_valid_mass)
+        if not save_nbest:
+            return output
+        if beam_size > 1:
+            return (*output, res.nbest)
+        ranked = []
+        for i, prefix in enumerate(comm_key):
+            tail = res.logprobs[i][len(prefix):]
+            score = (sum(tail) + res.stop_logprobs[i]) / (len(tail) + 1) ** beam_len_pen
+            ranked.append([dict(tokens=res.tokens[i], score=score, stop_token=res.stop_tokens[i])] if res.ended[i] else [])
+        return (*output, ranked)
     with fd.autocast(device), torch.no_grad():
         return greedy_from_encoder(
             model,
@@ -874,7 +889,7 @@ def _can_encode_once_prefix_slice(model, model_kind: str, *, causal_overflow_tri
         and "encode" not in getattr(model, "__dict__", {})
         and not getattr(model, "_forward_hooks", None)
         and not getattr(model, "_forward_pre_hooks", None)
-        and getattr(model, "unet_causal_mode", None) == "frame_ln"
+        and getattr(model, "unet_causal_mode", None) in FRAME_CAUSAL_MODES
         and getattr(model, "lookahead_bins", None) == 0
         and bool(getattr(model, "causal_unet", False))
     )
@@ -1136,6 +1151,8 @@ def evaluate_chunk_size(
     beam_size: int = 1,
     beam_len_pen: float = 0.6,
     ctc_beam_weight: float = 0.0,
+    ctc_scorer_mode: str = "legacy",
+    save_nbest: int = 0,
     bpe_lexicon_penalty: float = 0.0,
     lexicon=None,
     beam_on_final_only: bool = False,
@@ -1145,7 +1162,8 @@ def evaluate_chunk_size(
     dedup_per_trial: bool = True,
     sync_cuda_timing: bool = False,
 ):
-    quantum_ms = 20 if getattr(model, "unet_causal_mode", None) == "frame_ln" else QUANTUM_MS
+    final_nbest = {}
+    quantum_ms = 20 if getattr(model, "unet_causal_mode", None) in FRAME_CAUSAL_MODES else QUANTUM_MS
     if model_kind == "causal" and (chunk_ms <= 0 or chunk_ms % quantum_ms):
         raise ValueError(f"Causal model requires chunk_ms to be a positive multiple of {quantum_ms} ms, got {chunk_ms}")
 
@@ -1307,6 +1325,7 @@ def evaluate_chunk_size(
                 t_dec = time.perf_counter()
                 policy_decoded: dict[str, tuple] = {}
                 active_beam = 1 if beam_on_final_only and not is_final else beam_size
+                decode_options = dict(ctc_scorer_mode=ctc_scorer_mode, save_nbest=save_nbest if is_final else 0)
                 trim_probs = None
                 if causal_overflow_trim and any(trims[tid].first_speech_quantum is None for tid in sub_ids):
                     with fd.autocast(device):
@@ -1336,7 +1355,7 @@ def evaluate_chunk_size(
                         )
                         comm_sel = tuple(c for _, c in missing)
                         vf_sel = [valid_frames_scaled[r] for r in row_sel]
-                        toks, lps, ended, ns, peaks, mass = _decode_group(
+                        decoded = _decode_group(
                             model,
                             model_kind,
                             sub_enc,
@@ -1348,13 +1367,14 @@ def evaluate_chunk_size(
                             need_attn=need_attn_flag,
                             valid_frames_scaled=vf_sel,
                             device=device,
-                            beam_size=active_beam,
+                            beam_size=active_beam, **decode_options,
                             beam_len_pen=beam_len_pen,
                             ctc_beam_weight=ctc_beam_weight,
                             lexicon=lexicon,
                             bpe_lexicon_penalty=bpe_lexicon_penalty,
                             tokenizer=tokenizer,
                         )
+                        toks, lps, ended, ns, peaks, mass = decoded[:6]
                         total_decoder_calls += len(missing)
                         for k, (r, c) in enumerate(missing):
                             trial_decode_cache[(r, c, need_attn_flag)] = (
@@ -1364,6 +1384,7 @@ def evaluate_chunk_size(
                                 ns[k],
                                 None if peaks is None else peaks[k],
                                 None if mass is None else mass[k],
+                                decoded[6][k] if len(decoded) > 6 else None,
                             )
 
                     non_attn_reqs: list[tuple[int, tuple[int, ...]]] = []
@@ -1405,6 +1426,7 @@ def evaluate_chunk_size(
                             [e[3] for e in entries],
                             [e[4] for e in entries] if need_attn else None,
                             [e[5] for e in entries] if need_attn else None,
+                            [e[6] for e in entries],
                         )
                 else:
                     decode_cache: dict[tuple[tuple[tuple[int, ...], ...], bool], tuple] = {}
@@ -1422,7 +1444,7 @@ def evaluate_chunk_size(
                             need_attn=False,
                             valid_frames_scaled=valid_frames_scaled,
                             device=device,
-                            beam_size=active_beam,
+                            beam_size=active_beam, **decode_options,
                             beam_len_pen=beam_len_pen, ctc_beam_weight=ctc_beam_weight, lexicon=lexicon,
                             bpe_lexicon_penalty=bpe_lexicon_penalty, tokenizer=tokenizer,
                         )
@@ -1450,7 +1472,7 @@ def evaluate_chunk_size(
                                 need_attn=need_attn,
                                 valid_frames_scaled=valid_frames_scaled,
                                 device=device,
-                                beam_size=active_beam,
+                                beam_size=active_beam, **decode_options,
                                 beam_len_pen=beam_len_pen, ctc_beam_weight=ctc_beam_weight, lexicon=lexicon,
                                 bpe_lexicon_penalty=bpe_lexicon_penalty, tokenizer=tokenizer,
                             )
@@ -1501,7 +1523,12 @@ def evaluate_chunk_size(
 
                 ns_policy_name = "unconstrained" if "unconstrained" in policy_names else policy_names[0]
                 for pname in policy_names:
-                    toks_b, lps_b, ended_b, ns_b, peaks_b, mass_b = policy_decoded[pname]
+                    toks_b, lps_b, ended_b, ns_b, peaks_b, mass_b = policy_decoded[pname][:6]
+                    if is_final and save_nbest:
+                        for tid, ranked in zip(sub_ids, policy_decoded[pname][6], strict=True):
+                            final_nbest[tid, pname] = [
+                                dict(hyp, text=tokenizer.decode(hyp["tokens"], skip_special_tokens=True)) for hyp in ranked
+                            ]
                     for local_i, (tid, end_bins) in enumerate(zip(sub_ids, ends, strict=True)):
                         t_ms = end_bins * 20
                         spoken = spoken_words_by_time(intervals.get(tid), t_ms)
@@ -1609,6 +1636,10 @@ def evaluate_chunk_size(
                 )
             )
 
+    if save_nbest:
+        for pname, rows in per_policy_rows.items():
+            for row in rows:
+                row["nbest"] = final_nbest[row["trial_id"], pname]
     if record_emission_windows:
         for pname, rows in per_policy_rows.items():
             for row in rows:
@@ -1718,6 +1749,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--overflow-max-enc-bins", type=int, help="Default to the checkpoint neural capacity")
     p.add_argument("--overflow-nsp-thresh", type=float, default=0.95)
     p.add_argument("--overflow-lead-quanta", type=int, default=6)
+    p.add_argument("--ctc-scorer-mode", choices=("legacy", "unnorm"), default="legacy")
+    p.add_argument("--save-nbest", type=int, default=0, help="Write up to K finished final-flush hypotheses per trial and policy")
     p.add_argument("--beam-size", type=int, default=1)
     p.add_argument(
         "--beam-sizes",
@@ -1753,6 +1786,8 @@ def run(args: argparse.Namespace) -> dict:
     if args.onset_no_speech_thresh is not None and args.calibrate_onset_on_train:
         raise ValueError("Specify at most one of --onset-no-speech-thresh and --calibrate-onset-on-train")
 
+    if args.save_nbest < 0:
+        raise ValueError("Expected nonnegative --save-nbest")
     beam_sizes = _parse_beam_sizes(args)
     sync_cuda_timing = bool(getattr(args, "sync_timing", False))
     chunks = [int(x) for x in str(args.chunk_ms).split(",") if x.strip()]
@@ -1765,7 +1800,7 @@ def run(args: argparse.Namespace) -> dict:
         raise ValueError("--all-days requires an all-days checkpoint")
     if all_days and (args.split != "val" or args.allow_test):
         raise ValueError("All-days replay requires --val-only")
-    frame_ln = run_info.get("config", run_info).get("unet_causal_mode") == "frame_ln"
+    frame_ln = run_info.get("config", run_info).get("unet_causal_mode") in FRAME_CAUSAL_MODES
     if args.model_kind == "causal" and not frame_ln and any(c % QUANTUM_MS != 0 for c in chunks):
         raise ValueError(f"--model-kind causal requires --chunk-ms to be multiples of {QUANTUM_MS} ms: {chunks}")
 
@@ -1785,6 +1820,7 @@ def run(args: argparse.Namespace) -> dict:
     policy_names = policies_by_beam[beam_sizes[0]]
     pilots = (
         args.causal_overflow_trim
+        or args.save_nbest or args.ctc_scorer_mode != "legacy"
         or any(b != 1 for b in beam_sizes)
         or args.max_source_positions is not None
         or any(bool(set(pols) & set(PILOT_POLICY_NAMES)) for pols in policies_by_beam.values())
@@ -1795,7 +1831,7 @@ def run(args: argparse.Namespace) -> dict:
         raise ValueError("Pilot evaluation requires causal --val-only from trial start")
     if any(not 0 <= v < math.inf for v in (args.ctc_beam_weight, args.bpe_lexicon_penalty)):
         raise ValueError("Invalid CTC or lexicon weight")
-    if (args.ctc_beam_weight or args.bpe_lexicon_penalty) and min(beam_sizes) < 2:
+    if (args.ctc_beam_weight or args.bpe_lexicon_penalty) and max(beam_sizes) < 2:
         raise ValueError("Hybrid decoding requires --beam-size >= 2")
     if min(beam_sizes) < 1 or not math.isfinite(args.beam_len_pen) or args.beam_len_pen < 0:
         raise ValueError("Invalid beam size or length penalty")
@@ -2030,6 +2066,10 @@ def run(args: argparse.Namespace) -> dict:
                         "ctc_beam_weight", "bpe_lexicon_penalty",
                     )
                 }
+            if b_sz == 1 and "config" in rep and (args.ctc_beam_weight or args.bpe_lexicon_penalty):
+                rep["config"].update(ctc_beam_weight=0., bpe_lexicon_penalty=0.)
+            if args.save_nbest or args.ctc_scorer_mode != "legacy":
+                rep.setdefault("config", {}).update(save_nbest=args.save_nbest, ctc_scorer_mode=args.ctc_scorer_mode)
             if args.max_source_positions is not None:
                 rep["config"].update(
                     max_source_positions=model.max_source_positions,
@@ -2069,8 +2109,9 @@ def run(args: argparse.Namespace) -> dict:
                     overflow_lead_quanta=args.overflow_lead_quanta,
                     beam_size=b_sz,
                     beam_len_pen=args.beam_len_pen,
-                    ctc_beam_weight=args.ctc_beam_weight,
-                    bpe_lexicon_penalty=args.bpe_lexicon_penalty,
+                    ctc_beam_weight=args.ctc_beam_weight if b_sz > 1 else 0.,
+                    ctc_scorer_mode=args.ctc_scorer_mode, save_nbest=args.save_nbest,
+                    bpe_lexicon_penalty=args.bpe_lexicon_penalty if b_sz > 1 else 0.,
                     lexicon=lexicon,
                     beam_on_final_only=args.beam_on_final_only,
                     preencoded=shared_preencoded,

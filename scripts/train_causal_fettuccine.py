@@ -17,7 +17,7 @@ import subprocess
 import sys
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from itertools import islice
 from pathlib import Path
@@ -723,7 +723,7 @@ def conversation_kd(
 INIT_FROM_TEACHER_MODES = ("none", "day_only", "day_ctc", "all")
 
 
-def warm_start_from_teacher(model, path: Path | None, mode: str, out: Path, resume: bool, manifest: dict) -> dict | None:
+def warm_start_from_teacher(model, path: Path | None, mode: str, out: Path, resume: bool, manifest: dict, *, anchors=None, extra_days=()) -> dict | None:
     """Optionally copy compatible day_input, phoneme41 CTC head, and encoder LoRA weights from offline Teacher."""
     if mode == "none" or path is None:
         return None
@@ -734,7 +734,8 @@ def warm_start_from_teacher(model, path: Path | None, mode: str, out: Path, resu
     info = fd.read_run_info(path.parent) if (path.parent / "run.json").is_file() else {}
     if int(checkpoint.get("in_channels", info.get("in_channels", model.in_channels))) != model.in_channels:
         raise ValueError("Teacher and student cache channel counts differ")
-    if resume and (out / "LAST.pt").exists():
+    resuming = resume and (out / "LAST.pt").exists()
+    if resuming and anchors is None:
         return dict(digest=digest, mode=mode, applied=False, copied={})
 
     cw = _import_causal_module()
@@ -750,7 +751,8 @@ def warm_start_from_teacher(model, path: Path | None, mode: str, out: Path, resu
 
     with torch.no_grad():
         # 1. Physical-array 45-day / historical-day alignment maps (day_input.*).
-        s_day_keys = {k for k in s_map if k.startswith("day_input.")}
+        extra_prefixes = tuple(f"day_input.maps.{d}." for d in extra_days)
+        s_day_keys = {k for k in s_map if k.startswith("day_input.") and not k.startswith(extra_prefixes)}
         t_day_keys = {k for k in t_state if k.startswith("day_input.")}
         if s_day_keys:
             if not t_day_keys:
@@ -767,8 +769,14 @@ def warm_start_from_teacher(model, path: Path | None, mode: str, out: Path, resu
                         f"expected {tuple(s_map[k].shape)}, got {tuple(t_state[k].shape)}"
                     )
             for k in sorted(s_day_keys):
-                s_map[k].copy_(t_state[k])
+                if anchors is not None:
+                    anchors[k.removeprefix("day_input.")] = t_state[k].detach().clone()
+                if not resuming:
+                    s_map[k].copy_(t_state[k])
                 day_copied += 1
+
+        if resuming:
+            return dict(digest=digest, mode=mode, applied=False, copied={})
 
         # 2. Adapter-level 41-phoneme CTC head (Teacher aux_ctc.* -> Student phoneme_ctc_head.*).
         if mode in ("day_ctc", "all") and "phoneme_ctc_head.weight" in s_map:
@@ -1009,7 +1017,7 @@ def train_dual_view_batch(
     silence_ctc_weight, teacher=None, kd_hidden_weight=0.0, kd_hidden_lag_bins=16,
     kd_logit_weight=0.0, kd_dec_hidden_weight=0.0, kd_temp=2.0, kd_top_k: int = 0,
     kd_logit_mode: str = "legacy_top_k", kd_trim_teacher_flush: bool = False,
-    flush_pad_bins: int = 0, kd_scale: float = 1.0, ema=None,
+    flush_pad_bins: int = 0, kd_scale: float = 1.0, ema=None, anchors=None, day_anchor_l2=0.,
     label_smoothing=0.0, decoder_batches=None, staged_ctc_batches=None, bucket_denoms: dict | None = None,
     async_metrics: bool = False,
 ):
@@ -1130,9 +1138,14 @@ def train_dual_view_batch(
             selected = [(i, ex) for i, ex in enumerate(chunk) if ex["crop_target"]]
             # A full-view bidirectional state must never be reused for a prefix loss.
             crop_source = enc
-            if bidir and crop_weight and selected:
+            if model.training_lookahead_bins and crop_weight and selected:
+                # Give each crop its own physical endpoint before applying a positive training mask.
+                crop_source = model.encode(
+                    [x[:ex["crop_bins"]] if ex["crop_target"] else x[:1] for x, ex in zip(xs, chunk)],
+                    apply_jitter=False, day_ids=days)
+            elif bidir and crop_weight and selected:
                 max_crop_bins = max(int(ex["crop_bins"]) for _, ex in selected)
-                if model.unet_causal_mode != "frame_ln" and max_crop_bins % model.chunk_bins != 0:
+                if model.unet_causal_mode not in cw.FRAME_CAUSAL_MODES and max_crop_bins % model.chunk_bins != 0:
                     max_crop_bins = ((max_crop_bins + model.chunk_bins - 1) // model.chunk_bins) * model.chunk_bins
                 crop_source = model.encode([x[:max_crop_bins] for x in xs], apply_jitter=False, day_ids=days)
             if crop_weight and selected:
@@ -1313,6 +1326,8 @@ def train_dual_view_batch(
                 + model.aux_phoneme_ctc_weight * phoneme_ctc
                 + inter_weight * inter_ctc
             )
+        if day_anchor_l2 and lo == 0:
+            loss = loss + day_anchor_l2 * day_anchor_penalty(model.day_input, anchors)
         loss.backward()
         values = [full_ce, crop_ce, hidden_kd, logit_kd, ctc, loss]
         if model.aux_phoneme_ctc_weight:
@@ -1435,6 +1450,7 @@ class CausalGroupAdamW(AdamWTwoStage):
         lr_min: float = 1e-5,
         warmup_epochs: int = 0,
         weight_decay: float = 0.1,
+        day_weight_decay: float = -1.,
         fused: bool | None = None,
     ):
         if (
@@ -1453,7 +1469,7 @@ class CausalGroupAdamW(AdamWTwoStage):
         self.lora_peak = float(lr_lora)
         self.day_peak = float(lr_adapter if lr_day is None else lr_day)
         self.freeze_day_stage1 = bool(freeze_day_stage1)
-        self.separate_day = (lr_day is not None) or self.freeze_day_stage1
+        self.separate_day = (lr_day is not None) or self.freeze_day_stage1 or day_weight_decay >= 0
         self.group_warmup = int(warmup_epochs)
 
         raw_model = getattr(model, "_orig_mod", model)
@@ -1492,7 +1508,7 @@ class CausalGroupAdamW(AdamWTwoStage):
         self.day_group_idx: int | None = None
         if day_params:
             self.day_group_idx = len(groups)
-            groups.append(dict(params=day_params, weight_decay=float(weight_decay)))
+            groups.append(dict(params=day_params, weight_decay=float(weight_decay if day_weight_decay < 0 else day_weight_decay)))
         self.day_lr = 0.0
         torch.optim.AdamW.__init__(self, groups, lr=self.adapter_peak, weight_decay=float(weight_decay), fused=use_fused)
         self.model = model
@@ -2366,10 +2382,38 @@ def parse_widths(raw):
     return values
 
 
+def epoch_order(ids, days, alpha, rng):
+    if not alpha:
+        return rng.permutation(ids).tolist()
+    _, which, counts = np.unique(days[ids], return_inverse=True, return_counts=True)
+    log_weights = -alpha * (np.log(counts[which]) - math.log(counts.min()))
+    weights = np.exp(log_weights)
+    return rng.choice(ids, size=len(ids), replace=True, p=weights / weights.sum()).tolist()
+
+
+def parse_curriculum(raw):
+    if not raw:
+        return ()
+    try:
+        stages = [tuple(map(int, stage.split(":"))) for stage in raw.split(",")]
+        if (any(len(stage) != 2 for stage in stages) or stages[0][0] != 0 or stages[-1][1] != 0
+                or any(bins < 0 for _, bins in stages)
+                or any(a >= b or x < y for (a, x), (b, y) in zip(stages, stages[1:]))):
+            raise ValueError
+    except ValueError:
+        raise ValueError("Lookahead curriculum requires increasing epochs from zero and decreasing bins to zero")
+    return tuple(stages)
+
+
+def day_anchor_penalty(day_input, anchors):
+    params = dict(day_input.named_parameters())
+    return sum((params[k] - ref).square().sum() for k, ref in anchors.items()) / sum(v.numel() for v in anchors.values())
+
+
 def parse_lora_targets(raw: str) -> str:
-    if raw not in ("attn", "attn_ffn", "attn_mlp", "attn_cross_kv"):
+    if raw not in ("attn", "attn_ffn", "attn_mlp", "attn_cross_kv", "attn_ffn_cross_all", "attn_cross_all"):
         raise argparse.ArgumentTypeError(
-            f"Expected --lora-targets in ('attn', 'attn_ffn', 'attn_mlp', 'attn_cross_kv'), got {raw!r}"
+            f"Unknown --lora-targets selection {raw!r}"
         )
     return "attn_ffn" if raw == "attn_mlp" else raw
 
@@ -2428,7 +2472,17 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--allow-older-remote-overwrite", action="store_true",
                    help="Allow replacing a newer Drive checkpoint with local progress")
     p.add_argument("--prefix-sink-bins", type=int, default=0)
-    p.add_argument("--unet-causal-mode", choices=("frame", "block", "frame_ln"), default="frame")
+    p.add_argument("--causal-norm-tau-bins", type=float, default=32.)
+    p.add_argument("--causal-input-center-tau-bins", type=float, default=0.)
+    p.add_argument("--unet-max-downsample-levels", type=int, choices=range(5), default=4)
+    p.add_argument("--lora-ffn-rank", type=int)
+    p.add_argument("--day-balanced-sampling", type=float, default=0.)
+    p.add_argument("--day-weight-decay", type=float, default=-1.)
+    p.add_argument("--day-anchor-l2", type=float, default=0.)
+    p.add_argument("--word-warp-range", default="0.80,1.25")
+    p.add_argument("--lookahead-curriculum", default="")
+    p.add_argument("--extra-train-h5", type=Path, help="Wairagkar converter HDF5 file/directory, or packed T15 /train with w_session and w_index")
+    p.add_argument("--unet-causal-mode", choices=("frame", "block", "frame_ln", "frame_ln_stationary", "ema_group_unet"), default="frame")
     p.add_argument("--adapter-widths", type=parse_widths, default=WIDTHS)
     p.add_argument("--dataset-preset", choices=("t15", "t12"))
     p.add_argument("--aux-phoneme-ctc-weight", type=float, default=0.)
@@ -2449,7 +2503,7 @@ def parser() -> argparse.ArgumentParser:
     for name in ("warp-prob", "gain-sd", "crop-prob", "splice-prob"):
         p.add_argument("--word-" + name, type=float, default=0.)
     p.add_argument("--lora-rank", type=int, default=8)
-    p.add_argument("--lora-targets", type=parse_lora_targets, default="attn", metavar="{attn,attn_ffn,attn_mlp,attn_cross_kv}")
+    p.add_argument("--lora-targets", type=parse_lora_targets, default="attn", metavar="{attn,attn_ffn,attn_mlp,attn_cross_kv,attn_cross_all,attn_ffn_cross_all}")
     p.add_argument("--lora-dropout", type=float)
     p.add_argument("--unfreeze-encoder-ln", action="store_true")
     p.add_argument("--ctc-tap", choices=("encoder", "adapter"), default="encoder")
@@ -2552,10 +2606,28 @@ def run(args: argparse.Namespace) -> dict:
         raise ValueError("--inter-ctc-weight > 0 requires --inter-ctc-layer >= 1")
     if args.kd_logit_mode == "top_k_tail" and args.kd_top_k <= 0:
         raise ValueError("--kd-logit-mode top_k_tail requires --kd-top-k > 0")
+    schedule = parse_curriculum(args.lookahead_curriculum)
+    if schedule and (lookahead != 0 or args.unet_causal_mode not in cw.FRAME_CAUSAL_MODES):
+        raise ValueError("Training lookahead requires a frame-causal L=0 evaluation model")
+    if not (0 <= args.day_balanced_sampling < math.inf and 0 <= args.day_anchor_l2 < math.inf
+            and (args.day_weight_decay == -1 or 0 <= args.day_weight_decay < math.inf)):
+        raise ValueError("Invalid day sampling, anchor or decay")
+    if args.day_anchor_l2 and (args.init_from_teacher == "none" or args.day_input_mode == "none"):
+        raise ValueError("Day anchoring requires teacher-initialized day maps")
+    if args.day_weight_decay >= 0 and args.day_input_mode == "none":
+        raise ValueError("Day weight decay requires day maps")
+    from bit_experiments.word_augmentations import parse_warp_range
+    warp_range = parse_warp_range(args.word_warp_range)
+    v3_defaults = dict(day_balanced_sampling=0., day_weight_decay=-1., day_anchor_l2=0.,
+                       lookahead_curriculum="", extra_train_h5=None, word_warp_range="0.80,1.25")
+    v3_settings = {k: str(v) if isinstance(v, Path) else v for k, default in v3_defaults.items()
+                   if (v := getattr(args, k)) != default}
     arch = cw.architecture_options(vars(args))
     word_options = {k: v for k, v in vars(args).items() if k in
                     ("word_warp_prob", "word_gain_sd", "word_crop_prob", "word_splice_prob")}
     use_words = any(word_options.values())
+    if warp_range != (.8, 1.25):
+        word_options["word_warp_range"] = list(warp_range)
     custom_widths = tuple(args.adapter_widths) != WIDTHS
     v2 = {key: getattr(args, key) for key in V2_SETTINGS}
     probs = [args.midpause_aug_prob, args.twoturn_aug_prob, args.long_silence_neg_prob]
@@ -2577,6 +2649,7 @@ def run(args: argparse.Namespace) -> dict:
     pilot = conv or args.init_from_ckpt is not None or arch != cw.ARCHITECTURE_DEFAULTS or v2 != V2_SETTINGS
     pilot = (
         pilot
+        or bool(v3_settings)
         or use_words
         or custom_widths
         or bool(args.label_smoothing)
@@ -2629,7 +2702,8 @@ def run(args: argparse.Namespace) -> dict:
     if (args.kd_hidden_weight or args.kd_logit_weight or args.kd_dec_hidden_weight) and args.teacher_ckpt is None:
         raise ValueError("Distillation weights require --teacher-ckpt")
 
-    with h5py.File(args.cache, "r") as cache:
+    with ExitStack() as files:
+        cache = files.enter_context(h5py.File(args.cache, "r"))
         train = fd.CacheSplit(cache, "train", allow_test=False)
         val = fd.CacheSplit(cache, "val", allow_test=False)
         if args.dataset_preset and train.in_channels != {"t12": 256, "t15": 512}[args.dataset_preset]:
@@ -2659,12 +2733,25 @@ def run(args: argparse.Namespace) -> dict:
         train_ids = train.indices(split["past"])
         val_ids = val.indices(split["past"])
 
+        extra_days = []
+        if args.extra_train_h5:
+            path = args.extra_train_h5
+            paths = sorted((*path.glob("*.hdf5"), *path.glob("*.h5"))) if path.is_dir() else [path]
+            if not paths:
+                raise ValueError("No Wairagkar HDF5 files found")
+            extra_files = [files.enter_context(h5py.File(p, "r")) for p in paths]
+            last_date = None if args.all_days else max(train.dates[d] for d in split["past"])
+            train = fd.ExtraTrainSplit(cache, train, extra_files, latest_date=last_date)
+            extra_days = train.extra_days
+            train_ids.extend(range(len(train.base.days), len(train.days)))
+            v3_settings["extra_train_audit"] = train.audit
+
         runtime_only_keys = (
             "prefetch_batches", "compile", "eval_batch_size", "fused_adamw", "fast_causal_attn",
             "async_rclone_sync", "rclone_sync_every", "save_last_every_epoch",
         )
         ignored_settings = {
-            *cw.V2D_DEFAULTS, *word_options, "label_smoothing", "adapter_widths", "length_bucket_mult", "bucket_token_norm",
+            *v3_defaults, *cw.V2D_DEFAULTS, *word_options, "label_smoothing", "adapter_widths", "length_bucket_mult", "bucket_token_norm",
             "bucket_ctc_norm", "kd_top_k", "kd_dec_hidden_weight", "kd_logit_mode", "kd_trim_teacher_flush",
             "kd_every_n", "lr_lora", "lr_day", "freeze_day_stage1", "lr_min", "weight_decay", "init_from_teacher",
             "conv_recall_floor", "conv_recall_tolerance", "warmup_epochs", "conv_max_wer_regression", "save_eval_snapshots", "resume", "out", "cache", "alignments", "device", "rclone_dest", "rclone_bin", "prefix_eval_max_trials",
@@ -2675,6 +2762,7 @@ def run(args: argparse.Namespace) -> dict:
             for k, v in vars(args).items()
             if k not in ignored_settings
         }
+        settings.update(v3_settings)
         if not args.all_days:
             settings.pop("all_days")
         if args.length_bucket_mult >= 2:
@@ -2744,6 +2832,8 @@ def run(args: argparse.Namespace) -> dict:
             augmentations="causal_fettuccine_table11_no_word",
             versions=dict(torch=torch.__version__, transformers=transformers.__version__),
         )
+        if extra_days:
+            run_info["extra_day_ids"] = extra_days
         if custom_widths:
             run_info["widths"] = list(args.adapter_widths)
         if use_words:
@@ -2822,8 +2912,9 @@ def run(args: argparse.Namespace) -> dict:
             model, tokenizer = cw.load_causal_model(out)
             model.fast_causal_attn = bool(args.fast_causal_attn)
             _verify_kd_d_model(model, teacher, args.kd_hidden_weight, args.kd_dec_hidden_weight)
+            anchors = {} if args.day_anchor_l2 else None
             teacher_warm_info = warm_start_from_teacher(
-                model, args.teacher_ckpt, args.init_from_teacher, out, args.resume, split
+                model, args.teacher_ckpt, args.init_from_teacher, out, args.resume, split, anchors=anchors, extra_days=extra_days
             )
             if teacher_warm_info is not None:
                 t_sha = teacher_warm_info["digest"]
@@ -2846,6 +2937,8 @@ def run(args: argparse.Namespace) -> dict:
             settings["init_from_ckpt_sha256"] = digest
             fd.write_json(out / "run.json", run_info)
         model.to(device)
+        if anchors is not None:
+            anchors = {k: v.to(device) for k, v in anchors.items()}
         opt_fused = None if args.fused_adamw else False
         if use_group_opt:
             optimizer = CausalGroupAdamW(
@@ -2859,6 +2952,7 @@ def run(args: argparse.Namespace) -> dict:
                 lr_min=eff_lr_min,
                 warmup_epochs=warmup,
                 weight_decay=eff_wd,
+                day_weight_decay=args.day_weight_decay,
                 fused=opt_fused,
             )
         else:
@@ -2873,6 +2967,13 @@ def run(args: argparse.Namespace) -> dict:
             if args.dataset_preset == "t12":
                 for group in optimizer.param_groups:
                     group["weight_decay"] = .05
+            if args.day_weight_decay >= 0:
+                # Preserve the legacy shared LR schedule when only the day decay was overridden.
+                day_params = list(model.day_input.parameters())
+                day_ids = {id(p) for p in day_params}
+                group = optimizer.param_groups[0]
+                group["params"] = [p for p in group["params"] if id(p) not in day_ids]
+                optimizer.add_param_group({**group, "params": day_params, "weight_decay": args.day_weight_decay})
         ema = (
             {"decay": args.ema_decay, "weights": {n: p.detach().clone() for n, p in cw.learned_parameters(model)}}
             if args.ema_decay else None
@@ -2886,7 +2987,7 @@ def run(args: argparse.Namespace) -> dict:
         train_spans = {i: token_word_boundaries(tokenizer, train_full_tokens[i]) for i in train_ids}
 
         final_flush_pad_bins = max(0, int(round(args.final_flush_pad_ms / 20.0)))
-        capacity = model.neural_capacity or (args.max_source_positions if args.unet_causal_mode == "frame_ln" else cw.V2_NEURAL_BINS)
+        capacity = model.neural_capacity or (args.max_source_positions if args.unet_causal_mode in cw.FRAME_CAUSAL_MODES else cw.V2_NEURAL_BINS)
         if use_words:
             from bit_experiments import word_augmentations as wa
             pool = wa.SameDaySplicePool(train, train_ids, alignments["train"]) if args.word_splice_prob else None
@@ -2909,7 +3010,7 @@ def run(args: argparse.Namespace) -> dict:
 
         mixture = (ConversationalMixture(train, train_refs, train_full_tokens, train_spans, alignments["train"],
                                          tokenizer, args, source=source if use_words else None,
-                                         past_days=split["past"]) if conv else None)
+                                         past_days=[*split["past"], *extra_days]) if conv else None)
 
         val_kwargs = dict(
             final_flush_pad_bins=final_flush_pad_bins,
@@ -3124,7 +3225,7 @@ def run(args: argparse.Namespace) -> dict:
         def training_batches(epoch):
             # Only this iterator uses the epoch RNG, tokenizer and training cache during updates.
             rng = np.random.default_rng([args.seed, epoch])
-            order = rng.permutation(train_ids).tolist()
+            order = epoch_order(train_ids, getattr(train, "days", None), args.day_balanced_sampling, rng)
             options = dict(capacity=capacity, preonset_cap=args.train_preonset_cap_bins,
                            jitter_max=args.full_jitter_max, rng=rng, flush_bins=final_flush_pad_bins,
                            quantum_bins=args.chunk_bins, prespeech_crop_prob=args.prespeech_crop_prob,
@@ -3196,6 +3297,8 @@ def run(args: argparse.Namespace) -> dict:
             for epoch in range(len(history), args.max_epochs):
                 t_ep = time.perf_counter()
                 torch.manual_seed(args.seed + epoch)
+                if schedule:
+                    model.training_lookahead_bins = next(b for e, b in reversed(schedule) if epoch >= e)
                 lr = optimizer.set_epoch(epoch)
                 raw_batch_stats = []
                 crop_count = silent_count = total_seen = rescaled_count = 0
@@ -3219,7 +3322,7 @@ def run(args: argparse.Namespace) -> dict:
                                 kd_temp=args.kd_temp, kd_top_k=args.kd_top_k, kd_logit_mode=args.kd_logit_mode,
                                 kd_trim_teacher_flush=bool(args.kd_trim_teacher_flush),
                                 flush_pad_bins=final_flush_pad_bins,
-                                kd_scale=step_kd_scale, ema=ema, label_smoothing=args.label_smoothing,
+                                kd_scale=step_kd_scale, ema=ema, anchors=anchors, day_anchor_l2=args.day_anchor_l2, label_smoothing=args.label_smoothing,
                                 decoder_batches=decoder_batches, staged_ctc_batches=staged_ctc,
                                 bucket_denoms=bucket_denoms, async_metrics=True,
                             ))
@@ -3250,6 +3353,8 @@ def run(args: argparse.Namespace) -> dict:
                     silent_crop_frac=silent_count / max(1, total_seen),
                     wall_s=float(time.perf_counter() - t_ep),
                 )
+                if schedule:
+                    record["training_lookahead_bins"] = model.training_lookahead_bins
                 if getattr(optimizer, "has_lora_group", False):
                     record["lr_lora"] = float(optimizer.param_groups[1]["lr"])
                 if getattr(optimizer, "has_day_group", False):

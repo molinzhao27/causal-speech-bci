@@ -59,14 +59,33 @@ class LayerNormANE(nn.Module):
         return normalized * self.weight + self.bias
 
 
+def _folded_weight(source):
+    if isinstance(source, LoRAProjection):
+        return source.base.weight + source.b.weight @ source.a.weight, source.base.bias
+    return source.weight.detach(), source.bias
+
+
+@torch.no_grad()
+def fold_lora_modules(module):
+    """Fold every nested projection in an evaluation model in place, preserving dtype and bias."""
+    if module.training:
+        raise ValueError("Fold LoRA only in evaluation mode")
+    for name, child in list(module.named_children()):
+        if isinstance(child, LoRAProjection):
+            weight, _ = _folded_weight(child)
+            linear = child.base
+            linear.weight.copy_(weight)
+            setattr(module, name, linear)
+        else:
+            fold_lora_modules(child)
+    if hasattr(module, "_invalidate_learned_parameters_cache"):
+        module._invalidate_learned_parameters_cache()
+    return module
+
+
 def _dense(source, bc):
     with torch.no_grad():
-        if isinstance(source, LoRAProjection):
-            # Native CausalLoRAProjection.forward has alpha/r == 1.
-            weight = source.base.weight + source.b.weight @ source.a.weight
-            bias = source.base.bias
-        else:
-            weight, bias = source.weight.detach(), source.bias
+        weight, bias = _folded_weight(source)
         if bc:
             op = nn.Conv2d(weight.shape[1], weight.shape[0], 1, bias=bias is not None)
             weight = weight[:, :, None, None]
@@ -144,6 +163,18 @@ class Frontend(nn.Module):
         self.register_buffer("inverse", groups.flatten().argsort())
         self.nblocks, self.block_size = groups.shape
         adapter = model.adapter
+        self.center_tau = model.causal_input_center_tau_bins
+        self.smooth_align = 64 if self.channels % 64 == 0 else 32
+        self.smooth_frames = 6 + int(bool(self.center_tau))
+        self.smooth_state_shape = (1, self.channels // self.smooth_align, self.smooth_frames, self.smooth_align)
+        self.multiscale = isinstance(adapter, cw.MultiscaleCausalAdapter)
+        if self.multiscale:
+            self.adapter = adapter
+            self.state_shapes = adapter.state_shapes()
+            self.state_sizes = [c * t for c, t in self.state_shapes]
+            self.unet_pad = -sum(self.state_sizes) % 32
+            self.unet_state_shape = (1, (sum(self.state_sizes) + self.unet_pad) // 32, 1, 32)
+            return
         self.down = nn.ModuleList(ConvPair(b, bc) for b in adapter.down)
         self.bottleneck = ConvPair(adapter.bottleneck, bc)
         self.up = nn.ModuleList(_conv(up[1], bc) for up in adapter.up)
@@ -159,8 +190,6 @@ class Frontend(nn.Module):
         self.packed_widths = [c - self.repeat_widths.get(i, 0)//2 for i, c in enumerate(self.halo_channels)]
         self.packed_total = sum(self.packed_widths)
         # ANE MLState IOSurface requires 64-byte (>=32 fp16) stride on the innermost dim.
-        self.smooth_align = 64 if self.channels % 64 == 0 else 32
-        self.smooth_state_shape = (1, self.channels // self.smooth_align, 6, self.smooth_align)
         self.unet_pad = (-self.packed_total) % 32
         stored_unet = self.packed_total + self.unet_pad
         self.unet_align = 64 if stored_unet % 64 == 0 else 32
@@ -172,12 +201,33 @@ class Frontend(nn.Module):
         if smooth_halo is None:
             signal = F.pad(raw, (6, 0))
         else:
-            sh = smooth_halo.transpose(2, 3).reshape(1, self.channels, 1, 6)
+            previous = smooth_halo.transpose(2, 3).reshape(1, self.channels, self.smooth_frames)
+            sh = previous[..., :6].unsqueeze(2)
             signal = torch.cat((sh, raw), dim=3)
         smoothed = F.conv2d(signal, self.smooth, groups=self.channels)
+        smooth_state = signal[..., -6:].squeeze(2)
+        if self.center_tau:
+            prior = previous[..., 6:] if smooth_halo is not None else None
+            seq, mean = cw.center_causal_inputs(_seq(smoothed * valid), self.center_tau, prior)
+            smoothed = _bc(seq)
+            smooth_state = torch.cat((smooth_state, mean), dim=2)
+        next_smooth = smooth_state.reshape(1, self.channels // self.smooth_align,
+                                           self.smooth_align, self.smooth_frames).transpose(2, 3)
         ordered = smoothed.index_select(1, self.order).reshape(self.nblocks, self.block_size, -1)
         h = (blocks @ ordered).reshape_as(smoothed).index_select(1, self.inverse)
         h = (h + bias) * valid
+        if self.multiscale:
+            state = None
+            if unet_halos is not None:
+                flat = unet_halos.reshape(1, -1)[:, :sum(self.state_sizes)]
+                state = tuple(buf.reshape(1, c, t) for buf, (c, t) in
+                              zip(flat.split(self.state_sizes, dim=1), self.state_shapes))
+            neural, updated = self.adapter.run_padded(h.squeeze(2), state)
+            neural = neural.unsqueeze(2) if self.bc else neural.transpose(1, 2)
+            if state is None:
+                return neural
+            packed = torch.cat([buf.reshape(1, -1) for buf in updated], dim=1)
+            return neural, next_smooth, F.pad(packed, (0, self.unet_pad)).reshape(self.unet_state_shape)
         if not self.bc:
             h = h.squeeze(2)
         halos = None
@@ -213,7 +263,6 @@ class Frontend(nn.Module):
             packed = packed.unsqueeze(2)
         if self.unet_pad:
             packed = F.pad(packed, (0, 0, 0, 0, 0, self.unet_pad))
-        next_smooth = signal[..., -6:].reshape(1, self.channels // self.smooth_align, self.smooth_align, 6).transpose(2, 3)
         next_unet = packed.reshape(1, self.unet_state_shape[1], self.unet_align, 2).transpose(2, 3)
         return neural, next_smooth, next_unet
 
@@ -286,10 +335,9 @@ def _push_chunk(cache, chunk):
 class Encoder(nn.Module):
     def __init__(self, model, bc, impl):
         super().__init__()
-        if (model.unet_causal_mode, model.prefix_sink_bins, model.chunk_bins) != ("frame_ln", 4, 16):
+        if model.unet_causal_mode not in cw.FRAME_CAUSAL_MODES or (model.lookahead_bins, model.prefix_sink_bins, model.chunk_bins) != (0, 4, 16):
             raise ValueError("Expected a 16-bin frame_ln encoder with four sinks")
-        if model.mode_embedding is None or model.ctc_tap != "encoder":
-            raise ValueError("Expected dual-mode encoder with an encoder CTC tap")
+        self.adapter_ctc = model.ctc_tap == "adapter"
         enc = model.whisper.model.encoder
         assert_identity_stem(enc)
         self.bc = bc
@@ -300,7 +348,7 @@ class Encoder(nn.Module):
                                       _dense(model.ctc_head[1], bc))
         self.register_buffer("embed_positions", enc.embed_positions.weight.detach())
         self.register_buffer("prefix_sink", model.prefix_sink.detach())
-        self.register_buffer("mode_embedding", model.mode_embedding.weight.detach())
+        self.register_buffer("mode_embedding", _mode_weights(model).detach())
         decoder = model.whisper.model.decoder
         self.cross_k = nn.ModuleList(_dense(l.encoder_attn.k_proj, bc) for l in decoder.layers)
         self.cross_v = nn.ModuleList(_dense(l.encoder_attn.v_proj, bc) for l in decoder.layers)
@@ -341,7 +389,7 @@ class Encoder(nn.Module):
         x = F.gelu(F.gelu(neural)) + chunk_pos_embed
         hidden, keys, values = self.stack(x, mask, keys, values)
         ck, cv = self.cross(hidden)
-        logits = self.ctc_head(hidden)
+        logits = self.ctc_head(neural if self.adapter_ctc else hidden)
         blank = (_seq(logits) if self.bc else logits).softmax(-1)[:, :, cw.CTC_BLANK_ID]
         return ck, cv, blank, _seq(hidden) if self.bc else hidden, smooth, halos, keys, values
 
@@ -551,8 +599,9 @@ def build_functions(model, arch_variant, attn_impl, *, pass2_bins=1536, prefill_
     add("causal_step", encoder, enc_states, dict(chunk_spikes=spikes(16), chunk_pos_embed=positions(16),
         valid_mask=torch.ones(1, 1, 1, 16), **common, attn_mask=zeros(1, 1, 16, length)),
         ["chunk_cross_k", "chunk_cross_v", "ctc_blank_prob", "encoder_hidden"], enc_states)
-    add("pass2_bidir", encoder, {}, dict(spikes=spikes(pass2_bins), valid_mask=torch.ones(1, 1, 1, pass2_bins),
-        **common, attn_mask=zeros(1, 1, 1, pass2_bins+4)), ["pass2_cross_k", "pass2_cross_v", "encoder_hidden"])
+    if model.mode_embedding is not None:
+        add("pass2_bidir", encoder, {}, dict(spikes=spikes(pass2_bins), valid_mask=torch.ones(1, 1, 1, pass2_bins),
+            **common, attn_mask=zeros(1, 1, 1, pass2_bins+4)), ["pass2_cross_k", "pass2_cross_v", "encoder_hidden"])
     add("ingest_cross_chunk", None, dec_states, dict(chunk_cross_k=zeros(l, h, 16, d//h),
         chunk_cross_v=zeros(l, h, 16, d//h)), ["beam_cache_probe"], list(dec_states)[:2])
     cross_mask = zeros(1, 1, 1, length)
@@ -653,12 +702,18 @@ def _describe_features(features):
                      "dtype": kinds[f.type.multiArrayType.dataType]} for f in features}
 
 
+def _mode_weights(model):
+    if model.mode_embedding is not None:
+        return model.mode_embedding.weight
+    return model.prefix_sink.new_zeros(2, model.whisper.config.d_model)
+
+
 def position_tables(model):
     """Host-side lookups. Sum encoder position and mode before rounding for Core ML."""
     return {name: weight.detach().cpu().float().numpy() for name, weight in (
         ("enc_embed_positions", model.whisper.model.encoder.embed_positions.weight),
         ("dec_embed_positions", model.whisper.model.decoder.embed_positions.weight),
-        ("mode_embedding", model.mode_embedding.weight))}
+        ("mode_embedding", _mode_weights(model)))}
 
 
 @torch.no_grad()
@@ -678,7 +733,7 @@ def export_bundle(model, directory, tokenizer_meta, provenance, *, arch_variant=
                     quant=quant, functions={}, d_model=cfg.d_model, n_layers=cfg.encoder_layers,
                     n_heads=cfg.encoder_attention_heads, in_channels=model.in_channels, chunk_bins=16,
                     prefix_sink_bins=4, max_source_positions=model.max_source_positions,
-                    neural_capacity=model.max_source_positions-4, pass2_max_bins=pass2_bins,
+                    neural_capacity=model.max_source_positions-4, pass2_max_bins=pass2_bins if "pass2_bidir" in funcs else 0,
                     prefill_len=prefill_len, cache_size=cache_size, vocab_size=cfg.vocab_size,
                     coremltools_version=ct.__version__, deployment_target="iOS18",
                     sink_seed_precision="merged PyTorch float32 rounded to float16",
@@ -927,6 +982,8 @@ class CoreMLV2dRuntime:
                     encoder_hidden=result["encoder_hidden"][:, :len(chunk)])
 
     def pass2_bidir(self, spikes):
+        if "pass2_bidir" not in self.manifest["functions"]:
+            raise ValueError("Bidirectional revision requires a dual-mask checkpoint")
         width = self.manifest["pass2_max_bins"]
         data, valid = self._spikes(spikes, width)
         length = len(spikes) + self.manifest["prefix_sink_bins"]

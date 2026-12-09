@@ -45,6 +45,7 @@ CTC_VOCAB_SIZE = 28
 WHISPER_WAIT_ID = 50361
 VALID_LOOKAHEAD_BINS = (0, 16, 32, 64, None)
 V2_NEURAL_BINS = 1488
+FRAME_CAUSAL_MODES = ("frame_ln", "frame_ln_stationary", "ema_group_unet")
 ARCHITECTURE_DEFAULTS = {
     "prefix_sink_bins": 0,
     "unet_causal_mode": "frame",
@@ -56,6 +57,10 @@ ARCHITECTURE_DEFAULTS = {
 }
 # Omit disabled additions from legacy manifests so exact resume checks still match.
 V2D_DEFAULTS = {
+    "causal_norm_tau_bins": 32.0,
+    "causal_input_center_tau_bins": 0.0,
+    "unet_max_downsample_levels": 4,
+    "lora_ffn_rank": None,
     "aux_phoneme_ctc_weight": 0.0,
     "dual_mask_bidir_prob": 0.0,
     "day_input_mode": "none",
@@ -189,13 +194,18 @@ def _ctc_prefix_and_full_logprobs(
 class PrefixBeamScorer:
     """Character CTC forward scores on a single arrived neural prefix."""
 
-    def __init__(self, tokenizer, log_probs, ctc_weight, lexicon, lexicon_penalty):
+    def __init__(self, tokenizer, log_probs, ctc_weight, lexicon, lexicon_penalty, mode="legacy"):
         self.tokenizer = tokenizer
         self.ctc_weight = ctc_weight
         self.lexicon = lexicon
         self.lexicon_penalty = lexicon_penalty
         self.frames = None
-        if ctc_weight:
+        if mode not in ("legacy", "unnorm"):
+            raise ValueError("Unknown CTC prefix scorer mode")
+        self.mode = mode
+        if ctc_weight and mode == "unnorm":
+            self.frames = log_probs.float().clamp_min(-30.)
+        elif ctc_weight:
             # A high-blank run still separates repeated letters. Represent each
             # run by one forced blank and keep all other frame distributions.
             high_blank = log_probs[:, CTC_BLANK_ID] > math.log(.99)
@@ -216,11 +226,11 @@ class PrefixBeamScorer:
                 targets = [encode_ctc_text(" ".join(w)) for w in words]
                 prefix_lps, full_lps = _ctc_prefix_and_full_logprobs(self.frames, targets)
                 partial_bonuses = [
-                    float(self.ctc_weight) * plp / max(1, len(t))
+                    float(self.ctc_weight) * plp / (max(1, len(t)) if self.mode == "legacy" else 1)
                     for plp, t in zip(prefix_lps, targets, strict=True)
                 ]
                 complete_bonuses = [
-                    float(self.ctc_weight) * flp / max(1, len(t))
+                    float(self.ctc_weight) * flp / (max(1, len(t)) if self.mode == "legacy" else 1)
                     for flp, t in zip(full_lps, targets, strict=True)
                 ]
             for path, ws, p_bonus, c_bonus in zip(missing, words, partial_bonuses, complete_bonuses, strict=True):
@@ -535,6 +545,63 @@ class FrameLayerNorm(nn.LayerNorm):
         return super().forward(x.transpose(1, 2)).transpose(1, 2)
 
 
+def _ema_prefix(samples, prior, alpha):
+    """Inclusive first-order IIR. Retain the same operation order across chunk boundaries."""
+    weighted = samples * alpha
+    decay = 1.0 - alpha
+    values = []
+    for sample in weighted.unbind(-1):
+        prior = sample + decay * prior
+        values.append(prior)
+    return torch.stack(values, -1)
+
+
+def center_causal_inputs(raw, tau_bins, prior=None):
+    # raw is [B,T,C]. Subtract the previous mean before incorporating this bin.
+    samples = raw.transpose(1, 2)
+    if samples.dtype in (torch.float16, torch.bfloat16):
+        samples = samples.float()
+    if prior is None:
+        prior = torch.zeros_like(samples[..., :1])
+    means = _ema_prefix(samples, prior.squeeze(-1), -math.expm1(-1.0 / tau_bins))
+    centered = samples - torch.cat((prior, means[..., :-1]), dim=-1)
+    return centered.transpose(1, 2).to(raw.dtype), means[..., -1:]
+
+
+class CausalGroupEMANorm(nn.Module):
+    """EMA of the first two group moments, with unit prior mass at N(0,1)."""
+
+    def __init__(self, num_groups, num_channels, tau_bins=32.0, eps=1e-5):
+        super().__init__()
+        if num_groups < 1 or num_channels < 1 or num_channels % num_groups:
+            raise ValueError("Groups must evenly divide the channels")
+        if not 0 < tau_bins < math.inf or not 0 < eps < math.inf:
+            raise ValueError("Expected positive finite EMA time constant and epsilon")
+        self.num_groups = num_groups
+        self.alpha = -math.expm1(-1.0 / tau_bins)
+        self.eps = eps
+        self.weight = nn.Parameter(torch.ones(num_channels))
+        self.bias = nn.Parameter(torch.zeros(num_channels))
+
+    def forward_state(self, x, state=None):
+        grouped = x.reshape(x.shape[0], self.num_groups, -1, x.shape[-1])
+        if grouped.dtype in (torch.float16, torch.bfloat16):
+            grouped = grouped.float()
+        # Store E[x²] minus one so a zero-initialized mobile state has unit variance.
+        observations = torch.cat((grouped.mean(2), grouped.square().mean(2) - 1), dim=1)
+        if state is None:
+            state = torch.zeros_like(observations[..., :1])
+        moments = _ema_prefix(observations, state.squeeze(-1), self.alpha)
+        mean, second_delta = moments.chunk(2, dim=1)
+        var = F.relu(1.0 + second_delta - mean.square())
+        normalized = (grouped - mean.unsqueeze(2)) * torch.rsqrt(var + self.eps).unsqueeze(2)
+        out = normalized.reshape_as(x) * self.weight[:, None] + self.bias[:, None]
+        return out.to(x.dtype), moments[..., -1:]
+
+    def forward(self, x):
+        return self.forward_state(x)[0]
+
+
 def _causal_conv_pair(
     inputs: int, width: int, dropout: float, *, causal: bool = True, block_bins: int | None = None, frame_ln: bool = False
 ) -> nn.Sequential:
@@ -631,6 +698,101 @@ class CausalNeuralAdapter(nn.Module):
         return out
 
 
+class MultiscaleCausalAdapter(CausalNeuralAdapter):
+    """Stationary or learned-stride U-Net with identical batch and streaming operators."""
+
+    def __init__(self, d_model, widths, in_channels, *, mode, tau_bins, max_levels):
+        nn.Module.__init__(self)
+        stationary = mode == "frame_ln_stationary"
+        levels = 0 if stationary else min(len(widths), max_levels)
+        self.quantum = 2 ** levels
+        self.causal = True
+
+        def block(inputs, width, dilations, dropout, scale):
+            # tau is specified in 20-ms input bins at every resolution.
+            tau_at_scale = tau_bins / (2 ** min(scale, levels))
+            layers = []
+            for dilation in dilations:
+                norm = (FrameLayerNorm(width) if stationary else
+                        CausalGroupEMANorm(math.gcd(16, width), width, tau_at_scale))
+                layers.extend((CausalConv1d(inputs, width, 3, dilation=dilation),
+                               norm, nn.GELU(), nn.Dropout(dropout)))
+                inputs = width
+            return nn.Sequential(*layers)
+
+        self.down = nn.ModuleList()
+        self.reduce = nn.ModuleList()
+        self.up = nn.ModuleList()
+        self.refine = nn.ModuleList()
+        channels = in_channels
+        for i, width in enumerate(widths):
+            dilation = 2 ** i if stationary else 1
+            self.down.append(block(channels, width, [dilation] * 2, .1, i))
+            reducer = nn.Sequential()
+            if i < levels:
+                filt = CausalConv1d(width, width, 3, groups=width, stride=2, bias=False)
+                point = nn.Conv1d(width, width, 1, bias=False)
+                with torch.no_grad():
+                    filt.weight.copy_(filt.weight.new_tensor([.25, .5, .25]))
+                    nn.init.dirac_(point.weight)
+                reducer.extend([filt, point])
+            self.reduce.append(reducer)
+            channels = width
+        dilations = [2 ** len(widths)] * 2 if stationary else [1, 2, 4]
+        self.bottleneck = block(channels, 2 * channels, dilations, .25, levels)
+        channels *= 2
+        for i in reversed(range(len(widths))):
+            width = widths[i]
+            proj = nn.Conv1d(channels, width, 1)
+            self.up.append(nn.Sequential(nn.Upsample(scale_factor=2, mode="nearest"), proj) if i < levels else proj)
+            self.refine.append(block(2 * width, width, [2 ** i if stationary else 1] * 2, .1, i))
+            channels = width
+        self.project = nn.Conv1d(channels, d_model, 1)
+
+    def state_shapes(self):
+        shapes = []
+        stages = [stage for pair in zip(self.down, self.reduce) for stage in pair]
+        for stage in (*stages, self.bottleneck, *self.refine):
+            for layer in stage:
+                if isinstance(layer, CausalConv1d):
+                    shapes.append((layer.in_channels, layer._left_pad))
+                elif isinstance(layer, CausalGroupEMANorm):
+                    shapes.append((2 * layer.num_groups, 1))
+        return shapes
+
+    def run_padded(self, h, state=None):
+        updated = []
+
+        def stage_forward(stage, x):
+            if state is None:
+                return stage(x)
+            for layer in stage:
+                if isinstance(layer, CausalConv1d):
+                    signal = torch.cat((state[len(updated)].to(x), x), dim=-1)
+                    updated.append(signal[..., -layer._left_pad:].contiguous())
+                    x = F.conv1d(signal, layer.weight, layer.bias, stride=layer.stride,
+                                 dilation=layer.dilation, groups=layer.groups)
+                elif isinstance(layer, CausalGroupEMANorm):
+                    x, moments = layer.forward_state(x, state[len(updated)])
+                    updated.append(moments)
+                else:
+                    x = layer(x)
+            return x
+
+        skips = []
+        for down, reduce in zip(self.down, self.reduce):
+            h = stage_forward(down, h)
+            skips.append(h)
+            h = stage_forward(reduce, h)
+        h = stage_forward(self.bottleneck, h)
+        for up, refine, skip in zip(self.up, self.refine, reversed(skips)):
+            h = stage_forward(refine, torch.cat((skip, up(h)), dim=1))
+        return self.project(h), tuple(updated)
+
+    def _forward_padded(self, h):
+        return self.run_padded(h)[0]
+
+
 @dataclass
 class IncrementalEncoderState:
     smooth_halo: torch.Tensor
@@ -663,6 +825,7 @@ class StreamingDecodeBatch:
     no_speech_probs: list[float]
     attn_peaks_bins: list[list[float]] | None = None
     attn_valid_mass: list[list[float]] | None = None
+    nbest: list[list[dict]] | None = None
 
 
 def _apply_encoder_layerdrop(
@@ -864,6 +1027,34 @@ class CausalLoRAProjection(LoRAProjection):
         self.dropout = nn.Dropout(dropout)
 
 
+class FoldableLoRAProjection(CausalLoRAProjection):
+    """Evaluate new target sets with the same single-rounding operator as export."""
+
+    def train(self, mode=True):
+        if mode:
+            self.__dict__.pop("_fold_cache", None)
+        return super().train(mode)
+
+    def forward(self, x):
+        if self.training:
+            return super().forward(x)
+        base, a, b = self.base.weight, self.a.weight, self.b.weight
+        # Eval checkpoints may change in place during EMA validation or restore.
+        cacheable = (not torch.is_grad_enabled() and not torch.compiler.is_compiling()
+                     and not any(w.is_inference() for w in (base, a, b))
+                     and not torch.is_autocast_enabled(x.device.type))
+        key = None
+        if cacheable:
+            key = (base.device, base.dtype, base._version, a._version, b._version)
+            cache = self.__dict__.get("_fold_cache")
+            if cache is not None and cache[0] == key:
+                return F.linear(x, cache[1], self.base.bias)
+        weight = base + b @ a
+        if cacheable:
+            self.__dict__["_fold_cache"] = (key, weight)
+        return F.linear(x, weight, self.base.bias)
+
+
 class CausalFettuccineWhisper(nn.Module):
     """Block-causal FETTUCCINE-Whisper with frozen WhisperDecoder and aux 28-char CTC head."""
 
@@ -882,6 +1073,10 @@ class CausalFettuccineWhisper(nn.Module):
         causal_unet: bool = True,
         prefix_sink_bins: int = 0,
         unet_causal_mode: str = "frame",
+        causal_norm_tau_bins: float = 32.0,
+        causal_input_center_tau_bins: float = 0.0,
+        unet_max_downsample_levels: int = 4,
+        lora_ffn_rank: int | None = None,
         lora_rank: int = 8,
         lora_targets: str = "attn",
         lora_dropout: float = 0.25,
@@ -910,8 +1105,8 @@ class CausalFettuccineWhisper(nn.Module):
             raise ValueError(f"max_source_positions must be positive, got {max_source_positions}")
         if not 0 <= prefix_sink_bins <= 1500 - V2_NEURAL_BINS:
             raise ValueError("Prefix sinks must fit alongside 1488 neural bins in the 1500-position table")
-        if unet_causal_mode == "frame_ln" and (not causal_unet or lookahead_bins != 0):
-            raise ValueError("frame_ln requires causal convolutions and zero streaming lookahead")
+        if unet_causal_mode in FRAME_CAUSAL_MODES and (not causal_unet or lookahead_bins != 0):
+            raise ValueError(f"{unet_causal_mode} requires causal convolutions and zero streaming lookahead")
         if (not 0 <= dual_mask_bidir_prob <= 1 or not 0 <= aux_phoneme_ctc_weight < math.inf
                 or not 0 <= day_identity_dropout <= 1 or dataset_preset not in (None, "t12", "t15")):
             raise ValueError("Invalid dual-mask, phoneme CTC, day dropout or dataset preset")
@@ -924,13 +1119,20 @@ class CausalFettuccineWhisper(nn.Module):
         n_enc_layers = len(backbone.model.encoder.layers)
         if inter_ctc_layer > n_enc_layers:
             raise ValueError(f"inter_ctc_layer={inter_ctc_layer} exceeds encoder layers ({n_enc_layers})")
-        if unet_causal_mode not in ("frame", "block", "frame_ln") or ctc_tap not in ("encoder", "adapter"):
+        if unet_causal_mode not in ("frame", "block", *FRAME_CAUSAL_MODES) or ctc_tap not in ("encoder", "adapter"):
             raise ValueError("Invalid U-Net mode or CTC tap")
         if lora_targets == "attn_mlp":
             lora_targets = "attn_ffn"
-        if lora_rank < 1 or lora_targets not in ("attn", "attn_ffn", "attn_cross_kv") or not 0 <= lora_dropout < 1:
+        if lora_rank < 1 or lora_targets not in ("attn", "attn_ffn", "attn_cross_kv", "attn_cross_all", "attn_ffn_cross_all") or not 0 <= lora_dropout < 1:
             raise ValueError("Invalid encoder LoRA configuration")
 
+        if not (0 < causal_norm_tau_bins < math.inf and 0 <= causal_input_center_tau_bins < math.inf
+                and 0 <= unet_max_downsample_levels <= 4):
+            raise ValueError("Invalid causal normalization or downsampling configuration")
+        if lora_ffn_rank is not None and lora_ffn_rank < 1:
+            raise ValueError("Expected positive FFN rank")
+        self.causal_input_center_tau_bins = causal_input_center_tau_bins
+        self.training_lookahead_bins = 0
         self.in_channels = int(in_channels)
         self.widths = tuple(widths)
         self.chunk_bins = int(chunk_bins)
@@ -986,30 +1188,37 @@ class CausalFettuccineWhisper(nn.Module):
         self._extend_encoder_positions(self.max_source_positions)
 
         # Wrap encoder self-attention projections (and optional cross-attn K/V) with LoRA.
+        projection = FoldableLoRAProjection if lora_targets.endswith("_all") else CausalLoRAProjection
         for layer in encoder.layers:
             for name in ("q_proj", "k_proj", "v_proj", "out_proj"):
-                setattr(layer.self_attn, name, CausalLoRAProjection(getattr(layer.self_attn, name), lora_rank, lora_dropout))
-            if lora_targets == "attn_ffn":
+                setattr(layer.self_attn, name, projection(getattr(layer.self_attn, name), lora_rank, lora_dropout))
+            if lora_targets in ("attn_ffn", "attn_ffn_cross_all"):
                 for name in ("fc1", "fc2"):
-                    setattr(layer, name, CausalLoRAProjection(getattr(layer, name), lora_rank, lora_dropout))
-        if lora_targets == "attn_cross_kv":
+                    setattr(layer, name, projection(getattr(layer, name), lora_ffn_rank or lora_rank, lora_dropout))
+        if "cross" in lora_targets:
+            names = ("k_proj", "v_proj") if lora_targets == "attn_cross_kv" else ("q_proj", "k_proj", "v_proj", "out_proj")
             for layer in self.whisper.model.decoder.layers:
-                for name in ("k_proj", "v_proj"):
+                for name in names:
                     setattr(
                         layer.encoder_attn,
                         name,
-                        CausalLoRAProjection(getattr(layer.encoder_attn, name), lora_rank, lora_dropout),
+                        projection(getattr(layer.encoder_attn, name), lora_rank, lora_dropout),
                     )
 
         self._enc_layer_has_head_mask = bool(encoder.layers) and (
             "layer_head_mask" in inspect.signature(encoder.layers[0].forward).parameters
         )
 
-        self.adapter = CausalNeuralAdapter(
-            d_model, self.widths, self.in_channels, causal=self.causal_unet,
-            block_bins=chunk_bins if unet_causal_mode == "block" else None,
-            frame_ln=unet_causal_mode == "frame_ln",
-        )
+        if unet_causal_mode in ("frame_ln_stationary", "ema_group_unet"):
+            self.adapter = MultiscaleCausalAdapter(
+                d_model, self.widths, self.in_channels, mode=unet_causal_mode,
+                tau_bins=causal_norm_tau_bins, max_levels=unet_max_downsample_levels)
+        else:
+            self.adapter = CausalNeuralAdapter(
+                d_model, self.widths, self.in_channels, causal=self.causal_unet,
+                block_bins=chunk_bins if unet_causal_mode == "block" else None,
+                frame_ln=unet_causal_mode == "frame_ln",
+            )
         if prefix_sink_bins:
             self.prefix_sink = nn.Parameter(torch.empty(1, prefix_sink_bins, d_model))
             nn.init.normal_(self.prefix_sink, std=backbone.config.init_std)
@@ -1193,7 +1402,7 @@ class CausalFettuccineWhisper(nn.Module):
         else:
             sink = self.prefix_sink_bins
             max_k = (((q_idx - sink) // self.chunk_bins) + 1) * self.chunk_bins + sink + int(la)
-            if self.unet_causal_mode == "frame_ln":
+            if self.unet_causal_mode in FRAME_CAUSAL_MODES:
                 max_k = q_idx + 1 + int(la)
             max_k = torch.where(q_idx < sink, sink, max_k)
             allow = valid_q & valid_k & (k_idx < max_k)[None, :, :]
@@ -1276,7 +1485,7 @@ class CausalFettuccineWhisper(nn.Module):
             if x.ndim != 2 or x.shape[1] != self.in_channels or not len(x):
                 layout = "T15 bins by 512" if self.in_channels == 512 else f"bins by {self.in_channels}"
                 raise ValueError(f"Expected nonempty {layout}, got {tuple(x.shape)}")
-            if strict_quantum and self.unet_causal_mode != "frame_ln" and (
+            if strict_quantum and self.unet_causal_mode not in FRAME_CAUSAL_MODES and (
                 len(x) % QUANTUM_BINS != 0
                 or len(x) % self.adapter.quantum != 0
                 or len(x) % self.chunk_bins != 0
@@ -1294,7 +1503,7 @@ class CausalFettuccineWhisper(nn.Module):
         if (len(trials) == 1 and not self.training and not bidirectional and self.lookahead_bins == 0
                 and self.causal_unet and self.chunk_bins % self.adapter.quantum == 0
                 and len(trials[0]) <= (self.neural_capacity or self.max_source_positions)
-                and (self.unet_causal_mode == "frame_ln" or (self.prefix_sink_bins and self.max_source_positions > 1500))):
+                and (self.unet_causal_mode in FRAME_CAUSAL_MODES or (self.prefix_sink_bins and self.max_source_positions > 1500))):
             return self._encode_chunks(trials[0], day_ids[0] if day_ids is not None else None)
         device = trials[0].device
         trial_lens = [len(x) for x in trials]
@@ -1303,7 +1512,7 @@ class CausalFettuccineWhisper(nn.Module):
         t_enc = observed_bins
 
         raw = nn.utils.rnn.pad_sequence(trials, batch_first=True, padding_value=-100.0)
-        if raw.dtype == torch.float64 and self.lookahead_bins == 0 and self._v2_numerics and self.unet_causal_mode != "frame_ln":
+        if raw.dtype == torch.float64 and self.lookahead_bins == 0 and self._v2_numerics and self.unet_causal_mode not in FRAME_CAUSAL_MODES:
             # Hold kernel and reduction dimensions constant for exact double-precision
             # prefix comparisons. The mask still exposes only the arrived causal blocks.
             t_enc = max(t_enc, self.neural_capacity or min(self.max_source_positions, V2_NEURAL_BINS))
@@ -1321,6 +1530,8 @@ class CausalFettuccineWhisper(nn.Module):
             raw = self.augment(raw, apply_jitter=apply_jitter, jitter_mask=jitter_mask).masked_fill(pad, 0.0)
         if self.condition != "closed_form_shift_scale":
             raw = self.pre_adapter(raw).masked_fill(pad, 0.0)
+        if self.causal_input_center_tau_bins:
+            raw = center_causal_inputs(raw, self.causal_input_center_tau_bins)[0].masked_fill(pad, 0.)
         if self.day_input is not None and day_ids is not None:
             raw = self.day_input(raw, day_ids).masked_fill(pad, 0.0)
         if zero_mask is not None:
@@ -1355,9 +1566,11 @@ class CausalFettuccineWhisper(nn.Module):
             x = x + self.mode_embedding.weight[int(bidirectional)]
         x = F.dropout(x, p=encoder.dropout, training=encoder.training)
 
+        curriculum = self.training_lookahead_bins if self.training and not bidirectional else 0
         use_fast_frame_ln = (
+            not curriculum and
             self.fast_causal_attn
-            and self.unet_causal_mode == "frame_ln"
+            and self.unet_causal_mode in FRAME_CAUSAL_MODES
             and not bidirectional
             and self.lookahead_bins == 0
             and getattr(self.whisper.config, "_attn_implementation", "sdpa") == "sdpa"
@@ -1405,7 +1618,10 @@ class CausalFettuccineWhisper(nn.Module):
             attn_dtype = _effective_attn_dtype(x)
             # For positive finite lookahead_bins, apply lookahead ONLY on the final encoder layer so
             # total end-to-end lookahead is strictly <= lookahead_bins (not n_layers * lookahead_bins).
-            if not bidirectional and self.lookahead_bins is not None and self.lookahead_bins > 0 and len(encoder.layers) > 1:
+            if curriculum:
+                mask = self._build_encoder_self_attn_mask(valid_lengths, t_enc, attn_dtype, lookahead_bins=curriculum)
+                layer_masks = [mask] * len(encoder.layers)
+            elif not bidirectional and self.lookahead_bins is not None and self.lookahead_bins > 0 and len(encoder.layers) > 1:
                 base_mask = self._build_encoder_self_attn_mask(valid_lengths, t_enc, attn_dtype, lookahead_bins=0)
                 final_mask = self._build_encoder_self_attn_mask(
                     valid_lengths, t_enc, attn_dtype, lookahead_bins=self.lookahead_bins
@@ -1498,10 +1714,15 @@ class CausalFettuccineWhisper(nn.Module):
         weight = self.adapter.project.weight
         options = dict(device=device or weight.device, dtype=dtype or weight.dtype)
         halos = []
-        for block in (*self.adapter.down, self.adapter.bottleneck, *self.adapter.refine):
-            for conv in (block[0], block[4]):
-                width = 1 if isinstance(conv, BlockCausalConv1d) else conv._left_pad
-                halos.append(torch.zeros(1, conv.in_channels, width, **options))
+        if isinstance(self.adapter, MultiscaleCausalAdapter):
+            halos = [torch.zeros(1, c, t, **options) for c, t in self.adapter.state_shapes()]
+        else:
+            for block in (*self.adapter.down, self.adapter.bottleneck, *self.adapter.refine):
+                for conv in (block[0], block[4]):
+                    width = 1 if isinstance(conv, BlockCausalConv1d) else conv._left_pad
+                    halos.append(torch.zeros(1, conv.in_channels, width, **options))
+        if self.causal_input_center_tau_bins:
+            halos.append(torch.zeros(1, self.in_channels, 1, **options))
         a = encoder.layers[0].self_attn
         keys = torch.zeros(len(encoder.layers), a.num_heads, sink + capacity, a.head_dim, **options)
         values = torch.zeros_like(keys)
@@ -1527,6 +1748,10 @@ class CausalFettuccineWhisper(nn.Module):
         raw = F.conv1d(signal, kernel, groups=self.in_channels).transpose(1, 2).masked_fill(pad, 0)
         if self.condition != "closed_form_shift_scale":
             raw = self.pre_adapter(raw).masked_fill(pad, 0)
+        if self.causal_input_center_tau_bins:
+            raw, center_state = center_causal_inputs(raw, self.causal_input_center_tau_bins, halos[-1])
+            raw = raw.masked_fill(pad, 0.)
+            halos = halos[:-1]
         if self.day_input is not None and day_id is not None:
             raw = self.day_input(raw, [day_id]).masked_fill(pad, 0)
         updated = []
@@ -1551,15 +1776,20 @@ class CausalFettuccineWhisper(nn.Module):
             return x
 
         h = raw.to(dtype=self.adapter.project.weight.dtype).transpose(1, 2)
-        skips = []
-        for block in self.adapter.down:
-            h = pair(block, h)
-            skips.append(h)
-            h = self.adapter.downsample(h)
-        h = pair(self.adapter.bottleneck, h)
-        for up, refine, skip in zip(self.adapter.up, self.adapter.refine, reversed(skips)):
-            h = pair(refine, torch.cat((skip, up(h)), dim=1))
-        neural = self.adapter.project(h)
+        if isinstance(self.adapter, MultiscaleCausalAdapter):
+            neural, updated = self.adapter.run_padded(h, halos)
+        else:
+            skips = []
+            for block in self.adapter.down:
+                h = pair(block, h)
+                skips.append(h)
+                h = self.adapter.downsample(h)
+            h = pair(self.adapter.bottleneck, h)
+            for up, refine, skip in zip(self.adapter.up, self.adapter.refine, reversed(skips)):
+                h = pair(refine, torch.cat((skip, up(h)), dim=1))
+            neural = self.adapter.project(h)
+        if self.causal_input_center_tau_bins:
+            updated = (*updated, center_state)
         encoder = self.whisper.model.encoder
         x = F.gelu(encoder.conv2(F.gelu(encoder.conv1(neural)))).transpose(1, 2)
         return x, neural.transpose(1, 2), signal[:, :, -smooth_halo.shape[2]:].contiguous(), tuple(updated)
@@ -1570,7 +1800,7 @@ class CausalFettuccineWhisper(nn.Module):
         x, neural, smooth, halos = self._incremental_frontend(padded, smooth, halos, day_id)
         # Always use the same query width in frame mode, including mid-chunk
         # prefixes. Masked padding has no influence and fixes reduction order.
-        width = self.chunk_bins if self.unet_causal_mode == "frame_ln" else n
+        width = self.chunk_bins if self.unet_causal_mode in FRAME_CAUSAL_MODES else n
         pos = self.whisper.model.encoder.embed_positions.weight[write:write + width]
         if len(pos) < width:
             pos = F.pad(pos, (0, 0, 0, width - len(pos)))
@@ -1578,7 +1808,7 @@ class CausalFettuccineWhisper(nn.Module):
         if self.mode_embedding is not None:
             x = x + self.mode_embedding.weight[0]
         mask = None
-        if self.unet_causal_mode == "frame_ln":
+        if self.unet_causal_mode in FRAME_CAUSAL_MODES:
             mask = torch.arange(write + width, device=x.device) <= torch.arange(write, write + width, device=x.device)[:, None]
         if return_inter:
             hidden, k, v, inter_h = self._incremental_transformer(x, keys, values, mask, return_inter=True)
@@ -1635,7 +1865,7 @@ class CausalFettuccineWhisper(nn.Module):
         raw = chunk_16_bins
         if raw.ndim != 3 or raw.shape[0] != 1 or raw.shape[2] != self.in_channels or not 0 < raw.shape[1] <= self.chunk_bins:
             raise ValueError("Expected up to one neural chunk")
-        if self.unet_causal_mode != "frame_ln" and (state.pos_offset % self.chunk_bins or
+        if self.unet_causal_mode not in FRAME_CAUSAL_MODES and (state.pos_offset % self.chunk_bins or
                                                     (raw.shape[1] != self.chunk_bins and not final)):
             raise ValueError("Block attention requires a complete chunk except on final flush")
         if self.prefix_sink_bins + state.pos_offset + raw.shape[1] > state.enc_k_cache.shape[2]:
@@ -2184,6 +2414,8 @@ class CausalFettuccineWhisper(nn.Module):
         max_new_tokens: int,
         *,
         beam_size: int = 2,
+        ctc_scorer_mode: str = "legacy",
+        save_nbest: int = 0,
         length_penalty: float = 0.6,
         tokenizer=None,
         ctc_beam_weight: float = 0.0,
@@ -2199,6 +2431,8 @@ class CausalFettuccineWhisper(nn.Module):
         hidden = encoder_outputs.last_hidden_state
         if len(committed_tokens) != hidden.size(0) or not prefix_tokens:
             raise ValueError("Beam search requires a prompt and one committed prefix per encoder row")
+        if save_nbest < 0 or ctc_scorer_mode not in ("legacy", "unnorm"):
+            raise ValueError("Invalid N-best size or CTC scorer mode")
         if beam_size < 1 or max_new_tokens < 0 or not math.isfinite(length_penalty) or length_penalty < 0:
             raise ValueError("Invalid beam size, generation length, or length penalty")
         cfg = self.whisper.config
@@ -2226,9 +2460,10 @@ class CausalFettuccineWhisper(nn.Module):
                 probs, lengths = self.ctc_log_probs(encoder_outputs)
             for row in range(hidden.size(0)):
                 frames = probs[row, :int(lengths[row])] if ctc_beam_weight else None
-                scorers.append(PrefixBeamScorer(tokenizer, frames, ctc_beam_weight, lexicon, bpe_lexicon_penalty))
+                scorers.append(PrefixBeamScorer(tokenizer, frames, ctc_beam_weight, lexicon, bpe_lexicon_penalty, ctc_scorer_mode))
         ns = [0.0 for _ in committed_tokens]
         mask = getattr(encoder_outputs, "encoder_attention_mask", None)
+        nbest = [[] for _ in committed_tokens] if save_nbest else None
         paths = [[] for _ in committed_tokens]
         scores = [[] for _ in committed_tokens]
         stops = [default_stop for _ in committed_tokens]
@@ -2248,6 +2483,7 @@ class CausalFettuccineWhisper(nn.Module):
             live = {row: [(0.0, (), (), 0)] for row in rows}
             # Each terminal stores (length-normalized score, path, log-probs, stop, stop log-prob).
             best: dict[int, tuple] = {}
+            finished = {row: [] for row in rows} if save_nbest else {}
             cache = None
             max_penalty = count ** length_penalty
             for step in range(count):
@@ -2287,6 +2523,17 @@ class CausalFettuccineWhisper(nn.Module):
                     for stop, stop_lp in zip(permitted_stops, stop_lps, strict=True):
                         if math.isfinite(stop_lp):
                             candidate = ((acc + stop_lp) / penalty + terminal_bonus, path, lps, stop, stop_lp)
+                            if save_nbest and math.isfinite(candidate[0]):
+                                # EOS and WAIT can finish the same token sequence. Keep its better stop.
+                                ranked = finished[row]
+                                if not ranked or len(ranked) < save_nbest or candidate[0] > ranked[-1][0]:
+                                    duplicate = next((c for c in ranked if c[1] == path), None)
+                                    if duplicate is None or candidate[0] > duplicate[0]:
+                                        if duplicate is not None:
+                                            ranked.remove(duplicate)
+                                        ranked.append(candidate)
+                                        ranked.sort(key=lambda c: c[0], reverse=True)
+                                        del ranked[save_nbest:]
                             if row not in best or candidate[0] > best[row][0]:
                                 best[row] = candidate
                     for prob, tok in zip(values, tokens, strict=True):
@@ -2302,7 +2549,10 @@ class CausalFettuccineWhisper(nn.Module):
                     else:
                         live[row] = sorted(beams, key=lambda b: b[0], reverse=True)[:beam_size]
                 # CTC and partial-word bonuses can improve as a path grows.
-                if not scorers:
+                if not scorers and save_nbest:
+                    live = {row: beams for row, beams in live.items()
+                            if len(finished[row]) < save_nbest or beams[0][0] / max_penalty > finished[row][-1][0]}
+                elif not scorers:
                     live = {row: beams for row, beams in live.items()
                             if row not in best or beams[0][0] / max_penalty > best[row][0]}
                 if step + 1 < count and live and out.past_key_values is not None:
@@ -2316,6 +2566,9 @@ class CausalFettuccineWhisper(nn.Module):
                         cache = tuple(tuple(t.index_select(0, parents) for t in layer) for layer in cache)
 
             for row in rows:
+                if nbest is not None:
+                    nbest[row] = [dict(tokens=[*committed_tokens[row], *path], score=score, stop_token=stop)
+                                  for score, path, _, stop, _ in finished[row]]
                 result = best.get(row, (-math.inf, (), (), None, 0.0))
                 if row in live:
                     remaining = live[row] if scorers else live[row][:1]
@@ -2334,7 +2587,7 @@ class CausalFettuccineWhisper(nn.Module):
         return StreamingDecodeBatch(
             tokens=[list(comm) + path for comm, path in zip(committed_tokens, paths, strict=True)],
             logprobs=[[0.0] * len(comm) + score for comm, score in zip(committed_tokens, scores, strict=True)],
-            stop_tokens=stops, stop_logprobs=stop_scores, ended=ended, waited=waited, no_speech_probs=ns,
+            stop_tokens=stops, stop_logprobs=stop_scores, ended=ended, waited=waited, no_speech_probs=ns, nbest=nbest,
         )
 
     @torch.no_grad()
@@ -2472,7 +2725,8 @@ def load_causal_model(directory: Path, *, max_source_positions: int | None = Non
         wait_token_id=int(info.get("wait_token_id", WHISPER_WAIT_ID)),
         max_source_positions=int(info.get("max_source_positions", 2560) if max_source_positions is None else max_source_positions),
         causal_unet=bool(info.get("causal_unet", True)),
-        day_ids=info.get("manifest", {}).get("past"),
+        day_ids=(info.get("manifest", {}).get("past", []) + info["extra_day_ids"] if info.get("extra_day_ids")
+                 else info.get("manifest", {}).get("past")),
         **architecture_options(config),
     )
     model.dataset = info["dataset"]
