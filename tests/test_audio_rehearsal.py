@@ -191,7 +191,8 @@ def test_manifest_cache_exact_features_duration_and_val_exclusion(tmp_path):
     builder.run(args)
     with h5py.File(out) as f:
         assert f["offsets"].dtype == np.int64 and list(f["offsets"]) == [0, 20]
-        assert f["log_mel"].dtype == np.float16 and f["sentence"].asstr()[:].tolist() == ["Kept sentence"]
+        assert f["log_mel"].dtype == np.float16 and f["sentence"].asstr()[:].tolist() == ["kept sentence"]
+        assert f.attrs["excluded_val_count"] == 1 and len(f.attrs["val_exclude_sha256"]) == 64
         assert f.attrs["sample_rate"] == 16000 and f.attrs["n_mels"] == 80 and f.attrs["source"] == str(manifest)
         assert f.attrs["manifest_sha256"] == hashlib.sha256(manifest.read_bytes()).hexdigest()
         expected = WhisperFeatureExtractor()(signal, sampling_rate=16000, truncation=False,
@@ -217,7 +218,7 @@ def test_librispeech_flac_and_generic_json_array(tmp_path):
     manifest = tmp_path / "m.json"
     manifest.write_text(json.dumps([dict(audio=str(flac), text="A different transcript")]))
     for flag, source, sentence in (("--librispeech", folder.parent.parent, "clean speech"),
-                                   ("--manifest", manifest, "A different transcript")):
+                                   ("--manifest", manifest, "a different transcript")):
         out = tmp_path / (flag + ".h5")
         builder.run(builder.parser().parse_args([flag, str(source), "--out", str(out), "--min-seconds", ".1"]))
         with h5py.File(out) as f:
@@ -293,7 +294,7 @@ def test_rehearsal_accumulation_matches_full_batch_ce_and_ctc(training_case):
 
 @pytest.mark.parametrize("dual_view", [False, True])
 def test_two_epoch_rehearsal_resume_and_cache_lock(training_case, monkeypatch, dual_view):
-    flags = [*training_case, "--audio-rehearsal-cache", "audio.h5", "--audio-rehearsal-prob", ".6",
+    flags = [*training_case, "--ctc-tap", "encoder", "--audio-rehearsal-cache", "audio.h5", "--audio-rehearsal-prob", ".6",
              "--audio-rehearsal-weight", ".5", "--audio-rehearsal-batch-size", "3",
              "--audio-rehearsal-ctc-weight", ".2", "--ema-decay", ".9"]
     if dual_view:
@@ -331,7 +332,7 @@ def test_two_epoch_rehearsal_resume_and_cache_lock(training_case, monkeypatch, d
     assert not hasattr(probe, "audio_stem")
     settings = fd.read_run_info(Path("resume"))["settings"]
     assert {k for k in settings if k.startswith("audio_rehearsal_")} == {
-        "audio_rehearsal_" + name for name in ("cache", "cache_sha256", "prob", "weight", "batch_size",
+        "audio_rehearsal_" + name for name in ("cache_sha256", "prob", "weight", "batch_size",
                                                "causal_stem", "ctc_weight")}
     with h5py.File("audio.h5", "r+") as f:
         f["log_mel"][0, 0] += 1

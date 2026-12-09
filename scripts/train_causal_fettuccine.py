@@ -2654,6 +2654,10 @@ def run(args: argparse.Namespace) -> dict:
             raise ValueError("Audio rehearsal requires a frame-causal U-Net and --lookahead-bins 0")
         if args.extra_train_h5:
             raise ValueError("--extra-train-h5 fingerprints BIT-test features and cannot run with audio rehearsal")
+        if args.audio_rehearsal_prob <= 0:
+            raise ValueError("--audio-rehearsal-cache requires positive --audio-rehearsal-prob")
+        if args.audio_rehearsal_ctc_weight > 0 and args.ctc_tap == "adapter":
+            raise ValueError("Audio rehearsal CTC requires --ctc-tap encoder (adapter tap differs from audio stem)")
     out, device = args.out, torch.device(args.device)
     if args.cache is None:
         cache_name = "t12_b2t24_cache.h5" if args.dataset_preset == "t12" else "t15_b2t25_cache.h5"
@@ -2830,6 +2834,9 @@ def run(args: argparse.Namespace) -> dict:
         }
         if args.audio_rehearsal_cache is None:
             ignored_settings.update(k for k in vars(args) if k.startswith("audio_rehearsal_"))
+        else:
+            # Key run_id on audio_rehearsal_cache_sha256 rather than machine-local file path.
+            ignored_settings.add("audio_rehearsal_cache")
         settings = {
             k: str(v) if isinstance(v, Path) else v
             for k, v in vars(args).items()
