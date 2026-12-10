@@ -347,3 +347,87 @@ def test_rehearsal_rejects_paths_that_access_test_before_opening_any_cache(extra
                                     "--unet-causal-mode", "frame_ln", *extra])
     with pytest.raises(ValueError, match="val-only|fingerprints BIT-test"):
         cli.run(args)
+
+
+def test_rehearsal_t15_matched_augmentations_deterministic_and_bounded(training_case):
+    backbone, tok = make_tiny_whisper(Path("aug_hf"))
+    args = cli.parser().parse_args([
+        *training_case, "--out", "unused",
+        "--audio-rehearsal-stretch-range", "1.4,2.2",
+        "--audio-rehearsal-noise-sd", "0.15",
+        "--audio-rehearsal-pre-pad-max", "40",
+        "--audio-rehearsal-post-pad-max", "30",
+        "--audio-rehearsal-specaug-freq", "12",
+        "--audio-rehearsal-specaug-time", "8",
+    ])
+    with h5py.File("audio.h5", "r") as cache:
+        audio = cli.AudioRehearsal(cache, tok, 0, args)
+        assert audio.has_aug
+        raw = torch.from_numpy(cache["log_mel"][audio.offsets[0]:audio.offsets[1]].T)
+        out1 = audio._augment_mel(raw, np.random.default_rng(7), max_mel_frames=96)
+        out2 = audio._augment_mel(raw, np.random.default_rng(7), max_mel_frames=96)
+        assert torch.equal(out1, out2)
+        assert out1.shape[0] == 80 and out1.shape[1] <= 96 and out1.shape[1] > raw.shape[1]
+        assert not torch.equal(out1[:, :raw.shape[1]], raw.float())
+        # Aggressive stretch + padding must never exceed max_mel_frames cap.
+        capped = audio._augment_mel(raw, np.random.default_rng(9), max_mel_frames=45)
+        assert capped.shape == (80, 45)
+        assert torch.isfinite(capped).all()
+
+
+def test_rehearsal_augmented_two_epoch_resume_and_settings_lock(training_case, monkeypatch):
+    flags = [
+        *training_case, "--ctc-tap", "encoder", "--audio-rehearsal-cache", "audio.h5",
+        "--audio-rehearsal-prob", ".8", "--audio-rehearsal-weight", ".5",
+        "--audio-rehearsal-batch-size", "2", "--audio-rehearsal-ctc-weight", ".1",
+        "--audio-rehearsal-stretch-range", "1.3,2.0",
+        "--audio-rehearsal-noise-sd", "0.12",
+        "--audio-rehearsal-pre-pad-max", "16",
+        "--audio-rehearsal-post-pad-max", "12",
+        "--audio-rehearsal-specaug-freq", "8",
+        "--audio-rehearsal-specaug-time", "6",
+        "--dual-view-crop-weight", ".2", "--stop-token", "nocaptions", "--ema-decay", ".9",
+    ]
+    def run(out, *extra):
+        cli.run(cli.parser().parse_args([*flags, "--out", out, *extra]))
+        return torch.load(Path(out) / "LAST.pt", weights_only=True)
+
+    full = run("aug_full")
+    class Preempted(Exception):
+        pass
+    original = fd.save_checkpoint
+    def stop(path, data):
+        original(path, data)
+        if path.name == "LAST.pt":
+            raise Preempted
+    with monkeypatch.context() as mp:
+        mp.setattr(fd, "save_checkpoint", stop)
+        with pytest.raises(Preempted):
+            run("aug_resume")
+    resumed = run("aug_resume", "--resume")
+    for state in (full, resumed):
+        for rec in state["history"]:
+            rec.pop("wall_s")
+        assert all(r["audio_ce_loss"] > 0 for r in state["history"] if r["audio_steps"])
+    assert_state_equal(full, resumed)
+    settings = fd.read_run_info(Path("aug_resume"))["settings"]
+    assert settings["audio_rehearsal_stretch_range"] == "1.3,2.0"
+    assert settings["audio_rehearsal_noise_sd"] == 0.12
+    assert settings["audio_rehearsal_pre_pad_max"] == 16
+    assert settings["audio_rehearsal_post_pad_max"] == 12
+    assert settings["audio_rehearsal_specaug_freq"] == 8
+    assert settings["audio_rehearsal_specaug_time"] == 6
+
+
+@pytest.mark.parametrize("bad_flag", [
+    ["--audio-rehearsal-stretch-range", "0.0,1.5"],
+    ["--audio-rehearsal-stretch-range", "2.0,1.0"],
+    ["--audio-rehearsal-stretch-range", "bad"],
+    ["--audio-rehearsal-noise-sd", "-0.1"],
+    ["--audio-rehearsal-pre-pad-max", "-1"],
+    ["--audio-rehearsal-specaug-freq", "-2"],
+])
+def test_rehearsal_augmentation_validation(bad_flag):
+    args = cli.parser().parse_args(["--alignments", "missing", "--out", "missing", "--val-only", *bad_flag])
+    with pytest.raises(ValueError, match="audio-rehearsal-stretch-range|augmentation parameter"):
+        cli.run(args)

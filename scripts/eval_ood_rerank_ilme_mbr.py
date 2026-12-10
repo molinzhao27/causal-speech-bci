@@ -539,9 +539,9 @@ def run(args):
     model, tokenizer = cw.load_causal_model(args.checkpoint_dir)
     cw.restore(model, ckpt["model"])
     del ckpt
-    if (not model.causal_unet or model.unet_causal_mode != "frame_ln" or model.lookahead_bins != 0
+    if (not model.causal_unet or model.unet_causal_mode not in cw.FRAME_CAUSAL_MODES or model.lookahead_bins != 0
             or not model.neural_capacity or model.neural_capacity < BG_BINS):
-        raise ValueError("Expected a bounded frame-causal v2g encoder")
+        raise ValueError("Expected a bounded frame-causal SIRLOIN encoder")
     device = torch.device(args.device)
     model.configure("zero_shot", adapt_augment="off")
     model.to(device).eval()

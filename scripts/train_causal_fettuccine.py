@@ -921,6 +921,26 @@ def _teacher_forced_sparse(model, encoder, targets, prompt, *, staged=None, retu
     return valid_logits, valid_labels, labels, ids
 
 
+AUDIO_REHEARSAL_AUG_DEFAULTS = {
+    "audio_rehearsal_stretch_range": "1.0,1.0",
+    "audio_rehearsal_noise_sd": 0.0,
+    "audio_rehearsal_pre_pad_max": 0,
+    "audio_rehearsal_post_pad_max": 0,
+    "audio_rehearsal_specaug_freq": 0,
+    "audio_rehearsal_specaug_time": 0,
+}
+
+
+def parse_audio_stretch_range(spec: str) -> tuple[float, float]:
+    parts = [s.strip() for s in str(spec).split(",")]
+    if len(parts) != 2:
+        raise ValueError(f"Expected 'min,max' for --audio-rehearsal-stretch-range, got {spec!r}")
+    lo, hi = float(parts[0]), float(parts[1])
+    if not (math.isfinite(lo) and math.isfinite(hi) and 0.0 < lo <= hi):
+        raise ValueError(f"Invalid --audio-rehearsal-stretch-range {spec!r}: require 0 < min <= max")
+    return lo, hi
+
+
 class AudioRehearsal:
     """Stream packed mels and accumulate clean-speech gradients on selected neural steps."""
 
@@ -937,6 +957,68 @@ class AudioRehearsal:
             raise ValueError("Invalid packed Whisper mel cache")
         self.targets = [ids + [eos_id] for ids in tokenizer(sentences, add_special_tokens=False).input_ids]
         self.ctc = [encode_ctc_text_compat(text) for text in sentences] if args.audio_rehearsal_ctc_weight else None
+        self.stretch_range = parse_audio_stretch_range(getattr(args, "audio_rehearsal_stretch_range", "1.0,1.0"))
+        self.noise_sd = float(getattr(args, "audio_rehearsal_noise_sd", 0.0))
+        self.pre_pad_max = int(getattr(args, "audio_rehearsal_pre_pad_max", 0))
+        self.post_pad_max = int(getattr(args, "audio_rehearsal_post_pad_max", 0))
+        self.specaug_freq = int(getattr(args, "audio_rehearsal_specaug_freq", 0))
+        self.specaug_time = int(getattr(args, "audio_rehearsal_specaug_time", 0))
+        self.has_aug = (
+            self.stretch_range != (1.0, 1.0)
+            or self.noise_sd > 0.0
+            or self.pre_pad_max > 0
+            or self.post_pad_max > 0
+            or self.specaug_freq > 0
+            or self.specaug_time > 0
+        )
+
+    def _augment_mel(self, mel: torch.Tensor, rng: np.random.Generator, max_mel_frames: int) -> torch.Tensor:
+        """Apply T15-matched time-stretch, silence padding, SpecAugment, and mel noise deterministically."""
+        x = mel.float()
+        lo, hi = self.stretch_range
+        if lo != 1.0 or hi != 1.0:
+            factor = lo if lo == hi else float(rng.uniform(lo, hi))
+            new_t = min(max_mel_frames, max(2, int(round(x.size(1) * factor))))
+            if new_t != x.size(1):
+                x = F.interpolate(x.unsqueeze(0), size=new_t, mode="linear", align_corners=False).squeeze(0)
+        floor = x.amin(dim=1, keepdim=True)
+        speech_len = x.size(1)
+        if self.specaug_freq > 0 or self.specaug_time > 0:
+            x = x.clone()
+            n_mels = x.size(0)
+            if self.specaug_freq > 0:
+                f_lim = min(self.specaug_freq, n_mels)
+                for _ in range(2):
+                    w = int(rng.integers(0, f_lim + 1))
+                    if w > 0:
+                        f0 = int(rng.integers(0, n_mels - w + 1))
+                        x[f0:f0 + w, :] = floor[f0:f0 + w, :]
+            if self.specaug_time > 0 and speech_len > 2:
+                t_lim = min(self.specaug_time, max(1, int(0.15 * speech_len)))
+                for _ in range(2):
+                    w = int(rng.integers(0, t_lim + 1))
+                    if w > 0:
+                        t0 = int(rng.integers(0, speech_len - w + 1))
+                        x[:, t0:t0 + w] = floor
+        if self.pre_pad_max > 0 or self.post_pad_max > 0:
+            avail = max(0, max_mel_frames - x.size(1))
+            pre = int(rng.integers(0, self.pre_pad_max + 1)) if self.pre_pad_max > 0 else 0
+            post = int(rng.integers(0, self.post_pad_max + 1)) if self.post_pad_max > 0 else 0
+            if pre + post > avail:
+                pre = min(pre, avail)
+                post = min(post, max(0, avail - pre))
+            parts = []
+            if pre > 0:
+                parts.append(floor.expand(-1, pre))
+            parts.append(x)
+            if post > 0:
+                parts.append(floor.expand(-1, post))
+            if len(parts) > 1:
+                x = torch.cat(parts, dim=1)
+        if self.noise_sd > 0.0:
+            noise = rng.standard_normal(x.shape, dtype=np.float32) * self.noise_sd
+            x = x + torch.from_numpy(noise)
+        return x
 
     def backward(self, model, prompt, rng, device):
         """Normalize CE over all supervised tokens and CTC over all sampled utterances."""
@@ -944,9 +1026,12 @@ class AudioRehearsal:
         ids = rng.integers(len(self.targets), size=args.audio_rehearsal_batch_size)
         n_tokens = sum(len(self.targets[i]) for i in ids)
         totals = torch.zeros(2, device=device)
+        max_mel_frames = max(2, 2 * (model.whisper.model.encoder.embed_positions.num_embeddings - model.prefix_sink_bins) - 1)
         for start in range(0, len(ids), args.micro_batch_size):
             rows = ids[start:start + args.micro_batch_size]
             mels = [torch.from_numpy(self.frames[self.offsets[i]:self.offsets[i + 1]].T) for i in rows]
+            if self.has_aug:
+                mels = [self._augment_mel(m, rng, max_mel_frames) for m in mels]
             with fd.autocast(device):
                 enc = model.encode_audio_rehearsal(mels, causal_stem=args.audio_rehearsal_causal_stem)
                 logits, labels, _, _ = _teacher_forced_sparse(model, enc, [self.targets[i] for i in rows], prompt)
@@ -2506,6 +2591,18 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--audio-rehearsal-batch-size", type=int, default=16)
     p.add_argument("--audio-rehearsal-ctc-weight", type=float, default=0.)
     p.add_argument("--audio-rehearsal-causal-stem", action=argparse.BooleanOptionalAction, default=True)
+    p.add_argument("--audio-rehearsal-stretch-range", default="1.0,1.0",
+                   help="Mel time-stretch factor range 'min,max' (e.g. '1.3,2.3' to match slower BCI speech)")
+    p.add_argument("--audio-rehearsal-noise-sd", type=float, default=0.0,
+                   help="Additive Gaussian noise SD on log-mel frames during audio rehearsal")
+    p.add_argument("--audio-rehearsal-pre-pad-max", type=int, default=0,
+                   help="Max leading silence-floor padding in 100 Hz mel frames (e.g. 200 = 2.0 s)")
+    p.add_argument("--audio-rehearsal-post-pad-max", type=int, default=0,
+                   help="Max trailing silence-floor padding in 100 Hz mel frames (e.g. 150 = 1.5 s)")
+    p.add_argument("--audio-rehearsal-specaug-freq", type=int, default=0,
+                   help="Max SpecAugment frequency mask width in mel bins (2 masks; 0=off)")
+    p.add_argument("--audio-rehearsal-specaug-time", type=int, default=0,
+                   help="Max SpecAugment time mask width in 100 Hz frames (2 masks capped at 15%%; 0=off)")
     p.add_argument("--micro-batch-size", type=int, default=8)
     p.add_argument("--eval-batch-size", type=int, default=0,
                    help="Validation physical batch size (0 defaults to --micro-batch-size)")
@@ -2645,6 +2742,11 @@ def run(args: argparse.Namespace) -> dict:
     if not (0 <= args.audio_rehearsal_prob <= 1 and args.audio_rehearsal_batch_size > 0
             and 0 <= args.audio_rehearsal_weight < math.inf and 0 <= args.audio_rehearsal_ctc_weight < math.inf):
         raise ValueError("Invalid audio rehearsal probability, batch size or loss weight")
+    parse_audio_stretch_range(args.audio_rehearsal_stretch_range)
+    if (not math.isfinite(args.audio_rehearsal_noise_sd) or args.audio_rehearsal_noise_sd < 0
+            or min(args.audio_rehearsal_pre_pad_max, args.audio_rehearsal_post_pad_max,
+                   args.audio_rehearsal_specaug_freq, args.audio_rehearsal_specaug_time) < 0):
+        raise ValueError("Invalid audio rehearsal augmentation parameter")
     if args.audio_rehearsal_prob and args.audio_rehearsal_cache is None:
         raise ValueError("--audio-rehearsal-prob requires --audio-rehearsal-cache")
     if args.audio_rehearsal_cache is not None:
@@ -2837,6 +2939,9 @@ def run(args: argparse.Namespace) -> dict:
         else:
             # Key run_id on audio_rehearsal_cache_sha256 rather than machine-local file path.
             ignored_settings.add("audio_rehearsal_cache")
+            for k, default in AUDIO_REHEARSAL_AUG_DEFAULTS.items():
+                if getattr(args, k) == default:
+                    ignored_settings.add(k)
         settings = {
             k: str(v) if isinstance(v, Path) else v
             for k, v in vars(args).items()
