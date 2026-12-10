@@ -46,8 +46,8 @@ def read_reference(directory):
         raise ValueError("BEST.pt and run.json differ in config or manifest")
     if bool(ckpt.get("is_architecture_stub")) != bool(info.get("is_architecture_stub")):
         raise ValueError("Architecture stub marker differs between BEST.pt and run.json")
-    if (model.lookahead_bins, model.unet_causal_mode, model.chunk_bins) != (0, "frame_ln", 16):
-        raise ValueError("Expected the zero-lookahead frame_ln v2d architecture")
+    if model.unet_causal_mode not in cw.FRAME_CAUSAL_MODES or (model.lookahead_bins, model.chunk_bins) != (0, 16):
+        raise ValueError("Expected a zero-lookahead frame-causal 16-bin v2d/v3 architecture")
     cw.restore(model, ckpt["model"])
     model.configure("zero_shot", "off")
     return model.float().eval().requires_grad_(False), tok, info, sha

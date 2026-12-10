@@ -410,3 +410,43 @@ def test_compiled_output_only_kd_backward(monkeypatch):
         if isinstance(mod, fw.LoRAProjection):
             assert mod.a.weight.grad is not None and mod.b.weight.grad is not None
             assert mod.b.weight.grad.isfinite().all()
+
+
+def test_frame_ln_stationary_conversational_incremental_and_coreml_bench_guards(tmp_path):
+    from types import SimpleNamespace
+    import bench_coreml_v2d as bench
+    import eval_conversational_streaming as conv_eval
+
+    model = make_model("frame_ln_stationary", lora_targets="attn_ffn_cross_all", lora_rank=2)
+    model.eval()
+    tok = SimpleNamespace(prefix_tokens=list(TINY_PROMPT))
+    args = SimpleNamespace(policy="confla3_075_hyst015")
+    dec = conv_eval.Decoder(model, tok, args, use_incremental=True)
+    raw = torch.randn(32, 128)
+    assert dec._can_incremental_for(raw) is True
+
+    # Verify bench_coreml_v2d.read_reference accepts frame_ln_stationary checkpoints.
+    ckpt_dir = tmp_path / "stat_ckpt"
+    ckpt_dir.mkdir()
+    model.whisper.save_pretrained(ckpt_dir / "backbone")
+    from transformers import WhisperTokenizerFast
+    # Write minimal tokenizer + run.json + BEST.pt matching cw.load_causal_model
+    config = dict(
+        in_channels=128, widths=list(TINY_WIDTHS), lookahead_bins=0, chunk_bins=16,
+        prefix_sink_bins=4, causal_unet=True, unet_causal_mode="frame_ln_stationary",
+        unet_max_downsample_levels=0, ctc_tap="encoder", ctc_weight=0.25,
+        lora_targets="attn_ffn_cross_all", lora_rank=2, lora_ffn_rank=2,
+        day_input_mode="none", max_source_positions=68,
+    )
+    manifest = {"split": "val", "trials": 2}
+    fd.write_json(ckpt_dir / "run.json", {"config": config, "manifest": manifest})
+    fd.save_checkpoint(ckpt_dir / "BEST.pt", {"config": config, "manifest": manifest, "model": cw.learned_state(model)})
+    # Mock load_causal_model to avoid needing tokenizer files on disk for tiny config
+    orig_load = cw.load_causal_model
+    try:
+        cw.load_causal_model = lambda d: (make_model("frame_ln_stationary", lora_targets="attn_ffn_cross_all", lora_rank=2), tok)
+        loaded, loaded_tok, info, sha = bench.read_reference(ckpt_dir)
+        assert loaded.unet_causal_mode == "frame_ln_stationary"
+        assert loaded_tok is tok and info["config"] == config and len(sha) == 64
+    finally:
+        cw.load_causal_model = orig_load

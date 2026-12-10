@@ -144,7 +144,7 @@ class Decoder:
         if not getattr(self, "use_incremental", True):
             return False
         m = self.model
-        if getattr(m, "training", False) or getattr(m, "unet_causal_mode", None) != "frame_ln":
+        if getattr(m, "training", False) or getattr(m, "unet_causal_mode", None) not in cw.FRAME_CAUSAL_MODES:
             return False
         if getattr(m, "lookahead_bins", None) != 0 or not bool(getattr(m, "causal_unet", False)):
             return False
