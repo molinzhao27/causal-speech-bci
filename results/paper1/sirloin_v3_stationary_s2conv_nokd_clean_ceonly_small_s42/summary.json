@@ -1,0 +1,44 @@
+{
+  "model_kind": "causal_fettuccine_whisper",
+  "dataset": "brandman_2024_text",
+  "in_channels": 512,
+  "chunk_bins": 16,
+  "lookahead_bins": 0,
+  "stop_mode": "nocaptions",
+  "word_end_margin_ms": 160.0,
+  "lambda_ctc": 0.25,
+  "alignments_sha256": "d8cfa7fb3b9cae38bfe788c71d8e88403345bd0b9e71b2319ab37b01edda5000",
+  "encoder_positions": 2560,
+  "nominal_frame_hz": 50,
+  "parameters": {
+    "backbone": 241772544,
+    "lora": 5013504,
+    "adapter": 12923040,
+    "ctc_head": 23068
+  },
+  "best_epoch": 5,
+  "val": {
+    "trials": 713,
+    "wer": 0.06010695187165775,
+    "cer": 0.03563149308834893
+  },
+  "val_prefix": {
+    "midpause_5s_wait_rate": 1.0,
+    "midpause_5s_wait_rate_n": 32,
+    "long_silence_wait_rate": 1.0,
+    "long_silence_wait_rate_n": 32,
+    "post_pause_recovery_rate": 0.8947368421052632,
+    "post_pause_recovery_words": 133,
+    "long_silence_fp_rate": 0.0,
+    "conv_score": 1.0,
+    "pre_speech_n": 100,
+    "mid_prefix_n": 100,
+    "pre_speech_hallucination_rate": 0.0,
+    "overgen_chunk_rate": 0.0,
+    "aligned_complete_word_recall": 0.9253246753246753
+  },
+  "epochs": 28,
+  "n_train": 8072,
+  "n_val": 713,
+  "future_days": []
+}
