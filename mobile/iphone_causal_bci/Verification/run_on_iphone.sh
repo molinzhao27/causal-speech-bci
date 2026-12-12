@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
-if [[ $# -lt 4 || $# -gt 7 || $1 != --val-only ]]; then
-  echo "Usage: $0 --val-only EXPORT_DIR CORPUS_DIR LOCAL_REPORT.json [CPU_AND_NE|ALL] [0|1] [greedy,beam3,pass2]" >&2
+if [[ $# -lt 4 || $# -gt 8 || $1 != --val-only ]]; then
+  echo "Usage: $0 --val-only EXPORT_DIR CORPUS_DIR LOCAL_REPORT.json [CPU_AND_NE|ALL] [0|1] [greedy,beam3,beam8,pass2] [steps_per_submission_1_to_8]" >&2
   exit 2
 fi
 export_dir=$(cd "$2" && pwd -P)
@@ -10,9 +10,28 @@ corpus_dir=$(cd "$3" && pwd -P)
 output=$4
 compute=${5:-CPU_AND_NE}
 paced=${6:-0}
-modes=${7:-greedy,beam3,pass2}
-device=00008160-001E2C8108C1400A
-app=org.bitexperiments.CausalBCIBench
+manifest="$export_dir/bundle_manifest.json"
+variant=$(plutil -extract arch_variant raw -o - "$manifest")
+schema=$(plutil -extract schema_version raw -o - "$manifest")
+case "$schema:$variant" in
+  3:metal) default_modes=greedy,beam3; packages=() ;;
+  3:ane_bc1s) default_modes=greedy,beam3,pass2; packages=(CausalV2dEncoder) ;;
+  [12]:*) default_modes=greedy,beam3,pass2; packages=(CausalV2dEncoder WhisperV2dDecoder) ;;
+  *) echo "Unsupported bundle schema or backend" >&2; exit 2 ;;
+esac
+modes=${7:-$default_modes}
+steps=${8:-1}
+step_args=()
+if [[ $steps != 1 ]]; then
+  [[ $schema == 3 && $steps =~ ^[2-8]$ ]] || { echo "Multi-step search requires a Metal decoder and 2-8 steps" >&2; exit 2; }
+  step_args=(--steps-per-submission "$steps")
+fi
+device=${V2D_DEVICE:-00008160-001E2C8108C1400A}
+case ${V2D_REPLAY_ONLY:-0} in
+  0) app=org.bitexperiments.CausalBCIBench ;;
+  1) app=org.bitexperiments.SirloinValidation ;;
+  *) echo "V2D_REPLAY_ONLY must be 0 or 1" >&2; exit 2 ;;
+esac
 container=(--device "$device" --domain-type appDataContainer --domain-identifier "$app")
 
 [[ $compute == CPU_AND_NE || $compute == ALL ]] || { echo "Invalid compute units" >&2; exit 2; }
@@ -26,19 +45,15 @@ case ${V2D_SKIP_PLANS:-0} in
 esac
 seen=,
 for mode in "${selected[@]}"; do
-  case "$mode" in greedy|beam3|pass2) ;; *) echo "Unknown mode: $mode" >&2; exit 2;; esac
+  if [[ $mode == pass2 && $variant == metal || $mode == beam8 && $schema != 3 ]]; then
+    echo "Mode $mode is unavailable for this bundle" >&2
+    exit 2
+  fi
+  case "$mode" in greedy|beam3|pass2|beam8) ;; *) echo "Unknown mode: $mode" >&2; exit 2;; esac
   [[ $seen != *",$mode,"* ]] || { echo "Duplicate mode: $mode" >&2; exit 2; }
   seen+="$mode,"
 done
 
-manifest="$export_dir/bundle_manifest.json"
-corpus="$corpus_dir/iphone_benchmark_bundle.json"
-for file in "$manifest" "$corpus"; do
-  [[ $(plutil -extract split raw -o - "$file") == val ]] || { echo "Expected validation inputs: $file" >&2; exit 2; }
-done
-index=$(plutil -extract val_index_sha256 raw -o - "$manifest")
-[[ -n $index && $index == "$(plutil -extract val_index_sha256 raw -o - "$corpus")" && -d "$corpus_dir/Spikes" ]] ||
-  { echo "Missing validation spikes or mismatched index" >&2; exit 2; }
 [[ ! -e $output ]] || { echo "Choose a new local report path: $output" >&2; exit 2; }
 mkdir -p "$(dirname "$output")"
 work=$(mktemp -d "$(dirname "$output")/.v2d-transfer.XXXXXX")
@@ -47,8 +62,8 @@ trap 'rm -rf "$work"' EXIT
 # Reuse the app's transfer directory between runs. Mirror the explicitly selected files
 # so compiled models or recordings from a previous export cannot override this run.
 payload="$work/Payload"
-mkdir "$payload"
-for name in CausalV2dEncoder WhisperV2dDecoder; do
+"${PYTHON:-python3}" "$(dirname "$0")/stage_validation.py" --val-only "$export_dir" "$corpus_dir" "$payload"
+for name in ${packages[@]+"${packages[@]}"}; do
   if [[ -d "$export_dir/$name.mlmodelc" ]]; then
     cp -R "$export_dir/$name.mlmodelc" "$payload/"
   elif [[ -d "$export_dir/$name.mlpackage" ]]; then
@@ -59,14 +74,12 @@ for name in CausalV2dEncoder WhisperV2dDecoder; do
     exit 2
   fi
 done
-cp "$manifest" "$export_dir"/{sink_states.npz,day_affines.bin,tokenizer_meta.json} "$corpus" "$payload/"
-cp -R "$corpus_dir/Spikes" "$payload/"
 remote_dir=V2dHostReplay
 remote_report="v2d-$(uuidgen).json"
 xcrun devicectl device copy to "${container[@]}" --source "$payload" \
   --destination "Documents/$remote_dir" --remove-existing-content true
 xcrun devicectl device process launch --device "$device" --terminate-existing --json-output "$work/launch.json" \
-  "$app" -- --autorun-v2d "$remote_dir" --val-only --compute "$compute" --paced "$paced" --modes "$modes" --out "$remote_report" ${plan_args[@]+"${plan_args[@]}"}
+  "$app" -- --autorun-v2d "$remote_dir" --val-only --compute "$compute" --paced "$paced" --modes "$modes" --out "$remote_report" ${plan_args[@]+"${plan_args[@]}"} ${step_args[@]+"${step_args[@]}"}
 
 pid=$(plutil -extract result.process.processIdentifier raw -o - "$work/launch.json")
 echo "Waiting for Documents/$remote_report.done (PID $pid)"

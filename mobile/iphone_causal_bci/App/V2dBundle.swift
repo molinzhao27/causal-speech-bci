@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 func v2dJSON<T: Decodable>(_ type: T.Type, _ url: URL) throws -> T {
@@ -20,6 +21,7 @@ struct V2dManifest: Decodable {
   struct Affines: Decodable {
     let dayIds: [Int]
     let dtype: String
+    var channelOrder: [Int]? = nil
   }
   let schemaVersion, dModel, nLayers, nHeads, inChannels, chunkBins, prefixSinkBins: Int
   let maxSourcePositions, neuralCapacity, pass2MaxBins, prefillLen, cacheSize, vocabSize: Int
@@ -27,25 +29,41 @@ struct V2dManifest: Decodable {
   let isArchitectureStub: Bool
   let functions: [String: Function]
   let dayAffines: Affines
-  var fifo: Bool { schemaVersion == 2 }
+  var metal: MetalSpec? = nil
+  var fifo: Bool { schemaVersion >= 2 }
+  var pureMetal: Bool { archVariant == "metal" }
+  var decoderLayers: Int { metal?.nDecLayers ?? nLayers }
   var bc: Bool { archVariant == "ane_bc1s" }
 
   func validate() throws {
     guard !(bc && attnImpl == "sdpa") else {
       throw BenchError("ane_bc1s with sdpa fails hardware causality validation. Use matmul4d.")
     }
-    guard split == "val", [1, 2].contains(schemaVersion),
-      bc || archVariant == "stateful_rank3",
+    guard split == "val", [1, 2, 3].contains(schemaVersion),
+      (schemaVersion == 3) == (metal != nil),
+      bc || archVariant == "stateful_rank3" || (schemaVersion == 3 && pureMetal),
       dModel > 0, dModel <= 2048, nHeads > 0, dModel % nHeads == 0, dModel % 2 == 0,
       nLayers > 0, nLayers <= 32, [128, 256, 512].contains(inChannels),
-      chunkBins == 16, prefixSinkBins == 4, (20...32768).contains(maxSourcePositions),
+      chunkBins == 16, (pureMetal ? (1...16).contains(prefixSinkBins) : prefixSinkBins == 4),
+      (prefixSinkBins + 16...32768).contains(maxSourcePositions),
       neuralCapacity == maxSourcePositions - prefixSinkBins,
-      (16...neuralCapacity).contains(pass2MaxBins), pass2MaxBins % 16 == 0,
+      (pureMetal ? pass2MaxBins == 0 : (16...neuralCapacity).contains(pass2MaxBins)),
+      pass2MaxBins % 16 == 0,
       (1...2048).contains(cacheSize), (1...cacheSize).contains(prefillLen),
       (4...131072).contains(vocabSize), dayAffines.dtype == "<f2",
       Set(dayAffines.dayIds).count == dayAffines.dayIds.count
     else { throw BenchError("Invalid geometry or unsupported stateful validation export") }
 
+    if let metal {
+      try metal.validate(self)
+      if pureMetal {
+        guard functions.isEmpty, attnImpl == "flash" else { throw BenchError("Unexpected Metal ABI") }
+        return
+      }
+      guard bc, attnImpl == "matmul4d", nLayers == decoderLayers else {
+        throw BenchError("Incompatible hybrid encoder")
+      }
+    }
     let encoder = "CausalV2dEncoder.mlpackage"
     let decoder = "WhisperV2dDecoder.mlpackage"
     func tensor(_ s: [Int], _ type: String = "float16") -> Tensor { Tensor(shape: s, dtype: type) }
@@ -63,12 +81,12 @@ struct V2dManifest: Decodable {
       "cross_k_cache": cache, "cross_v_cache": cache, "self_k_cache": selfCache,
       "self_v_cache": selfCache,
     ]
-    let names = [
+    let names = metal != nil ? ["causal_step", "pass2_bidir"] : [
       "causal_step", "pass2_bidir", "ingest_cross_chunk", "prefill", "decode_step_b1",
       "decode_step_b3",
     ]
     guard Set(functions.keys) == Set(names) else {
-      throw BenchError("Expected six named functions")
+      throw BenchError("Unexpected set of Core ML functions")
     }
     for name in names {
       let entry = functions[name]!
@@ -297,5 +315,136 @@ struct V2dTokens: Decodable {
       throw BenchError("Incomplete lexical vocabulary")
     }
     return BPETokenizer(bytes: table, cleanup: cleanup)
+  }
+}
+
+// Schema 3 describes the complete Metal ABI. Validate every extent and every
+// tensor before exposing mapped pages to a shader. No graph names from a pack
+// are passed to makeFunction or interpreted as paths.
+struct MetalSpec: Decodable {
+  struct Tensor: Decodable {
+    let rows, cols, offset, bytes, bits, group: Int
+    let raw: Bool
+    var stride: Int { (cols + 31) / 32 * 32 }
+  }
+  let version, nEncLayers, nDecLayers, ffnDim, decoderFfnDim: Int
+  let quantMode, encoderQuant, unetCausalMode, ctcTap: String
+  let widths: [Int]
+  let ctcClasses, blankId, lookaheadBins, weightBytes: Int
+  let centerTau: Float
+  let weightSha256: String
+  let sidecarSha256: [String:String]
+
+  func verifySidecars(_ directory: URL) throws {
+    for (name,expected) in sidecarSha256 {
+      let bytes = try Data(contentsOf: directory.appendingPathComponent(name), options: .mappedIfSafe)
+      let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+      guard digest == expected else { throw BenchError("Damaged Metal sidecar " + name) }
+    }
+  }
+
+  // TX electrodes and their corresponding SBP channels stay in the same
+  // physical array. T12's superior and inferior 6v arrays wrap at channel 96.
+  static func channelOrder(_ channels: Int) -> [Int] {
+    let half = channels / 2
+    var tx = Array(0..<half)
+    if channels == 256 { tx = Array(32..<96) + Array(0..<32) + Array(96..<128) }
+    var order = [Int]()
+    for i in stride(from: 0, to: half, by: 64) {
+      let group = tx[i..<(i+64)]
+      order.append(contentsOf: group)
+      order.append(contentsOf: group.map { $0 + half })
+    }
+    return order
+  }
+  let tensors: [String: Tensor]
+
+  func validate(_ m: V2dManifest) throws {
+    let invalid = BenchError("Invalid Metal model geometry or weight layout")
+    let d = m.dModel
+    func digest(_ hash: String) -> Bool {
+      hash.utf8.count == 64 && hash.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+    guard let bits = ["fp16":16, "w8":8, "w6":6, "w4":4][quantMode],
+      quantMode == m.quant, version == 1, nEncLayers == m.nLayers, (1...64).contains(nDecLayers),
+      (1...16384).contains(ffnDim), (1...16384).contains(decoderFfnDim),
+      (1...4).contains(widths.count), widths.allSatisfy({ (1...4096).contains($0) }),
+      d / m.nHeads <= 256, d / m.nHeads > 0,
+      (1...4096).contains(ctcClasses), (0..<ctcClasses).contains(blankId),
+      ["frame_ln", "frame_ln_stationary"].contains(unetCausalMode),
+      ["adapter", "encoder"].contains(ctcTap), centerTau.isFinite, centerTau >= 0,
+      lookaheadBins == 0, weightBytes > 0, weightBytes <= Int(UInt32.max), weightBytes % 16384 == 0,
+      2*m.maxSourcePositions*d*max(nEncLayers,nDecLayers) <= Int(UInt32.max)+1,
+      digest(weightSha256), Set(sidecarSha256.keys) == ["day_affines.bin","tokenizer_meta.json","sink_states.npz"],
+      sidecarSha256.values.allSatisfy(digest), !m.dayAffines.dayIds.isEmpty,
+      m.dayAffines.channelOrder == Self.channelOrder(m.inChannels),
+      !m.checkpointSha256.isEmpty, !m.valIndexSha256.isEmpty
+    else { throw invalid }
+    var names = Set<String>()
+    func tensor(_ name: String, _ r: Int, _ c: Int, raw: Bool = false, fp16: Bool = false) throws {
+      guard let t = tensors[name], t.rows == r, t.cols == c, t.raw == raw,
+        t.bits == (raw || fp16 ? 16 : bits), t.offset >= 0, t.offset % 256 == 0,
+        t.group == (t.bits == 16 ? 0 : (t.bits == 8 ? t.stride : 32))
+      else { throw BenchError("Invalid Metal tensor " + name) }
+      let groups = t.group > 0 ? t.stride / t.group : 0
+      let size = raw ? r*c*2 : r*(t.stride*t.bits/8 + 4*groups + 2)
+      guard t.bytes == size, t.offset <= weightBytes - size else { throw invalid }
+      names.insert(name)
+    }
+    func norm(_ name: String, _ width: Int) throws { try tensor(name, 2, width, raw: true) }
+    func layers(_ prefix: String, _ count: Int, _ ff: Int) throws {
+      for i in 0..<count {
+        let k = prefix + "." + String(i) + "."
+        try norm(k+"self_ln", d)
+        try tensor(k+"qkv", 3*d, d)
+        try tensor(k+"out", d, d)
+        if prefix == "dec" {
+          try norm(k+"cross_ln", d)
+          try tensor(k+"cross_q", d, d)
+          try tensor(k+"cross_out", d, d)
+        }
+        try norm(k+"ff_ln", d)
+        try tensor(k+"fc1", ff, d)
+        try tensor(k+"fc2", d, ff)
+      }
+      try norm(prefix+".ln", d)
+    }
+    try tensor("vocab", m.vocabSize, d)
+    try layers("dec", nDecLayers, decoderFfnDim)
+    if m.pureMetal {
+      guard encoderQuant == m.quant else { throw invalid }
+      try layers("enc", nEncLayers, ffnDim)
+      try tensor("cross_kv", 2*d*nDecLayers, d)
+      try tensor("smooth", 1, 7, raw: true)
+      func pair(_ key: String, _ c: Int, _ width: Int) throws {
+        for i in 0..<2 {
+          let name = key+"."+String(i)
+          try tensor(name, width, 3*(i == 0 ? c : width))
+          try norm(name+".ln", width)
+        }
+      }
+      var c = m.inChannels
+      for (i, width) in widths.enumerated() {
+        try pair("down."+String(i), c, width)
+        c = width
+      }
+      try pair("mid", c, c*2)
+      c *= 2
+      for (i, width) in widths.reversed().enumerated() {
+        try tensor("up."+String(i), width, c)
+        try pair("refine."+String(i), 2*width, width)
+        c = width
+      }
+      try tensor("project", d, c)
+      try norm("ctc.ln", d)
+      try tensor("ctc", ctcClasses, d, fp16: true)
+    }
+    guard names.count == tensors.count else { throw invalid }
+    var end = 0
+    for t in tensors.values.sorted(by: { $0.offset < $1.offset }) {
+      guard t.offset == (end + 255) / 256 * 256 else { throw invalid }
+      end = t.offset + t.bytes
+    }
+    guard (end + 16383) / 16384 * 16384 == weightBytes else { throw invalid }
   }
 }

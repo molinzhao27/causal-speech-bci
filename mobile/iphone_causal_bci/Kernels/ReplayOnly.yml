@@ -1,0 +1,15 @@
+# Headless verification build. Keep the actual app's --autorun-v2d route,
+# but use a separate container and load only the explicitly staged pack.
+include:
+  - path: Kernels/project.yml
+    relativePaths: false
+targets:
+  CausalBCIBench:
+    sources:REPLACE:
+      - App
+      - path: Kernels
+        includes: ["*.swift", "*.metal"]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.bitexperiments.SirloinValidation
+        INFOPLIST_KEY_CFBundleDisplayName: SIRLOIN Validation

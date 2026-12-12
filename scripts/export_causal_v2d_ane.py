@@ -17,7 +17,7 @@ from bit_experiments import coreml_ane_v2d as ane
 from bit_experiments import fettuccine_data as fd
 
 
-def load_checkpoint(directory):
+def load_checkpoint(directory, *, metal=False):
     directory = Path(directory)
     path = directory/"BEST.pt" if directory.is_dir() else directory
     directory = path.parent
@@ -31,7 +31,7 @@ def load_checkpoint(directory):
     model.eval().requires_grad_(False)
     cfg = model.whisper.config
     geometry = {512: (6, 8, (512, 256, 128, 64)), 768: (12, 12, (768, 384, 192, 96))}
-    if ((cfg.encoder_layers, cfg.encoder_attention_heads, model.widths) != geometry.get(cfg.d_model)
+    if not metal and ((cfg.encoder_layers, cfg.encoder_attention_heads, model.widths) != geometry.get(cfg.d_model)
             or model.max_source_positions != 2560 or model.in_channels != 512 or model.stop_mode != "nocaptions"
             or model.day_input is None or model.day_input.mode != "shift_scale_ortho"):
         raise ValueError("Expected a 2,560-position T15 Base or Small v2d checkpoint")

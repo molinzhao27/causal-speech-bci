@@ -2,7 +2,9 @@ import CoreML
 import Foundation
 
 enum V2dMode: String, CaseIterable, Codable {
-  case greedy, beam3, pass2
+  case greedy, beam3, pass2, beam8
+
+  var beamWidth: Int { self == .beam8 ? 8 : (self == .beam3 ? 3 : 1) }
 
   func executionMode(bins: Int, pass2MaxBins: Int) -> Self {
     self == .pass2 && bins > min(1500, pass2MaxBins) ? .greedy : self
@@ -14,13 +16,25 @@ struct V2dAutorunOptions {
   let compute: Compute
   let paced, plans: Bool
   let modes: [V2dMode]
+  let stepsPerSubmission: Int
+
+  // The app and CLI share the same runner. Keep the existing view signature
+  // and read the optional launch setting only in headless iOS runs.
+  static func launchSteps(_ arguments: [String]) throws -> Int {
+    guard arguments.contains("--autorun-v2d"), let index = arguments.firstIndex(of:"--steps-per-submission")
+    else { return 1 }
+    guard index + 1 < arguments.count, let steps = Int(arguments[index+1]), (1...8).contains(steps)
+    else { throw BenchError("Expected 1 to 8 decoder steps per submission") }
+    return steps
+  }
 
   init(arguments: [String], documents: URL) throws {
     guard let start = arguments.firstIndex(of: "--autorun-v2d") else {
       throw BenchError("Missing --autorun-v2d")
     }
+    stepsPerSubmission = try Self.launchSteps(arguments)
     var args = arguments.dropFirst(start + 1).makeIterator()
-    let usage = BenchError("Expected --autorun-v2d FOLDER --val-only [--skip-plans] --compute CPU_AND_NE|ALL --paced 0|1 --modes greedy,beam3,pass2 --out FILENAME")
+    let usage = BenchError("Expected --autorun-v2d FOLDER --val-only [--skip-plans] [--steps-per-submission 1..8] --compute CPU_AND_NE|ALL --paced 0|1 --modes greedy,beam3,beam8,pass2 --out FILENAME")
     guard let folder = args.next(), !folder.hasPrefix("--") else { throw usage }
     var options = [String: String]()
     var flags = Set<String>()
@@ -29,7 +43,7 @@ struct V2dAutorunOptions {
         guard flags.insert(key).inserted else { throw usage }
         continue
       }
-      guard ["--compute", "--paced", "--modes", "--out"].contains(key),
+      guard ["--compute", "--paced", "--modes", "--out", "--steps-per-submission"].contains(key),
         options[key] == nil, let value = args.next(), !value.hasPrefix("--")
       else { throw usage }
       options[key] = value
@@ -136,6 +150,13 @@ struct V2dChunkTiming {
   }
 }
 
+struct KernelMeasurements: Encodable {
+  let backend, encoderQuant, weightSha256: String
+  let weightBytes, decoderLayers, stepsPerSubmission, searchSubmissions, autoregressiveSteps: Int
+  let metalAllocatedBytes, selfKvBytes: Int
+  let gpuMs: [String: Percentiles]
+}
+
 struct V2dReport: Encodable {
   let schemaVersion = 1, split = "val"
   let bundleSchemaVersion, dModel, nLayers, nHeads, maxTokens, finalFlushBins: Int
@@ -156,6 +177,8 @@ struct V2dReport: Encodable {
   let modes: [String: V2dSummary]
   let completed: Bool
   let trials: [V2dTrialRow]
+  let kernels: KernelMeasurements?
+  let taskWork: [String: V2dTaskWork.Totals]
 
   enum CodingKeys: String, CodingKey {
     case schemaVersion, split, bundleSchemaVersion, dModel, nLayers, nHeads, maxTokens, finalFlushBins
@@ -163,7 +186,7 @@ struct V2dReport: Encodable {
     case computeUnits, policy, deviceModel, os, pacingMode, liveChunksMeasured
     case chunksOver320ms = "chunks_over_320ms"
     case maxChunkOverrunMs, maxWakeupJitterMs, initialThermalState, maxThermalState, lowPowerMode, batteryLevel
-    case plan, planErrors, latencyMs, runPeakPhysFootprintMb, processPeakPhysFootprintMb, modes, completed, trials
+    case plan, planErrors, latencyMs, runPeakPhysFootprintMb, processPeakPhysFootprintMb, modes, completed, trials, kernels, taskWork
   }
 
   func save(_ url: URL) throws {
@@ -189,8 +212,9 @@ extension CausalStreamingEngine {
   static func runV2d(
     directory: URL, corpusURL: URL, compute: Compute = .ane, policy: V2dPolicy = .confidence,
     modes: [V2dMode] = V2dMode.allCases, maxTokens: Int = 48, plans: Bool = true,
-    paced: Bool = false, destination: URL, progress: @Sendable (String) async -> Void = { _ in }
+    paced: Bool = false, stepsPerSubmission requestedSteps: Int? = nil, destination: URL, progress: @Sendable (String) async -> Void = { _ in }
   ) async throws -> V2dReport {
+    let stepsPerSubmission = try requestedSteps ?? V2dAutorunOptions.launchSteps(ProcessInfo.processInfo.arguments)
     let monitor = await RunMonitor()
     let initial = await Conditions()
     var peak = footprint().current
@@ -198,7 +222,12 @@ extension CausalStreamingEngine {
     let manifest = try v2dJSON(V2dManifest.self, directory.appendingPathComponent("bundle_manifest.json"))
     try manifest.validate()
     try corpus.validate(for: manifest)
-    guard !modes.isEmpty, Set(modes).count == modes.count else {
+    let modes = modes == V2dMode.allCases ? modes.filter {
+      !($0 == .beam8 && manifest.metal == nil || $0 == .pass2 && manifest.pureMetal)
+    } : modes
+    guard !modes.isEmpty, Set(modes).count == modes.count, (1...8).contains(stepsPerSubmission),
+      (manifest.metal != nil || (stepsPerSubmission == 1 && !modes.contains(.beam8))),
+      !(manifest.pureMetal && modes.contains(.pass2)) else {
       throw BenchError("Invalid replay modes")
     }
     let bundle = try V2dCompiledBundle(directory: directory, validatedManifest: manifest)
@@ -235,15 +264,17 @@ extension CausalStreamingEngine {
     let runtime = try autoreleasepool {
       try V2d(bundle: bundle, compute: compute, cleanup: corpus.config.cleanUpTokenizationSpaces)
     }
+    runtime.kernels?.stepsPerSubmission = stepsPerSubmission
     guard maxTokens >= 1, maxTokens <= m.cacheSize - runtime.meta.prefixTokens.count else {
       throw BenchError("Invalid replay token budget")
     }
     // Slots preserve corpus order and caller-specified mode order in partial and complete reports.
     var slots = [V2dTrialRow?](repeating: nil, count: corpus.trials.count * modes.count)
     var chunks = [Double]()
-    var beamChunks = [Double]()
+    var beamChunks = [Double](), wideChunks = [Double]()
     var revisions = [Double]()
     var timing = V2dChunkTiming()
+    var taskWork = [String: V2dTaskWork]()
     func snapshot(_ complete: Bool) async throws -> V2dReport {
       let rows = slots.compactMap { $0 }
       var scores = [String: V2dSummary]()
@@ -259,13 +290,24 @@ extension CausalStreamingEngine {
       }
       let memory = footprint()
       peak = max(peak, memory.current)
+      let stats = runtime.kernels?.metrics
+      let kernels = m.metal.map { spec in
+        KernelMeasurements(backend: m.pureMetal ? "metal" : "coreml_encoder_metal_decoder",
+          encoderQuant: spec.encoderQuant, weightSha256: spec.weightSha256, weightBytes: spec.weightBytes,
+          decoderLayers: spec.nDecLayers, stepsPerSubmission: stepsPerSubmission,
+          searchSubmissions: stats?.submissions ?? 0, autoregressiveSteps: stats?.steps ?? 0,
+          metalAllocatedBytes: runtime.kernels?.allocatedBytes ?? 0,
+          selfKvBytes: runtime.kernels?.selfKVBytes ?? 0,
+          gpuMs: stats?.gpuMs.mapValues { Percentiles($0) } ?? [:])
+      }
       let report = V2dReport(
         bundleSchemaVersion: m.schemaVersion, dModel: m.dModel, nLayers: m.nLayers,
         nHeads: m.nHeads, maxTokens: maxTokens, finalFlushBins: corpus.flushBins,
         checkpointSha256: m.checkpointSha256, valIndexSha256: m.valIndexSha256,
         archVariant: m.archVariant,
         attnImpl: m.attnImpl, quant: m.quant, isArchitectureStub: m.isArchitectureStub,
-        computeUnits: compute.v2dName, policy: policy, deviceModel: deviceModel(),
+        computeUnits: m.pureMetal ? "METAL" : compute.v2dName + (m.metal == nil ? "" : "+METAL"),
+        policy: policy, deviceModel: deviceModel(),
         os: ProcessInfo.processInfo.operatingSystemVersionString, pacingMode: paced ? .live : .sweep,
         liveChunksMeasured: timing.chunks, chunksOver320ms: timing.overBudget,
         maxChunkOverrunMs: timing.maxOverrunMs, maxWakeupJitterMs: timing.maxWakeupJitterMs,
@@ -274,14 +316,19 @@ extension CausalStreamingEngine {
         planErrors: planErrors,
         latencyMs: [
           "causal_step": Percentiles(runtime.encoderMs),
-          "decode_step_b1": Percentiles(runtime.step1Ms),
-          "decode_step_b3": Percentiles(runtime.step3Ms),
-          "full_chunk": Percentiles(chunks + beamChunks), "full_chunk_b1": Percentiles(chunks),
-          "full_chunk_b3": Percentiles(beamChunks),
+          "ingest_cross_chunk": Percentiles(runtime.ingestMs),
+          "prefill": Percentiles(stats?.prefill ?? runtime.prefillMs),
+          "decode_step_b1": Percentiles(stats?.step1 ?? runtime.step1Ms),
+          "decode_step_b3": Percentiles(stats?.step3 ?? runtime.step3Ms),
+          "decode_step_b8": Percentiles(stats?.step8 ?? []),
+          "decode_batch": Percentiles(stats?.batched ?? []),
+          "full_chunk": Percentiles(chunks + beamChunks + wideChunks), "full_chunk_b1": Percentiles(chunks),
+          "full_chunk_b3": Percentiles(beamChunks), "full_chunk_b8": Percentiles(wideChunks),
           "pass2_turn": Percentiles(revisions),
         ],
         runPeakPhysFootprintMb: peak, processPeakPhysFootprintMb: memory.peak,
-        modes: scores, completed: complete, trials: rows)
+        modes: scores, completed: complete, trials: rows, kernels: kernels,
+        taskWork: taskWork.mapValues { $0.totals })
       try report.save(destination)
       return report
     }
@@ -307,6 +354,10 @@ extension CausalStreamingEngine {
           channels: m.inChannels, dtype: corpus.dtype ?? .fp16)
         runtime.reserveSamples(frames: recording.frames, flush: corpus.flushBins, maxTokens: maxTokens)
         try autoreleasepool { try runtime.reset(day: trial.day, revisionOnly: mode == .pass2) }
+        // Sample outside the timed operations. Each physical replay is
+        // charged once, even when Pass 2 reuses a long trial's greedy result.
+        let startEnergy = V2dTaskWork.cpuEnergyNj()
+        let startWork = clockMs()
         let ids: [Int]
         if mode == .pass2 {
           let t = clockMs()
@@ -316,7 +367,7 @@ extension CausalStreamingEngine {
           peak = max(peak, footprint().current)
           runtime.endRevision()
         } else {
-          let beam = mode == .beam3 ? 3 : 1
+          let beam = mode.beamWidth
           var display = V2dDisplay(policy)
           var cursor = 0
           let origin = ContinuousClock.now
@@ -349,13 +400,17 @@ extension CausalStreamingEngine {
               if beam == 1 {
                 chunks.append(elapsed)
               } else {
-                beamChunks.append(elapsed)
+                if beam == 3 { beamChunks.append(elapsed) } else { wideChunks.append(elapsed) }
               }
             }
             peak = max(peak, footprint().current)
           }
           ids = display.display
         }
+        let elapsed = clockMs() - startWork
+        taskWork[mode.rawValue, default: V2dTaskWork()].record(
+          start: startEnergy, end: V2dTaskWork.cpuEnergyNj(), elapsedMs: elapsed,
+          arrivals: mode == .pass2 ? 0 : (trial.bins + 15) / 16)
         let text = runtime.tokenizer.text(ids)
         let words = normalizedWords(trial.ref)
         let edits = align(words, normalizedWords(text)).edits

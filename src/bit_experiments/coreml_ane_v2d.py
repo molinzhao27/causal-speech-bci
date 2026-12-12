@@ -335,8 +335,9 @@ def _push_chunk(cache, chunk):
 class Encoder(nn.Module):
     def __init__(self, model, bc, impl):
         super().__init__()
-        if model.unet_causal_mode not in cw.FRAME_CAUSAL_MODES or (model.lookahead_bins, model.prefix_sink_bins, model.chunk_bins) != (0, 4, 16):
-            raise ValueError("Expected a 16-bin frame_ln encoder with four sinks")
+        if (model.unet_causal_mode not in cw.FRAME_CAUSAL_MODES or model.prefix_sink_bins < 1
+                or (model.lookahead_bins, model.chunk_bins) != (0, 16)):
+            raise ValueError("Expected a zero-lookahead 16-bin frame_ln encoder with prefix sinks")
         self.adapter_ctc = model.ctc_tap == "adapter"
         enc = model.whisper.model.encoder
         assert_identity_stem(enc)
@@ -561,7 +562,8 @@ class Function(nn.Module):
         return self.outputs if self.stateful else self.outputs + ["next_" + name for name in self.updates]
 
 
-def build_functions(model, arch_variant, attn_impl, *, pass2_bins=1536, prefill_len=32, cache_size=128):
+def build_functions(model, arch_variant, attn_impl, *, pass2_bins=1536, prefill_len=32, cache_size=128,
+                    encoder_only=False):
     if arch_variant not in ARCHITECTURES or attn_impl not in ATTENTIONS:
         raise ValueError("Unknown architecture or attention implementation")
     if model.training or model.condition != "zero_shot":
@@ -571,11 +573,15 @@ def build_functions(model, arch_variant, attn_impl, *, pass2_bins=1536, prefill_
     d, l, h, length = cfg.d_model, cfg.encoder_layers, cfg.encoder_attention_heads, model.max_source_positions
     if (cfg.decoder_layers, cfg.decoder_attention_heads) != (l, h):
         raise ValueError("Expected matched encoder and decoder geometry")
+    # The reference network can evaluate arbitrary sinks. Core ML state
+    # functions and their schema-2 masks use a fixed four-sink ABI.
+    if model.prefix_sink_bins != 4:
+        raise ValueError("Core ML functions require four sinks")
     if not (0 < pass2_bins <= length - 4 and pass2_bins % 16 == 0 and
             0 < prefill_len <= cache_size <= cfg.max_target_positions):
         raise ValueError("Invalid fixed context or prompt geometry")
     bc, stateful = arch_variant == "ane_bc1s", arch_variant != "baseline_rank3"
-    encoder, decoder = Encoder(model, bc, attn_impl), Decoder(model, bc, attn_impl)
+    encoder = Encoder(model, bc, attn_impl)
     zeros = torch.zeros
     def spikes(t):
         return zeros(1, c, 1, t) if bc else zeros(1, t, c)
@@ -602,6 +608,11 @@ def build_functions(model, arch_variant, attn_impl, *, pass2_bins=1536, prefill_
     if model.mode_embedding is not None:
         add("pass2_bidir", encoder, {}, dict(spikes=spikes(pass2_bins), valid_mask=torch.ones(1, 1, 1, pass2_bins),
             **common, attn_mask=zeros(1, 1, 1, pass2_bins+4)), ["pass2_cross_k", "pass2_cross_v", "encoder_hidden"])
+    if encoder_only:
+        if "pass2_bidir" not in funcs or not bc or attn_impl != "matmul4d":
+            raise ValueError("Hybrid export requires a dual-mode BC1S encoder using matmul4d")
+        return funcs
+    decoder = Decoder(model, bc, attn_impl)
     add("ingest_cross_chunk", None, dec_states, dict(chunk_cross_k=zeros(l, h, 16, d//h),
         chunk_cross_v=zeros(l, h, 16, d//h)), ["beam_cache_probe"], list(dec_states)[:2])
     cross_mask = zeros(1, 1, 1, length)
@@ -718,8 +729,8 @@ def position_tables(model):
 
 @torch.no_grad()
 def export_bundle(model, directory, tokenizer_meta, provenance, *, arch_variant="ane_bc1s", attn_impl="matmul4d",
-                  quant="fp16", pass2_bins=1536, prefill_len=32, cache_size=128):
-    """Convert each unifunction before sharing constants across the two packages."""
+                  quant="fp16", pass2_bins=1536, prefill_len=32, cache_size=128, encoder_only=False):
+    """Convert and deduplicate functions. Hybrid packing can omit all decoder conversion."""
     import coremltools as ct
     directory = Path(directory)
     if directory.exists() and any(directory.iterdir()):
@@ -727,7 +738,7 @@ def export_bundle(model, directory, tokenizer_meta, provenance, *, arch_variant=
     directory.parent.mkdir(parents=True, exist_ok=True)
     cfg = model.whisper.config
     funcs = build_functions(model, arch_variant, attn_impl, pass2_bins=pass2_bins,
-                            prefill_len=prefill_len, cache_size=cache_size)
+                            prefill_len=prefill_len, cache_size=cache_size, encoder_only=encoder_only)
     from .coreml_ane_quant import quant_metadata
     manifest = dict(provenance, schema_version=2, split="val", arch_variant=arch_variant, attn_impl=attn_impl,
                     quant=quant, functions={}, d_model=cfg.d_model, n_layers=cfg.encoder_layers,
@@ -742,7 +753,8 @@ def export_bundle(model, directory, tokenizer_meta, provenance, *, arch_variant=
         tmp = Path(tmp)
         out = tmp / "bundle"
         out.mkdir()
-        descriptors = {p: ct.utils.MultiFunctionDescriptor() for p in (ENCODER, DECODER)}
+        packages = (ENCODER,) if encoder_only else (ENCODER, DECODER)
+        descriptors = {p: ct.utils.MultiFunctionDescriptor() for p in packages}
         for name, (func, example) in funcs.items():
             single = compress_function(convert_function(func, example), quant)
             path = str(tmp / (name + ".mlpackage"))

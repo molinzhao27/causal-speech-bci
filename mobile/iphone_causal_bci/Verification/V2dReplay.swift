@@ -76,9 +76,10 @@ struct PythonV2dReport: Decodable {
 enum V2dCLI {
   static let usage = """
     Replay --val-only --self-test [export-directory ...]
+    Replay --val-only --v2d EXPORT --corpus iphone_benchmark_bundle.json --probe-bins N [--probe-trials COUNT] [--profile-kernels SAMPLES] --out NEW_DIRECTORY
     Replay --val-only --v2d EXPORT --corpus iphone_benchmark_bundle.json --out report.json
            [--compute CPU_AND_NE|ALL|CPU_ONLY|CPU_AND_GPU] [--policy confla3_075_hyst015|la3|unconstrained]
-           [--modes greedy,beam3,pass2] [--max-tokens 48] [--skip-plans] [--python-report report.json [--match-prefix]]
+           [--modes greedy,beam3,beam8,pass2] [--steps-per-submission 1..8] [--max-tokens 48] [--skip-plans] [--paced] [--python-report report.json [--match-prefix]]
     """
 
   static func run(_ args: [String]) async throws {
@@ -89,15 +90,20 @@ enum V2dCLI {
     }
     var options = [String: String]()
     var iter = args.dropFirst().makeIterator()
-    var plans = true
+    var plans = true, paced = false
     var matchPrefix = false
     let names = [
       "--v2d", "--corpus", "--out", "--compute", "--policy", "--max-tokens", "--modes",
-      "--python-report",
+      "--python-report", "--steps-per-submission", "--probe-bins", "--profile-kernels", "--probe-trials",
     ]
     while let key = iter.next() {
       if key == "--match-prefix" {
         matchPrefix = true
+        continue
+      }
+      if key == "--paced" {
+        guard !paced else { throw BenchError(usage) }
+        paced = true
         continue
       }
       if key == "--skip-plans" {
@@ -116,13 +122,19 @@ enum V2dCLI {
         $0.v2dName == (options["--compute"] ?? "CPU_AND_NE")
       }),
       let policy = V2dPolicy(rawValue: options["--policy"] ?? V2dPolicy.confidence.rawValue),
+      let steps = Int(options["--steps-per-submission"] ?? "1"),
       let maxTokens = Int(options["--max-tokens"] ?? "48")
     else { throw BenchError(usage) }
-    let modes: [V2dMode] = try (options["--modes"] ?? "greedy,beam3,pass2").split(separator: ",")
+    let pack = try v2dJSON(V2dManifest.self, URL(fileURLWithPath: path).appendingPathComponent("bundle_manifest.json"))
+    let defaults = pack.pureMetal ? "greedy,beam3" : "greedy,beam3,pass2"
+    let modes: [V2dMode] = try (options["--modes"] ?? defaults).split(separator: ",", omittingEmptySubsequences:false)
       .map {
         guard let mode = V2dMode(rawValue: String($0)) else { throw BenchError(usage) }
         return mode
       }
+    guard !modes.isEmpty, Set(modes).count == modes.count, (1...8).contains(steps),
+      pack.metal != nil || (steps == 1 && !modes.contains(.beam8)),
+      !pack.pureMetal || !modes.contains(.pass2) else { throw BenchError("Unsupported search settings") }
     let destination = URL(fileURLWithPath: output).standardizedFileURL
     let protected = [corpus, options["--python-report"]].compactMap { $0 }.map {
       URL(fileURLWithPath: $0).standardizedFileURL
@@ -130,13 +142,35 @@ enum V2dCLI {
     guard !protected.contains(destination) else {
       throw BenchError("Choose a separate Swift output file")
     }
+    if let bins = options["--probe-bins"] {
+      guard !paced, let count = Int(bins), let trials = Int(options["--probe-trials"] ?? "1"),
+        let samples = Int(options["--profile-kernels"] ?? "0"), (0...500).contains(samples), options["--python-report"] == nil, options["--modes"] == nil
+      else { throw BenchError(usage) }
+      try MetalProbe.run(directory: URL(fileURLWithPath: path), corpusURL: URL(fileURLWithPath: corpus),
+                         destination: destination, frames: count, compute: compute, samples: samples, trials: trials, maxTokens: maxTokens)
+      return
+    }
+    guard options["--profile-kernels"] == nil, options["--probe-trials"] == nil else { throw BenchError(usage) }
+    // Keep the existing ability to rerun a benchmark at the same path,
+    // without ever replacing a model, tokenizer or validation recording.
+    if FileManager.default.fileExists(atPath: destination.path) {
+      struct PreviousOutput: Decodable {
+        let split: String
+        let completed: Bool
+        let trials: [Row]
+        struct Row: Decodable { let trial: Int; let mode: V2dMode }
+      }
+      guard (try? v2dJSON(PreviousOutput.self, destination))?.split == "val" else {
+        throw BenchError("Output already exists and is not a validation report")
+      }
+    }
     let python = try options["--python-report"].map {
       try v2dJSON(PythonV2dReport.self, URL(fileURLWithPath: $0))
     }
     let report = try await CausalStreamingEngine.runV2d(
       directory: URL(fileURLWithPath: path), corpusURL: URL(fileURLWithPath: corpus),
       compute: compute, policy: policy, modes: modes, maxTokens: maxTokens, plans: plans,
-      destination: destination, progress: { print($0) })
+      paced: paced, stepsPerSubmission: steps, destination: destination, progress: { print($0) })
     try python?.compare(report, matchPrefix: matchPrefix)
     print(destination.path)
   }

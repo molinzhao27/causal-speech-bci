@@ -1,0 +1,14 @@
+# Add the Metal backend to the current app without maintaining a second UI target.
+include:
+  - path: project.yml
+    relativePaths: false
+targets:
+  CausalBCIBench:
+    sources:
+      - path: Kernels
+        includes: ["*.swift", "*.metal"]
+    settings:
+      base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) SIRLOIN_METAL"
+        MTL_LANGUAGE_REVISION: Metal30
+        MTL_FAST_MATH: NO

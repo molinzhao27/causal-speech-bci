@@ -8,6 +8,19 @@ enum V2dSelfTest {
       checks += 1
     }
 
+    var work = V2dTaskWork()
+    try check(work.totals.cpuAverageMw == nil, "empty power window")
+    work.record(start: 20, end: 5_000_020, elapsedMs: 25, arrivals: 4)
+    work.record(start: 123, end: 7_000_123, elapsedMs: 75, arrivals: 2)
+    try check(work.totals.trials == 2 && work.totals.arrivals == 6 && work.totals.cpuEnergyMj == 12
+              && work.totals.cpuAverageMw == 120 && work.totals.cpuMjPerArrival == 2, "task energy units")
+    work.record(start: 99, end: 99, elapsedMs: 8, arrivals: 1)
+    try check(work.totals.cpuEnergyMj == nil && work.totals.cpuAverageMw == nil, "absent CPU counters")
+    var revision = V2dTaskWork()
+    revision.record(start: 5, end: 1_000_005, elapsedMs: 5, arrivals: 0)
+    try check(revision.totals.cpuAverageMw == 200 && revision.totals.cpuMjPerArrival == nil,
+              "standalone revision has no live arrivals")
+
     func manifest(days: Range<Int>, attention: String = "matmul4d") -> V2dManifest {
       V2dManifest(
         schemaVersion: 2, dModel: 128, nLayers: 1, nHeads: 2, inChannels: 512, chunkBins: 16,
@@ -57,7 +70,13 @@ enum V2dSelfTest {
     let options = try V2dAutorunOptions(arguments: launch, documents: documents)
     try check(options.directory.path == "/Documents/Models/Base" && options.output.path == "/Documents/base.json"
               && options.compute == .ane && options.paced && options.modes == [.greedy, .pass2], "headless options")
-    try check(options.plans, "compute plans enabled by default")
+    try check(options.plans && options.stepsPerSubmission == 1, "default plans and dispatch count")
+    let grouped = try V2dAutorunOptions(arguments: launch + ["--steps-per-submission", "4"], documents: documents)
+    try check(grouped.stepsPerSubmission == 4, "batched headless decode")
+    for invalid in ["0","-1","9","1.2"] {
+      try check((try? V2dAutorunOptions(arguments: launch + ["--steps-per-submission",invalid],
+                                        documents: documents)) == nil, "invalid dispatch count")
+    }
     let skipPlans = try V2dAutorunOptions(arguments: launch + ["--skip-plans"], documents: documents)
     try check(!skipPlans.plans, "optional plan-free autorun")
     try check((try? V2dAutorunOptions(arguments: launch.filter { $0 != "--val-only" },
@@ -280,19 +299,71 @@ enum V2dSelfTest {
         && source.searchSpace.greedy(first: true, eos: 20, wait: nil) == 3,
       "WAIT suppression at flush")
 
+    let t12 = MetalSpec.channelOrder(256), t15 = MetalSpec.channelOrder(512)
+    try check(Array(t12.prefix(64)) == Array(32..<96)
+              && Array(t12[128..<192]) == Array(0..<32) + Array(96..<128)
+              && Array(t12[64..<128]) == Array(160..<224), "T12 physical groups")
+    try check(Array(t15[64..<128]) == Array(256..<320) && t15.sorted() == Array(0..<512),
+              "T15 physical groups")
+    var checkedSchema = false
     for dir in directories {
       let m = try v2dJSON(V2dManifest.self, dir.appendingPathComponent("bundle_manifest.json"))
       try m.validate()
+      try m.metal?.verifySidecars(dir)
+      if m.metal != nil && !checkedSchema {
+        checkedSchema = true
+        let data = try Data(contentsOf: dir.appendingPathComponent("bundle_manifest.json"))
+        let original = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        func accepts(_ obj: [String:Any]) throws -> Bool {
+          let data = try JSONSerialization.data(withJSONObject: obj)
+          let changed = try decoder.decode(V2dManifest.self, from: data)
+          do { try changed.validate(); return true } catch is BenchError { return false }
+        }
+        var changed = original
+        changed["split"] = "invalid"
+        try check(try !accepts(changed), "reject non-validation pack")
+        let originalMetal = original["metal"] as! [String:Any]
+        for (key,value) in [("lookahead_bins",1),("n_dec_layers",0),("ffn_dim",0),
+                            ("weight_bytes",16383),("blank_id",-1)] {
+          var details = originalMetal
+          details[key] = value
+          changed = original
+          changed["metal"] = details
+          try check(try !accepts(changed), "reject invalid Metal " + key)
+        }
+        for key in ["offset","bytes","bits","cols","group"] {
+          var details = originalMetal
+          var tensors = details["tensors"] as! [String:[String:Any]]
+          tensors["vocab"]![key] = -1
+          details["tensors"] = tensors
+          changed = original
+          changed["metal"] = details
+          try check(try !accepts(changed), "reject invalid vocabulary " + key)
+        }
+        var maps = original["day_affines"] as! [String:Any]
+        maps["channel_order"] = Array((0..<m.inChannels).reversed())
+        changed = original
+        changed["day_affines"] = maps
+        try check(try !accepts(changed), "reject a shuffled physical layout")
+      }
       let sidecars = try readNPZ(Data(contentsOf: dir.appendingPathComponent("sink_states.npz")))
       try check(
-        sidecars["enc_k_cache"]?.shape == [m.nLayers, m.nHeads, 4, m.dModel / m.nHeads],
+        sidecars["enc_k_cache"]?.shape == [m.nLayers, m.nHeads, m.prefixSinkBins, m.dModel / m.nHeads],
         "exported sink geometry")
       try check(
         !m.fifo || sidecars["enc_embed_positions"]?.shape == [m.maxSourcePositions, m.dModel],
         "exported positions")
       let meta = try v2dJSON(V2dTokens.self, dir.appendingPathComponent("tokenizer_meta.json"))
       let decoder = try meta.byteDecoder(vocabSize: m.vocabSize, cleanup: true)
-      try check(decoder.bytes[220] == Data([32]), "exported English whitespace token")
+      if !m.isArchitectureStub && meta.eosId == 50256 {
+        try check(decoder.bytes[220] == Data([32]), "exported English whitespace token")
+      } else {
+        try check(decoder.bytes.count == m.vocabSize, "exported vocabulary size")
+      }
+      try check(sidecars["cross_k_cache"]?.shape == [m.decoderLayers, m.nHeads, m.prefixSinkBins, m.dModel / m.nHeads],
+                "exported decoder sink geometry")
       _ = try DayAffines(
         days: m.dayAffines.dayIds, channels: m.inChannels,
         data: Data(contentsOf: dir.appendingPathComponent("day_affines.bin")))

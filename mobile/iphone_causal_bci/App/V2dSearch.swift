@@ -104,6 +104,8 @@ final class V2dSearchSpace {
 
 protocol V2dLogits {
   var searchSpace: V2dSearchSpace { get }
+  var kernels: V2dKernelSession? { get }
+  var kernelReady: Bool { get }
   var meta: V2dTokens { get }
   func prefill(_ ids: [Int], beam: Int) throws -> UnsafePointer<Float16>
   func step(_ tokens: SIMD3<Int32>, parents: SIMD3<Int32>, beam: Int) throws -> UnsafePointer<
@@ -114,14 +116,21 @@ protocol V2dLogits {
 extension CausalStreamingEngine.V2d: V2dLogits {}
 
 extension V2dLogits {
+  var kernels: V2dKernelSession? { nil }
+  var kernelReady: Bool { false }
+
   func search(committed: [Int], beam: Int, final: Bool, maxTokens: Int) throws -> V2dHypothesis {
-    guard beam == 1 || beam == 3, maxTokens <= searchSpace.cache - meta.prefixTokens.count,
+    guard (kernels != nil ? (1...8).contains(beam) : beam == 1 || beam == 3), maxTokens <= searchSpace.cache - meta.prefixTokens.count,
       maxTokens > 0, committed.count <= maxTokens,
       committed.allSatisfy({ (0..<searchSpace.vocab).contains($0) })
     else { throw BenchError("Invalid search budget") }
     let w = searchSpace
     let count = maxTokens - committed.count
     guard count > 0 else { return w.result(committed: committed, slot: 0, length: 0) }
+    if let kernels {
+      guard kernelReady else { throw BenchError("Reset before decoding") }
+      return try kernels.search(committed: committed, beam: beam, final: final, maxTokens: maxTokens)
+    }
     var logits = try prefill(meta.prefixTokens + committed, beam: beam)
     let eos = meta.eosId
     let wait: Int? = final ? nil : meta.waitId
@@ -202,6 +211,13 @@ extension V2dLogits {
   }
 
   func scoreTail(committed: [Int], tail: ArraySlice<Int>, beam: Int = 1) throws -> Double {
+    guard meta.prefixTokens.count + committed.count + tail.count <= searchSpace.cache,
+      tail.allSatisfy({ (0..<searchSpace.vocab).contains($0) }),
+      committed.allSatisfy({ (0..<searchSpace.vocab).contains($0) }) else { throw BenchError("Invalid forced tail") }
+    if let kernels {
+      guard kernelReady else { throw BenchError("Reset before scoring") }
+      return try kernels.scoreTail(committed: committed, tail: tail)
+    }
     var logits = try prefill(meta.prefixTokens + committed, beam: beam)
     var total = 0.0
     for token in tail {

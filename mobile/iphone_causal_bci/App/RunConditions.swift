@@ -11,6 +11,56 @@ enum Pacing: String, Codable {
     case sweep = "unpaced_compute"
 }
 
+// Public Mach task accounting. XNU assigns the task's CPU ru_energy_nj to
+// task_energy. There is no device, GPU or Neural Engine energy estimate here.
+// Keep a missing counter missing, including when the OS returns a zero stub.
+struct V2dTaskWork {
+    struct Totals: Encodable {
+        let trials, arrivals: Int
+        let elapsedMs: Double
+        let cpuEnergyMj, cpuAverageMw, cpuMjPerArrival: Double?
+    }
+
+    private var trials = 0, arrivals = 0
+    private var duration = 0.0
+    private var energyMj: Double? = 0
+
+    static func cpuEnergyNj() -> UInt64? {
+        #if arch(arm64)
+            var data = task_power_info_v2_data_t()
+            let words = MemoryLayout.size(ofValue: data) / MemoryLayout<integer_t>.stride
+            var count = mach_msg_type_number_t(words)
+            let status = withUnsafeMutablePointer(to: &data) { ptr in
+                ptr.withMemoryRebound(to: integer_t.self, capacity: words) {
+                    task_info(mach_task_self_, task_flavor_t(TASK_POWER_INFO_V2), $0, &count)
+                }
+            }
+            guard status == KERN_SUCCESS, Int(count) == words, data.task_energy > 0 else { return nil }
+            return data.task_energy
+        #else
+            return nil
+        #endif
+    }
+
+    mutating func record(start: UInt64?, end: UInt64?, elapsedMs: Double, arrivals n: Int) {
+        trials += 1
+        arrivals += n
+        duration += elapsedMs
+        guard let start, let end, end > start, let previous = energyMj else {
+            energyMj = nil
+            return
+        }
+        energyMj = previous + Double(end - start) / 1_000_000
+    }
+
+    var totals: Totals {
+        Totals(trials: trials, arrivals: arrivals, elapsedMs: duration,
+               cpuEnergyMj: trials > 0 ? energyMj : nil,
+               cpuAverageMw: duration > 0 ? energyMj.map { 1000 * $0 / duration } : nil,
+               cpuMjPerArrival: arrivals > 0 ? energyMj.map { $0 / Double(arrivals) } : nil)
+    }
+}
+
 struct Conditions {
     let thermal = ProcessInfo.processInfo.thermalState
     let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
