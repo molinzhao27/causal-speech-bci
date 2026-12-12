@@ -1,0 +1,1117 @@
+{
+  "schema_version": 1,
+  "split": "val",
+  "participant": "T15",
+  "val_index_sha256": "bc7c6edc8f21d94bc0191062d2f3bcfe5c10c4f7b05fab462b8f3aa3b2dc10f4",
+  "dtype": "<f2",
+  "channels": 512,
+  "bin_ms": 20,
+  "chunk_bins": 16,
+  "file": "conversation_pack.bin",
+  "clips": [
+    {
+      "id": "val-303",
+      "kind": "speech",
+      "day": 25,
+      "date": "2023.12.17",
+      "normalization": "released_t15",
+      "offset_bins": 0,
+      "bins": 726,
+      "segments": [
+        {
+          "trial": 303,
+          "block": 10,
+          "start_bin": 0,
+          "bins": 726
+        }
+      ],
+      "words": [
+        {
+          "text": "the",
+          "start_bin": 108,
+          "end_bin": 128
+        },
+        {
+          "text": "joy",
+          "start_bin": 160,
+          "end_bin": 192
+        },
+        {
+          "text": "of",
+          "start_bin": 224,
+          "end_bin": 256
+        },
+        {
+          "text": "an",
+          "start_bin": 276,
+          "end_bin": 300
+        },
+        {
+          "text": "early",
+          "start_bin": 328,
+          "end_bin": 368
+        },
+        {
+          "text": "morning",
+          "start_bin": 400,
+          "end_bin": 448
+        },
+        {
+          "text": "walk",
+          "start_bin": 476,
+          "end_bin": 508
+        }
+      ]
+    },
+    {
+      "id": "pause-25",
+      "kind": "silence",
+      "day": 25,
+      "date": "2023.12.17",
+      "normalization": "released_t15",
+      "offset_bins": 726,
+      "bins": 500,
+      "segments": [
+        {
+          "trial": 511,
+          "block": 10,
+          "start_bin": 0,
+          "bins": 326
+        },
+        {
+          "trial": 533,
+          "block": 10,
+          "start_bin": 0,
+          "bins": 174
+        }
+      ],
+      "words": []
+    },
+    {
+      "id": "val-430",
+      "kind": "speech",
+      "day": 23,
+      "date": "2023.12.08",
+      "normalization": "released_t15",
+      "offset_bins": 1226,
+      "bins": 956,
+      "segments": [
+        {
+          "trial": 430,
+          "block": 8,
+          "start_bin": 0,
+          "bins": 956
+        }
+      ],
+      "words": [
+        {
+          "text": "there's",
+          "start_bin": 128,
+          "end_bin": 152
+        },
+        {
+          "text": "so",
+          "start_bin": 208,
+          "end_bin": 268
+        },
+        {
+          "text": "much",
+          "start_bin": 324,
+          "end_bin": 388
+        },
+        {
+          "text": "noise",
+          "start_bin": 440,
+          "end_bin": 496
+        },
+        {
+          "text": "in",
+          "start_bin": 544,
+          "end_bin": 588
+        },
+        {
+          "text": "the",
+          "start_bin": 608,
+          "end_bin": 628
+        },
+        {
+          "text": "capital",
+          "start_bin": 668,
+          "end_bin": 748
+        },
+        {
+          "text": "city",
+          "start_bin": 800,
+          "end_bin": 864
+        }
+      ]
+    },
+    {
+      "id": "pause-23",
+      "kind": "silence",
+      "day": 23,
+      "date": "2023.12.08",
+      "normalization": "released_t15",
+      "offset_bins": 2182,
+      "bins": 500,
+      "segments": [
+        {
+          "trial": 140,
+          "block": 7,
+          "start_bin": 0,
+          "bins": 382
+        },
+        {
+          "trial": 465,
+          "block": 8,
+          "start_bin": 0,
+          "bins": 118
+        }
+      ],
+      "words": []
+    },
+    {
+      "id": "val-33",
+      "kind": "speech",
+      "day": 22,
+      "date": "2023.12.03",
+      "normalization": "released_t15",
+      "offset_bins": 2682,
+      "bins": 848,
+      "segments": [
+        {
+          "trial": 33,
+          "block": 3,
+          "start_bin": 0,
+          "bins": 848
+        }
+      ],
+      "words": [
+        {
+          "text": "it",
+          "start_bin": 156,
+          "end_bin": 176
+        },
+        {
+          "text": "seems",
+          "start_bin": 224,
+          "end_bin": 284
+        },
+        {
+          "text": "like",
+          "start_bin": 324,
+          "end_bin": 372
+        },
+        {
+          "text": "you",
+          "start_bin": 400,
+          "end_bin": 432
+        },
+        {
+          "text": "walk",
+          "start_bin": 464,
+          "end_bin": 504
+        },
+        {
+          "text": "quicker",
+          "start_bin": 608,
+          "end_bin": 728
+        }
+      ]
+    },
+    {
+      "id": "pause-22",
+      "kind": "silence",
+      "day": 22,
+      "date": "2023.12.03",
+      "normalization": "released_t15",
+      "offset_bins": 3530,
+      "bins": 500,
+      "segments": [
+        {
+          "trial": 652,
+          "block": 3,
+          "start_bin": 0,
+          "bins": 234
+        },
+        {
+          "trial": 160,
+          "block": 7,
+          "start_bin": 0,
+          "bins": 218
+        },
+        {
+          "trial": 6,
+          "block": 7,
+          "start_bin": 0,
+          "bins": 48
+        }
+      ],
+      "words": []
+    },
+    {
+      "id": "val-537",
+      "kind": "speech",
+      "day": 1,
+      "date": "2023.08.13",
+      "normalization": "released_t15",
+      "offset_bins": 4030,
+      "bins": 962,
+      "segments": [
+        {
+          "trial": 537,
+          "block": 7,
+          "start_bin": 0,
+          "bins": 962
+        }
+      ],
+      "words": [
+        {
+          "text": "the",
+          "start_bin": 164,
+          "end_bin": 184
+        },
+        {
+          "text": "jury",
+          "start_bin": 224,
+          "end_bin": 280
+        },
+        {
+          "text": "and",
+          "start_bin": 324,
+          "end_bin": 376
+        },
+        {
+          "text": "a",
+          "start_bin": 416,
+          "end_bin": 452
+        },
+        {
+          "text": "judge",
+          "start_bin": 496,
+          "end_bin": 548
+        },
+        {
+          "text": "work",
+          "start_bin": 592,
+          "end_bin": 636
+        },
+        {
+          "text": "together",
+          "start_bin": 680,
+          "end_bin": 740
+        },
+        {
+          "text": "on",
+          "start_bin": 788,
+          "end_bin": 832
+        },
+        {
+          "text": "it",
+          "start_bin": 876,
+          "end_bin": 920
+        }
+      ]
+    },
+    {
+      "id": "pause-1",
+      "kind": "silence",
+      "day": 1,
+      "date": "2023.08.13",
+      "normalization": "released_t15",
+      "offset_bins": 4992,
+      "bins": 500,
+      "segments": [
+        {
+          "trial": 595,
+          "block": 7,
+          "start_bin": 0,
+          "bins": 214
+        },
+        {
+          "trial": 198,
+          "block": 8,
+          "start_bin": 0,
+          "bins": 194
+        },
+        {
+          "trial": 594,
+          "block": 7,
+          "start_bin": 0,
+          "bins": 92
+        }
+      ],
+      "words": []
+    },
+    {
+      "id": "val-9",
+      "kind": "speech",
+      "day": 16,
+      "date": "2023.10.22",
+      "normalization": "released_t15",
+      "offset_bins": 5492,
+      "bins": 661,
+      "segments": [
+        {
+          "trial": 9,
+          "block": 8,
+          "start_bin": 0,
+          "bins": 661
+        }
+      ],
+      "words": [
+        {
+          "text": "it",
+          "start_bin": 204,
+          "end_bin": 224
+        },
+        {
+          "text": "really",
+          "start_bin": 276,
+          "end_bin": 344
+        },
+        {
+          "text": "helps",
+          "start_bin": 380,
+          "end_bin": 424
+        },
+        {
+          "text": "those",
+          "start_bin": 464,
+          "end_bin": 512
+        },
+        {
+          "text": "people",
+          "start_bin": 552,
+          "end_bin": 608
+        }
+      ]
+    },
+    {
+      "id": "pause-16",
+      "kind": "silence",
+      "day": 16,
+      "date": "2023.10.22",
+      "normalization": "released_t15",
+      "offset_bins": 6153,
+      "bins": 500,
+      "segments": [
+        {
+          "trial": 545,
+          "block": 4,
+          "start_bin": 0,
+          "bins": 198
+        },
+        {
+          "trial": 9,
+          "block": 8,
+          "start_bin": 0,
+          "bins": 194
+        },
+        {
+          "trial": 181,
+          "block": 8,
+          "start_bin": 0,
+          "bins": 108
+        }
+      ],
+      "words": []
+    },
+    {
+      "id": "val-4",
+      "kind": "speech",
+      "day": 30,
+      "date": "2024.03.15",
+      "normalization": "released_t15",
+      "offset_bins": 6653,
+      "bins": 721,
+      "segments": [
+        {
+          "trial": 4,
+          "block": 8,
+          "start_bin": 0,
+          "bins": 721
+        }
+      ],
+      "words": [
+        {
+          "text": "i",
+          "start_bin": 112,
+          "end_bin": 128
+        },
+        {
+          "text": "studied",
+          "start_bin": 152,
+          "end_bin": 200
+        },
+        {
+          "text": "environmental",
+          "start_bin": 236,
+          "end_bin": 348
+        },
+        {
+          "text": "engineering",
+          "start_bin": 412,
+          "end_bin": 504
+        },
+        {
+          "text": "in",
+          "start_bin": 520,
+          "end_bin": 536
+        },
+        {
+          "text": "college",
+          "start_bin": 568,
+          "end_bin": 620
+        }
+      ]
+    },
+    {
+      "id": "pause-30",
+      "kind": "silence",
+      "day": 30,
+      "date": "2024.03.15",
+      "normalization": "released_t15",
+      "offset_bins": 7374,
+      "bins": 500,
+      "segments": [
+        {
+          "trial": 412,
+          "block": 6,
+          "start_bin": 0,
+          "bins": 370
+        },
+        {
+          "trial": 584,
+          "block": 8,
+          "start_bin": 0,
+          "bins": 130
+        }
+      ],
+      "words": []
+    },
+    {
+      "id": "val-530",
+      "kind": "speech",
+      "day": 20,
+      "date": "2023.11.19",
+      "normalization": "released_t15",
+      "offset_bins": 7874,
+      "bins": 1449,
+      "segments": [
+        {
+          "trial": 530,
+          "block": 3,
+          "start_bin": 0,
+          "bins": 1449
+        }
+      ],
+      "words": [
+        {
+          "text": "keep",
+          "start_bin": 948,
+          "end_bin": 972
+        },
+        {
+          "text": "this",
+          "start_bin": 1016,
+          "end_bin": 1064
+        },
+        {
+          "text": "with",
+          "start_bin": 1104,
+          "end_bin": 1148
+        },
+        {
+          "text": "you",
+          "start_bin": 1180,
+          "end_bin": 1216
+        },
+        {
+          "text": "for",
+          "start_bin": 1256,
+          "end_bin": 1300
+        },
+        {
+          "text": "now",
+          "start_bin": 1344,
+          "end_bin": 1388
+        }
+      ]
+    },
+    {
+      "id": "pause-20",
+      "kind": "silence",
+      "day": 20,
+      "date": "2023.11.19",
+      "normalization": "released_t15",
+      "offset_bins": 9323,
+      "bins": 750,
+      "segments": [
+        {
+          "trial": 530,
+          "block": 3,
+          "start_bin": 0,
+          "bins": 750
+        }
+      ],
+      "words": []
+    },
+    {
+      "id": "heard-0-0",
+      "kind": "listening",
+      "day": -1,
+      "date": "2024.04.07",
+      "normalization": "past_block12",
+      "offset_bins": 10073,
+      "bins": 125,
+      "segments": [
+        {
+          "trial": 0,
+          "block": 15,
+          "start_bin": 0,
+          "bins": 125
+        }
+      ],
+      "words": [
+        {
+          "text": "ban",
+          "start_bin": 0,
+          "end_bin": 74
+        }
+      ]
+    },
+    {
+      "id": "heard-1-1",
+      "kind": "listening",
+      "day": -1,
+      "date": "2024.04.07",
+      "normalization": "past_block12",
+      "offset_bins": 10198,
+      "bins": 125,
+      "segments": [
+        {
+          "trial": 1,
+          "block": 15,
+          "start_bin": 125,
+          "bins": 125
+        }
+      ],
+      "words": [
+        {
+          "text": "kite",
+          "start_bin": 0,
+          "end_bin": 75
+        }
+      ]
+    },
+    {
+      "id": "heard-2-2",
+      "kind": "listening",
+      "day": -1,
+      "date": "2024.04.07",
+      "normalization": "past_block12",
+      "offset_bins": 10323,
+      "bins": 125,
+      "segments": [
+        {
+          "trial": 2,
+          "block": 15,
+          "start_bin": 250,
+          "bins": 125
+        }
+      ],
+      "words": [
+        {
+          "text": "were",
+          "start_bin": 0,
+          "end_bin": 75
+        }
+      ]
+    },
+    {
+      "id": "heard-3-3",
+      "kind": "listening",
+      "day": -1,
+      "date": "2024.04.07",
+      "normalization": "past_block12",
+      "offset_bins": 10448,
+      "bins": 125,
+      "segments": [
+        {
+          "trial": 3,
+          "block": 15,
+          "start_bin": 375,
+          "bins": 125
+        }
+      ],
+      "words": [
+        {
+          "text": "day",
+          "start_bin": 0,
+          "end_bin": 75
+        }
+      ]
+    },
+    {
+      "id": "heard-5-5",
+      "kind": "listening",
+      "day": -1,
+      "date": "2024.04.07",
+      "normalization": "past_block12",
+      "offset_bins": 10573,
+      "bins": 125,
+      "segments": [
+        {
+          "trial": 5,
+          "block": 15,
+          "start_bin": 626,
+          "bins": 125
+        }
+      ],
+      "words": [
+        {
+          "text": "feel",
+          "start_bin": 0,
+          "end_bin": 75
+        }
+      ]
+    },
+    {
+      "id": "heard-9-9",
+      "kind": "listening",
+      "day": -1,
+      "date": "2024.04.07",
+      "normalization": "past_block12",
+      "offset_bins": 10698,
+      "bins": 125,
+      "segments": [
+        {
+          "trial": 9,
+          "block": 15,
+          "start_bin": 1127,
+          "bins": 125
+        }
+      ],
+      "words": [
+        {
+          "text": "though",
+          "start_bin": 0,
+          "end_bin": 75
+        }
+      ]
+    },
+    {
+      "id": "heard-16-16",
+      "kind": "listening",
+      "day": -1,
+      "date": "2024.04.07",
+      "normalization": "past_block12",
+      "offset_bins": 10823,
+      "bins": 125,
+      "segments": [
+        {
+          "trial": 16,
+          "block": 15,
+          "start_bin": 2004,
+          "bins": 125
+        }
+      ],
+      "words": [
+        {
+          "text": "choice",
+          "start_bin": 0,
+          "end_bin": 75
+        }
+      ]
+    },
+    {
+      "id": "heard-0-1",
+      "kind": "listening",
+      "day": -1,
+      "date": "2024.04.07",
+      "normalization": "past_block12",
+      "offset_bins": 10948,
+      "bins": 250,
+      "segments": [
+        {
+          "trial": 0,
+          "block": 15,
+          "start_bin": 0,
+          "bins": 125
+        },
+        {
+          "trial": 1,
+          "block": 15,
+          "start_bin": 125,
+          "bins": 125
+        }
+      ],
+      "words": [
+        {
+          "text": "ban",
+          "start_bin": 0,
+          "end_bin": 74
+        },
+        {
+          "text": "kite",
+          "start_bin": 125,
+          "end_bin": 200
+        }
+      ]
+    },
+    {
+      "id": "heard-5-6",
+      "kind": "listening",
+      "day": -1,
+      "date": "2024.04.07",
+      "normalization": "past_block12",
+      "offset_bins": 11198,
+      "bins": 250,
+      "segments": [
+        {
+          "trial": 5,
+          "block": 15,
+          "start_bin": 626,
+          "bins": 125
+        },
+        {
+          "trial": 6,
+          "block": 15,
+          "start_bin": 751,
+          "bins": 125
+        }
+      ],
+      "words": [
+        {
+          "text": "feel",
+          "start_bin": 0,
+          "end_bin": 75
+        },
+        {
+          "text": "kite",
+          "start_bin": 125,
+          "end_bin": 200
+        }
+      ]
+    },
+    {
+      "id": "attempt-2",
+      "kind": "speech",
+      "day": -1,
+      "date": "2024.04.07",
+      "normalization": "past_block12",
+      "offset_bins": 11448,
+      "bins": 205,
+      "segments": [
+        {
+          "trial": 2,
+          "block": 19,
+          "start_bin": 525,
+          "bins": 205
+        }
+      ],
+      "words": [
+        {
+          "text": "though",
+          "start_bin": 50,
+          "end_bin": 201
+        }
+      ]
+    },
+    {
+      "id": "attempt-3",
+      "kind": "speech",
+      "day": -1,
+      "date": "2024.04.07",
+      "normalization": "past_block12",
+      "offset_bins": 11653,
+      "bins": 205,
+      "segments": [
+        {
+          "trial": 3,
+          "block": 19,
+          "start_bin": 775,
+          "bins": 205
+        }
+      ],
+      "words": [
+        {
+          "text": "were",
+          "start_bin": 50,
+          "end_bin": 201
+        }
+      ]
+    },
+    {
+      "id": "attempt-4",
+      "kind": "speech",
+      "day": -1,
+      "date": "2024.04.07",
+      "normalization": "past_block12",
+      "offset_bins": 11858,
+      "bins": 204,
+      "segments": [
+        {
+          "trial": 4,
+          "block": 19,
+          "start_bin": 1026,
+          "bins": 204
+        }
+      ],
+      "words": [
+        {
+          "text": "ban",
+          "start_bin": 50,
+          "end_bin": 200
+        }
+      ]
+    },
+    {
+      "id": "attempt-8",
+      "kind": "speech",
+      "day": -1,
+      "date": "2024.04.07",
+      "normalization": "past_block12",
+      "offset_bins": 12062,
+      "bins": 204,
+      "segments": [
+        {
+          "trial": 8,
+          "block": 19,
+          "start_bin": 2027,
+          "bins": 204
+        }
+      ],
+      "words": [
+        {
+          "text": "day",
+          "start_bin": 50,
+          "end_bin": 200
+        }
+      ]
+    },
+    {
+      "id": "attempt-11",
+      "kind": "speech",
+      "day": -1,
+      "date": "2024.04.07",
+      "normalization": "past_block12",
+      "offset_bins": 12266,
+      "bins": 204,
+      "segments": [
+        {
+          "trial": 11,
+          "block": 19,
+          "start_bin": 2778,
+          "bins": 204
+        }
+      ],
+      "words": [
+        {
+          "text": "feel",
+          "start_bin": 50,
+          "end_bin": 200
+        }
+      ]
+    },
+    {
+      "id": "attempt-15",
+      "kind": "speech",
+      "day": -1,
+      "date": "2024.04.07",
+      "normalization": "past_block12",
+      "offset_bins": 12470,
+      "bins": 205,
+      "segments": [
+        {
+          "trial": 15,
+          "block": 19,
+          "start_bin": 3779,
+          "bins": 205
+        }
+      ],
+      "words": [
+        {
+          "text": "kite",
+          "start_bin": 50,
+          "end_bin": 201
+        }
+      ]
+    },
+    {
+      "id": "attempt-17",
+      "kind": "speech",
+      "day": -1,
+      "date": "2024.04.07",
+      "normalization": "past_block12",
+      "offset_bins": 12675,
+      "bins": 204,
+      "segments": [
+        {
+          "trial": 17,
+          "block": 19,
+          "start_bin": 4280,
+          "bins": 204
+        }
+      ],
+      "words": [
+        {
+          "text": "choice",
+          "start_bin": 50,
+          "end_bin": 200
+        }
+      ]
+    },
+    {
+      "id": "pause-isolated",
+      "kind": "silence",
+      "day": -1,
+      "date": "2024.04.07",
+      "normalization": "past_block12",
+      "offset_bins": 12879,
+      "bins": 500,
+      "segments": [
+        {
+          "trial": 0,
+          "block": 15,
+          "start_bin": 100,
+          "bins": 25
+        },
+        {
+          "trial": 1,
+          "block": 15,
+          "start_bin": 225,
+          "bins": 25
+        },
+        {
+          "trial": 2,
+          "block": 15,
+          "start_bin": 351,
+          "bins": 24
+        },
+        {
+          "trial": 3,
+          "block": 15,
+          "start_bin": 476,
+          "bins": 24
+        },
+        {
+          "trial": 4,
+          "block": 15,
+          "start_bin": 601,
+          "bins": 25
+        },
+        {
+          "trial": 5,
+          "block": 15,
+          "start_bin": 726,
+          "bins": 25
+        },
+        {
+          "trial": 6,
+          "block": 15,
+          "start_bin": 852,
+          "bins": 24
+        },
+        {
+          "trial": 7,
+          "block": 15,
+          "start_bin": 977,
+          "bins": 25
+        },
+        {
+          "trial": 8,
+          "block": 15,
+          "start_bin": 1102,
+          "bins": 25
+        },
+        {
+          "trial": 9,
+          "block": 15,
+          "start_bin": 1228,
+          "bins": 24
+        },
+        {
+          "trial": 10,
+          "block": 15,
+          "start_bin": 1353,
+          "bins": 24
+        },
+        {
+          "trial": 11,
+          "block": 15,
+          "start_bin": 1478,
+          "bins": 25
+        },
+        {
+          "trial": 12,
+          "block": 15,
+          "start_bin": 1603,
+          "bins": 25
+        },
+        {
+          "trial": 13,
+          "block": 15,
+          "start_bin": 1729,
+          "bins": 24
+        },
+        {
+          "trial": 14,
+          "block": 15,
+          "start_bin": 1854,
+          "bins": 25
+        },
+        {
+          "trial": 15,
+          "block": 15,
+          "start_bin": 1979,
+          "bins": 25
+        },
+        {
+          "trial": 16,
+          "block": 15,
+          "start_bin": 2105,
+          "bins": 24
+        },
+        {
+          "trial": 17,
+          "block": 15,
+          "start_bin": 2230,
+          "bins": 25
+        },
+        {
+          "trial": 18,
+          "block": 15,
+          "start_bin": 2355,
+          "bins": 25
+        },
+        {
+          "trial": 19,
+          "block": 15,
+          "start_bin": 2481,
+          "bins": 24
+        },
+        {
+          "trial": 20,
+          "block": 15,
+          "start_bin": 2606,
+          "bins": 8
+        }
+      ],
+      "words": []
+    }
+  ],
+  "alignment_sha256": "924ebac1b3d50dd283d147685385dcaa6b36dbe952b14a35fc0c1820395925ea",
+  "speech_source": "val_cache",
+  "isolated": {
+    "date": "2024.04.07",
+    "stats_behavior": "attempted",
+    "stats_blocks": [
+      12
+    ],
+    "listening_sha256": "ca7e1da0b0949788d861fac125c42b62f7c96f1b1faad834219cd0478f93db16",
+    "attempted_sha256": "a12d06815eaee0afd73a79035d27229e89ef17a135bb058d58b6e77758dbb792"
+  },
+  "sha256": "70f8c2bafdcb432b1926250d66942f3fa02353b8b727dd1b246b702fd1d59079"
+}
