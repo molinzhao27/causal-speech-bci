@@ -99,11 +99,11 @@ def iter_hf_librispeech(num_shards):
     return gen(), digest.hexdigest()
 
 
-def iter_hf_modern_mix(spec: str):
+def iter_hf_modern_mix(spec: str, *, cleanup_shards: bool = False):
     """Stream a modern conversational + LibriSpeech parquet mix directly from HuggingFace CDN.
 
     Spec format: comma-separated `source:num_shards` entries, e.g.
-    `peoples_speech:40,ls360:30,ls500:15`.
+    `peoples_speech:90,ls360:48,ls500:32`.
     Supported sources (all ungated parquet):
       - `peoples_speech`: MLCommons/peoples_speech clean/train-XXXXX-of-00808.parquet
       - `ls100`: openslr/librispeech_asr clean/train.100/XXXX.parquet
@@ -152,11 +152,22 @@ def iter_hf_modern_mix(spec: str):
 
     def gen():
         for repo, rel in interleaved:
-            p = hf_hub_download(repo, rel, repo_type="dataset")
-            digest.update(f"{repo}:{rel}:{Path(p).stat().st_size}\0".encode())
-            table = pq.read_table(p, columns=["audio", "text"])
-            audios = table["audio"].to_pylist()
-            texts = table["text"].to_pylist()
+            p = Path(hf_hub_download(repo, rel, repo_type="dataset"))
+            try:
+                digest.update(f"{repo}:{rel}:{p.stat().st_size}\0".encode())
+                table = pq.read_table(str(p), columns=["audio", "text"])
+                audios = table["audio"].to_pylist()
+                texts = table["text"].to_pylist()
+            finally:
+                if cleanup_shards:
+                    try:
+                        blob = p.resolve()
+                        if p.is_symlink():
+                            p.unlink(missing_ok=True)
+                        if blob.exists():
+                            blob.unlink(missing_ok=True)
+                    except OSError:
+                        pass
             for audio_obj, text in zip(audios, texts, strict=True):
                 norm = normalize(text)
                 if not norm:
@@ -205,6 +216,10 @@ def parser():
     p.add_argument("--min-seconds", type=float, default=1.0)
     p.add_argument("--max-seconds", type=float, default=15.0)
     p.add_argument("--max-utterances", type=int, default=15000)
+    p.add_argument("--min-utterances", type=int, default=0,
+                   help="Fail if fewer than N utterances survive filtering (0 disables)")
+    p.add_argument("--cleanup-hf-shards", action="store_true",
+                   help="Delete each downloaded HuggingFace parquet shard after reading to keep scratch disk small")
     p.add_argument("--exclude-cache", type=Path, help="Skip exact normalized matches to /val/sentence")
     p.add_argument("--exclude-val-4grams", action="store_true",
                    help="Also skip any utterance sharing a normalized word 4-gram with /val/sentence (requires --exclude-cache)")
@@ -228,7 +243,7 @@ def run(args):
     hf_mix = str(getattr(args, "hf_modern_mix", "") or "").strip()
     is_hf = is_hf_ls or bool(hf_mix)
     if hf_mix:
-        sources, digest = iter_hf_modern_mix(hf_mix)
+        sources, digest = iter_hf_modern_mix(hf_mix, cleanup_shards=bool(getattr(args, "cleanup_hf_shards", False)))
         source_label = f"hf_mix:{hf_mix}"
     elif is_hf_ls:
         sources, digest = iter_hf_librispeech(args.hf_librispeech_shards)
@@ -306,6 +321,9 @@ def run(args):
                     break
             if not sentences:
                 raise ValueError("No utterances survived the source and duration filters")
+            min_utts = int(getattr(args, "min_utterances", 0) or 0)
+            if min_utts > 0 and len(sentences) < min_utts:
+                raise ValueError(f"Only {len(sentences)} utterances survived filtering, below --min-utterances {min_utts}")
             cache.create_dataset("offsets", data=offsets, dtype="<i8")
             cache.create_dataset("sentence", data=sentences, dtype=h5py.string_dtype("utf-8"))
             cache.attrs.update(sample_rate=16000, n_mels=80, source=source_label,

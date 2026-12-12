@@ -1154,10 +1154,13 @@ class StemAligner:
         if frames.size(0) < 2:
             return zero
         mu, sd, cov = self._moments(frames)
+        # Standard Deep CORAL Frobenius scaling: (1 / (4*d)) * ||C_s - C_t||_F^2
+        # keeps covariance alignment O(0.05-0.15), on par with mean and std MSE.
+        coral_cov = (cov - self.cov).pow(2).sum() / (4.0 * float(cov.size(0)))
         return (
             F.mse_loss(mu, self.mean)
             + F.mse_loss(sd, self.std)
-            + F.mse_loss(cov, self.cov)
+            + coral_cov
         )
 
 
@@ -3180,9 +3183,12 @@ def run(args: argparse.Namespace) -> dict:
             saved_info = {k: v for k, v in fd.read_run_info(out).items() if k not in ("versions", "eligible_conv_epochs", "best_from_parent_fallback")}
             curr_info = {k: v for k, v in run_info.items() if k not in ("versions", "eligible_conv_epochs", "best_from_parent_fallback")}
             if "settings" in saved_info:
+                # Allow micro_batch_size to adapt across GPUs (e.g. 40GB A100 <-> 96GB G4) without mutating run.json.
+                resume_override_keys = ("micro_batch_size",)
                 saved_info["settings"] = {
                     k: v for k, v in saved_info["settings"].items()
                     if k not in runtime_only_keys
+                    and k not in resume_override_keys
                     and not (k == "length_bucket_mult" and v in (0, 1))
                     and not (k == "bucket_token_norm" and v == "batch")
                     and not (k == "bucket_ctc_norm" and v == "batch")
@@ -3194,6 +3200,11 @@ def run(args: argparse.Namespace) -> dict:
                     and not (k == "kd_every_n" and v == 1)
                     and not (k == "stem_align_weight" and v == 0)
                     and not (k == "freeze_lora_ffn" and not v)
+                }
+                curr_info = dict(curr_info)
+                curr_info["settings"] = {
+                    k: v for k, v in curr_info["settings"].items()
+                    if k not in resume_override_keys
                 }
             if args.teacher_ckpt:
                 config["teacher_sha256"] = saved_info.get("config", {}).get("teacher_sha256")
