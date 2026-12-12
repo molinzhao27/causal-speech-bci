@@ -36,6 +36,7 @@ struct DemoView: View {
         .background(Color.black.ignoresSafeArea())
         .foregroundStyle(.white)
         .task(id: demo.selected) { await demo.loadPreview() }
+        .onDisappear { Task { await demo.prepareBenchmark() } }
         .sheet(isPresented: $showBenchmark) {
             VStack {
                 Picker("Benchmark encoder", selection: $benchmarkEncoder) {

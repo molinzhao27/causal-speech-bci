@@ -9,7 +9,7 @@ struct CausalBCIBenchApp: App {
                 if ProcessInfo.processInfo.arguments.contains("--autorun-v2d") {
                     V2dAutorunView()
                 } else {
-                    DemoView()
+                    ConversationStudioView()
                 }
             }.preferredColorScheme(.dark)
         }

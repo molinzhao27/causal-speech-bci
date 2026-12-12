@@ -12,7 +12,22 @@ targets:
     sources:
       - App
       - path: Resources
-        excludes: ["*.mlpackage", "Spikes", "trial_*.bin"]
+        excludes: ["*.mlpackage", "Spikes", "Conversation", "trial_*.bin"]
+      - path: Resources/Conversation
+        includes: ["conversation_pack.json", "conversation_pack.bin"]
+        optional: true
+        buildPhase: resources
+      # Allowlist the trained export only. Xcode compiles its two packages.
+      - path: .inputs/CausalV2d
+        includes:
+          - CausalV2dEncoder.mlpackage
+          - WhisperV2dDecoder.mlpackage
+          - tokenizer_meta.json
+          - bundle_manifest.json
+          - day_affines.bin
+          - sink_states.npz
+        optional: true
+        buildPhase: resources
       - path: Resources/Spikes
         type: folder
         buildPhase: resources

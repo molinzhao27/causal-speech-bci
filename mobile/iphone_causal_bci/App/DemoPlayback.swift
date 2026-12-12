@@ -185,3 +185,236 @@ final class DemoPlayback: ObservableObject {
 
     private static func ms(_ value: Double) -> String { String(format: "%.0f ms", value) }
 }
+
+struct StudioConfiguration: Equatable {
+    var directory: URL?
+    var useFixedGate = true
+    var extendedHold = true
+
+    static func installed(index: String, in documents: URL = .documentsDirectory,
+                          resources: URL? = Bundle.main.resourceURL) -> Self {
+        let candidates = [documents.appendingPathComponent("CausalV2d"), resources,
+                          documents.appendingPathComponent("V2dHostReplay")]
+        let found = candidates.compactMap { $0 }.first { url in
+            func exists(_ path: String) -> Bool {
+                FileManager.default.fileExists(atPath: url.appendingPathComponent(path).path)
+            }
+            guard let m = try? v2dJSON(V2dManifest.self, url.appendingPathComponent("bundle_manifest.json")),
+                !m.isArchitectureStub, m.inChannels == 512, m.valIndexSha256 == index, (try? m.validate()) != nil,
+                ["tokenizer_meta.json", "day_affines.bin", "sink_states.npz"].allSatisfy(exists),
+                ["CausalV2dEncoder", "WhisperV2dDecoder"].allSatisfy({ exists($0 + ".mlmodelc") || exists($0 + ".mlpackage") })
+            else { return false }
+            return true
+        }
+        return Self(directory: found)
+    }
+}
+
+/// The worker cannot see the timeline or even the current cue. Keep Core ML
+/// compilation, state and synchronous inference off the main actor.
+private actor StudioInference {
+    private var decoder: ConversationDecoder?
+    private var selected: StudioConfiguration?
+    private var scoped: URL?
+
+    deinit { scoped?.stopAccessingSecurityScopedResource() }
+
+    func unload() {
+        decoder = nil
+        selected = nil
+        scoped?.stopAccessingSecurityScopedResource()
+        scoped = nil
+    }
+
+    func prepare(_ configuration: StudioConfiguration, index: String) throws -> (String, Double) {
+        guard let url = configuration.directory else {
+            throw BenchError("Select the trained CausalV2d model folder to decode this session.")
+        }
+        if configuration != selected {
+            unload()
+            if url.startAccessingSecurityScopedResource() { scoped = url }
+            do {
+                decoder = try ConversationDecoder(directory: url, valIndexSha256: index,
+                    fixedThreshold: configuration.useFixedGate, extendedHold: configuration.extendedHold)
+                selected = configuration
+            } catch {
+                unload()
+                throw error
+            }
+        }
+        guard let decoder else { throw BenchError("Could not open the live decoder") }
+        decoder.rewind()
+        return (decoder.modelName, decoder.threshold)
+    }
+
+    func consume(_ data: Data, day: Int) throws -> (ConversationPrediction, Double) {
+        guard let decoder else { throw BenchError("No active decoder") }
+        let start = clockMs()
+        let prediction = try autoreleasepool { try decoder.consume(data, day: day) }
+        return (prediction, clockMs() - start)
+    }
+}
+
+@MainActor
+final class StudioPlayback: ObservableObject {
+    enum Phase { case editing, loading, playing, paused, finished }
+
+    @Published var configuration: StudioConfiguration
+    @Published var speed = 1.0
+    @Published var error: String?
+    @Published private(set) var phase = Phase.editing
+    @Published private(set) var transcript = ConversationTranscript()
+    @Published private(set) var prediction: ConversationPrediction?
+    @Published private(set) var position = 0
+    @Published private(set) var raster = LiveRaster()
+    @Published private(set) var latency: Double?
+    @Published private(set) var modelName = ""
+    @Published private(set) var threshold = 0.35
+    @Published private(set) var current: ConversationBlock?
+    @Published private(set) var consumedInBlock = 0
+    @Published private(set) var overBudget = 0
+    @Published private(set) var chunks = 0
+    private(set) var timings = [Double]()
+    private let worker = StudioInference()
+    private var job: Task<Void, Never>?
+    private var token: UUID?
+    private var cursor: ConversationFrameStream?
+    private var predicting = false
+    private var pauseRequested = false
+    private var arrivalStart: ContinuousClock.Instant?
+    private var arriving = 0, heldFrames = 0
+    private var frameRate = 50.0
+
+    init(index: String) {
+        configuration = StudioConfiguration.installed(index: index)
+    }
+
+    // Only the clock advances between arrivals. Display never trails the
+    // most recently decoded frame or moves past the pending 16-bin quantum.
+    func playhead() -> Double {
+        let start = Double(position + heldFrames)
+        guard phase == .playing, let arrivalStart else { return start }
+        let d = arrivalStart.duration(to: .now).components
+        let elapsed = Double(d.seconds) + Double(d.attoseconds) / 1e18
+        return start + min(Double(arriving), max(0, floor(elapsed * frameRate)))
+    }
+
+    func start(_ timeline: ConversationTimelineModel, step: Bool = false) {
+        guard !timeline.blocks.isEmpty, phase != .playing && phase != .loading else { return }
+        let resume = phase == .paused
+        if !resume {
+            reset()
+            cursor = ConversationFrameStream(timeline)
+        }
+        let playID = UUID()
+        let prior = job
+        let settings = configuration
+        let duration = timeline.bins
+        token = playID
+        pauseRequested = false
+        error = nil
+        phase = resume ? .playing : .loading
+        job = Task {
+            await prior?.value
+            guard !Task.isCancelled, token == playID else { return }
+            let wasDisabled = UIApplication.shared.isIdleTimerDisabled
+            UIApplication.shared.isIdleTimerDisabled = true
+            defer { UIApplication.shared.isIdleTimerDisabled = wasDisabled }
+            do {
+                if !resume {
+                    let model = try await worker.prepare(settings, index: timeline.library.valIndexSha256)
+                    try Task.checkCancellation()
+                    modelName = model.0
+                    threshold = model.1
+                    if pauseRequested { phase = .paused; return }
+                    phase = .playing
+                }
+                let clock = ContinuousClock()
+                var due = clock.now
+                while position < duration {
+                    let frames = min(16, duration - position)
+                    if !step {
+                        // Monotonic arrival grid. Never sleep an extra interval for
+                        // time already spent predicting, or pre-read the next chunk.
+                        arrivalStart = due
+                        arriving = frames - heldFrames
+                        frameRate = 50 * speed
+                        due = due.advanced(by: .milliseconds(Double(arriving * 20) / speed))
+                        try await clock.sleep(until: due, tolerance: .zero)
+                    }
+                    try Task.checkCancellation()
+                    guard let packet = try cursor?.next() else { throw BenchError("Recording ended early") }
+                    predicting = true
+                    let (result, ms) = try await worker.consume(packet.samples, day: packet.arrival.clip.day)
+                    try Task.checkCancellation()
+                    predicting = false
+                    latency = ms
+                    chunks += 1
+                    timings.append(ms)
+                    if ms > 320 { overBudget += 1 }
+                    current = packet.arrival
+                    consumedInBlock = packet.slices.last?.local.upperBound ?? 0
+                    prediction = result
+                    transcript.observe(packet, result, computeMs: ms)
+                    raster.append(packet.samples, interval: step ? 0 : Double(packet.count) * 0.02 / speed)
+                    position = packet.endBin
+                    heldFrames = 0
+                    arrivalStart = nil
+                    if position == duration { phase = .finished; break }
+                    if pauseRequested || step { phase = .paused; break }
+                }
+            } catch is CancellationError {
+                // Cancelled before consuming, or deliberately discarded on reset.
+            } catch {
+                if token == playID {
+                    reset()
+                    self.error = error.localizedDescription
+                    await worker.unload()
+                }
+            }
+        }
+    }
+
+    func pause() {
+        guard phase == .playing || phase == .loading else { return }
+        if predicting || phase == .loading {
+            // Once an append starts the model owns that transition. Publish it
+            // exactly once, then suspend. Never rewind or silently drop samples.
+            pauseRequested = true
+        } else {
+            // Freeze the within-chunk clock too. Resume waits only for the
+            // remaining frames, then appends the original, complete quantum.
+            heldFrames = Int(playhead()) - position
+            arrivalStart = nil
+            job?.cancel()
+            phase = .paused
+        }
+    }
+
+    func reset() {
+        job?.cancel()
+        token = nil
+        arrivalStart = nil
+        heldFrames = 0
+        predicting = false
+        cursor = nil
+        phase = .editing
+        transcript = ConversationTranscript()
+        position = 0
+        consumedInBlock = 0
+        prediction = nil
+        modelName = ""
+        current = nil
+        raster = LiveRaster()
+        latency = nil
+        chunks = 0
+        overBudget = 0
+        timings.removeAll()
+    }
+
+    func close() async {
+        reset()
+        await job?.value
+        await worker.unload()
+    }
+}

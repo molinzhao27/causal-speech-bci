@@ -1,0 +1,133 @@
+import Foundation
+
+/// Keep a common prefix before aligning a revised tail, exactly as for the
+/// Python stream. Otherwise "yes" → "yes yes" can move the first arrival.
+func survivingWords(_ source: [String], _ changed: [String]) -> [(Int, Int)] {
+    let common = prefixCount(source, changed)
+    var matches = (0..<common).map { ($0, $0) }
+    if common < min(source.count, changed.count) {
+        let a = Array(source.dropFirst(common)), b = Array(changed.dropFirst(common))
+        for (i, j) in align(a, b).pairs where a[i] == b[j] {
+            matches.append((common + i, common + j))
+        }
+    }
+    return matches
+}
+
+struct ConversationMessage: Identifiable, Equatable {
+    let id: UUID
+    let isPartner: Bool
+    var words: [String]
+    var stable = 0
+    var endpoint: ConversationEndpoint?
+}
+
+/// Read-only observer of completed neural arrivals. No score or reference is
+/// returned to the decoder. Even a later-retracted false display stays counted.
+struct ConversationTranscript {
+    private(set) var messages = [ConversationMessage]()
+    private var activeID = UUID()
+    private var draft = [String]()
+    private var delivered = [String]()
+    private var references = [String]()
+    private var targetEnds = [Int?]()
+    private var draftTimes = [Double]()
+    private var releasedTimes = [Double]()
+    private var heard = Set<UUID>(), leaked = Set<UUID>()
+    private(set) var listeningFalseWords = 0, silenceFalseWords = 0
+    private(set) var listeningGateHits = 0, silenceGateHits = 0
+    private(set) var silenceBins = 0
+    private(set) var liveEdits = 0, deliveredEdits = 0
+    private(set) var releases = 0
+    var pending: Bool { !draft.isEmpty }
+    var referenceCount: Int { references.count }
+    var heardBlocks: Int { heard.count }
+    var leakedBlocks: Int { leaked.count }
+    var liveWER: Double? { referenceCount == 0 ? nil : Double(liveEdits) / Double(referenceCount) }
+    var deliveredWER: Double? { referenceCount == 0 ? nil : Double(deliveredEdits) / Double(referenceCount) }
+
+    // Only validation sentences have aligned neural word ends. An isolated
+    // go epoch is a task interval, not a neural word alignment.
+    var correctWordLagsMs: [Double] {
+        align(references, delivered).pairs.compactMap { r, h in
+            guard references[r] == delivered[h], let end = targetEnds[r] else { return nil }
+            return releasedTimes[h] - Double(end * 20)
+        }
+    }
+
+    mutating func observe(_ chunk: ConversationChunk, _ result: ConversationPrediction, computeMs: Double = 0) {
+        let previousCount = references.count
+        var offset = chunk.endBin - chunk.count
+        for slice in chunk.slices {
+            let b = slice.block
+            let source = (b.firstBin + slice.local.lowerBound)..<(b.firstBin + slice.local.upperBound)
+            switch b.clip.kind {
+            case .listening:
+                heard.insert(b.id)
+                let arrived = b.words.filter { source.contains($0.startBin) }.map(\.text)
+                if !arrived.isEmpty {
+                    if let i = messages.firstIndex(where: { $0.id == b.id }) {
+                        messages[i].words.append(contentsOf: arrived)
+                    } else {
+                        messages.append(.init(id: b.id, isPartner: true, words: arrived))
+                    }
+                }
+            case .speech:
+                // WER uses only words whose aligned ends have already passed.
+                for word in b.words where source.contains(word.endBin - 1) {
+                    references.append(word.text.lowercased())
+                    targetEnds.append(b.clip.day == -1 ? nil : offset + word.endBin - source.lowerBound)
+                }
+            case .silence:
+                silenceBins += slice.local.count
+            }
+            offset += slice.local.count
+        }
+        if result.fired {
+            if chunk.arrival.clip.kind == .listening { listeningGateHits += 1 }
+            if chunk.arrival.clip.kind == .silence { silenceGateHits += 1 }
+        }
+        let changed = draft != result.words
+        if changed {
+            let preserved = survivingWords(draft, result.words)
+            var arrivals = Array(repeating: Double(chunk.endBin * 20) + computeMs, count: result.words.count)
+            for (i, j) in preserved { arrivals[j] = draftTimes[i] }
+            draftTimes = arrivals
+            let added = result.words.count - preserved.count
+            if added > 0 {
+                switch chunk.arrival.clip.kind {
+                case .listening:
+                    listeningFalseWords += added
+                    leaked.insert(chunk.arrival.id)
+                case .silence:
+                    silenceFalseWords += added
+                case .speech:
+                    break
+                }
+            }
+        }
+        draft = result.words
+        let index = messages.lastIndex { $0.id == activeID }
+        if !draft.isEmpty {
+            let message = ConversationMessage(id: activeID, isPartner: false, words: draft,
+                stable: result.endpoint == nil ? result.stable : draft.count, endpoint: result.endpoint)
+            if let index { messages[index] = message } else { messages.append(message) }
+        } else if let index {
+            messages.remove(at: index)
+        }
+        if result.endpoint != nil, !draft.isEmpty {
+            releases += 1
+            delivered += draft
+            releasedTimes += draftTimes
+            draftTimes = []
+            draft = []
+            activeID = UUID()
+        }
+        if previousCount != referenceCount || result.endpoint != nil || changed {
+            if previousCount != referenceCount || result.endpoint != nil {
+                deliveredEdits = align(references, delivered).edits
+            }
+            liveEdits = draft.isEmpty ? deliveredEdits : align(references, delivered + draft).edits
+        }
+    }
+}
