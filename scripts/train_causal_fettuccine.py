@@ -3187,6 +3187,21 @@ def run(args: argparse.Namespace) -> dict:
         if args.resume and (out / "run.json").exists():
             saved_info = {k: v for k, v in fd.read_run_info(out).items() if k not in ("versions", "eligible_conv_epochs", "best_from_parent_fallback")}
             curr_info = {k: v for k, v in run_info.items() if k not in ("versions", "eligible_conv_epochs", "best_from_parent_fallback")}
+            if args.teacher_ckpt:
+                config["teacher_sha256"] = saved_info.get("config", {}).get("teacher_sha256")
+            if (
+                args.init_from_teacher != "none"
+                and saved_info.get("settings", {}).get("init_from_teacher") == args.init_from_teacher
+                and "init_from_teacher_sha256" in saved_info["settings"]
+            ):
+                settings["init_from_teacher_sha256"] = saved_info["settings"]["init_from_teacher_sha256"]
+            if "init_from_ckpt_sha256" in saved_info.get("settings", {}):
+                settings["init_from_ckpt_sha256"] = saved_info["settings"]["init_from_ckpt_sha256"]
+            if (out / "LAST.pt").exists():
+                # Initialization is historical provenance once the run has its own state.
+                settings.pop("init_from_ckpt", None)
+                if "init_from_ckpt" in saved_info.get("settings", {}):
+                    settings["init_from_ckpt"] = saved_info["settings"]["init_from_ckpt"]
             if "settings" in saved_info:
                 # Allow micro_batch_size to adapt across GPUs (e.g. 40GB A100 <-> 96GB G4) without mutating run.json.
                 resume_override_keys = ("micro_batch_size",)
@@ -3211,21 +3226,6 @@ def run(args: argparse.Namespace) -> dict:
                     k: v for k, v in curr_info["settings"].items()
                     if k not in resume_override_keys
                 }
-            if args.teacher_ckpt:
-                config["teacher_sha256"] = saved_info.get("config", {}).get("teacher_sha256")
-            if (
-                args.init_from_teacher != "none"
-                and saved_info.get("settings", {}).get("init_from_teacher") == args.init_from_teacher
-                and "init_from_teacher_sha256" in saved_info["settings"]
-            ):
-                settings["init_from_teacher_sha256"] = saved_info["settings"]["init_from_teacher_sha256"]
-            if "init_from_ckpt_sha256" in saved_info["settings"]:
-                settings["init_from_ckpt_sha256"] = saved_info["settings"]["init_from_ckpt_sha256"]
-            if (out / "LAST.pt").exists():
-                # Initialization is historical provenance once the run has its own state.
-                settings.pop("init_from_ckpt", None)
-                if "init_from_ckpt" in saved_info["settings"]:
-                    settings["init_from_ckpt"] = saved_info["settings"]["init_from_ckpt"]
             if saved_info != curr_info:
                 raise ValueError("Resume settings, alignments, or cache split differ from the original run")
         else:
