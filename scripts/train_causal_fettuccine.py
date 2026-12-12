@@ -3030,7 +3030,9 @@ def run(args: argparse.Namespace) -> dict:
             raise ValueError("Pilot training requires a matching historical dataset, channel count and cutoff")
         if device.type == "cuda":
             torch.set_float32_matmul_precision("high")
-            torch.backends.cudnn.benchmark = True
+            # Variable-length Conv1d inputs trigger catastrophic cuDNN 9.x autotuner thrashing
+            # (measured 1,852 ms vs 4.9 ms = 378x slowdown on A100 cuDNN 9.29); keep False.
+            torch.backends.cudnn.benchmark = False
             train.preload()
             val.preload()
 
