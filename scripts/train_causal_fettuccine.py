@@ -1830,8 +1830,12 @@ def train_causal_batch(
     bucket_denoms: dict | None = None,
     async_metrics: bool = False,
     audio_backward=None,
+    stem_aligner: StemAligner | None = None,
+    stem_align_weight: float = 0.0,
 ) -> dict:
     """Accumulate gradients over micro-batches with token-weighted CE + example-weighted Aux CTC."""
+    if stem_aligner is not None and float(stem_align_weight) > 0.0:
+        raise ValueError("--stem-align-weight > 0 requires dual-view training (--dual-view-crop-weight > 0)")
     model.train()
     optimizer.zero_grad(set_to_none=True)
     n_total = len(examples)
