@@ -1067,13 +1067,16 @@ class StemAligner:
 
     @staticmethod
     def _moments(frames: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        x = frames.float()
-        mu = x.mean(dim=0)
-        xc = x - mu
-        n = max(1, x.size(0) - 1)
-        cov = (xc.T @ xc) / float(n)
-        sd = cov.diag().clamp_min(1e-6).sqrt()
-        return mu, sd, cov
+        # Disable AMP autocast so (xc.T @ xc) stays fp32 under bf16/fp16 CUDA training.
+        dev_type = frames.device.type if frames.device.type in ("cuda", "cpu", "mps") else "cpu"
+        with torch.amp.autocast(device_type=dev_type, enabled=False):
+            x = frames.float()
+            mu = x.mean(dim=0)
+            xc = x - mu
+            n = max(1, x.size(0) - 1)
+            cov = (xc.T @ xc) / float(n)
+            sd = cov.diag().clamp_min(1e-6).sqrt()
+            return mu, sd, cov
 
     @torch.no_grad()
     def update(self, stem_embeds: torch.Tensor, lengths: Sequence[int]) -> None:
@@ -1085,12 +1088,12 @@ class StemAligner:
             return
         mu, sd, cov = self._moments(frames)
         if self.mean is None:
-            self.mean, self.std, self.cov = mu.detach().clone(), sd.detach().clone(), cov.detach().clone()
+            self.mean, self.std, self.cov = mu.detach().float().clone(), sd.detach().float().clone(), cov.detach().float().clone()
         else:
             m = self.momentum
-            self.mean.lerp_(mu.detach(), m)
-            self.std.lerp_(sd.detach(), m)
-            self.cov.lerp_(cov.detach(), m)
+            self.mean.lerp_(mu.detach().float(), m)
+            self.std.lerp_(sd.detach().float(), m)
+            self.cov.lerp_(cov.detach().float(), m)
 
     @torch.no_grad()
     def prewarm(self, audio: AudioRehearsal, model, seed: int, max_utts: int = 64) -> None:

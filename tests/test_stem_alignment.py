@@ -188,3 +188,26 @@ def test_architecture_options_omits_default_double_gelu():
     assert "neural_entry_mode" not in cw.architecture_options({})
     assert "neural_entry_mode" not in cw.architecture_options({"neural_entry_mode": "double_gelu"})
     assert cw.architecture_options({"neural_entry_mode": "single_gelu"})["neural_entry_mode"] == "single_gelu"
+
+
+def test_stem_aligner_bf16_autocast_update_and_loss():
+    aligner = tcf.StemAligner(torch.device("cpu"))
+    init = torch.randn(2, 16, 32, dtype=torch.float32)
+    aligner.update(init, [16, 12])
+    assert aligner.mean.dtype == torch.float32
+    assert aligner.std.dtype == torch.float32
+    assert aligner.cov.dtype == torch.float32
+    # Simulate CUDA/CPU bf16 autocast during training update() and loss()
+    bf16_embeds = torch.randn(2, 16, 32, dtype=torch.bfloat16, requires_grad=True)
+    with torch.amp.autocast(device_type="cpu", dtype=torch.bfloat16):
+        aligner.update(bf16_embeds.detach(), [14, 10])
+        assert aligner.mean.dtype == torch.float32
+        assert aligner.std.dtype == torch.float32
+        assert aligner.cov.dtype == torch.float32
+        loss = aligner.loss(bf16_embeds, [
+            {"spikes": torch.zeros(16, 4), "active_bins": (0, 14), "is_silent": False},
+            {"spikes": torch.zeros(16, 4), "active_bins": (0, 10), "is_silent": False},
+        ])
+    assert loss.dtype == torch.float32 and torch.isfinite(loss)
+    loss.backward()
+    assert bf16_embeds.grad is not None and torch.isfinite(bf16_embeds.grad).all()
