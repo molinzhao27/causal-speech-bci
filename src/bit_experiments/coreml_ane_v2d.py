@@ -339,6 +339,7 @@ class Encoder(nn.Module):
                 or (model.lookahead_bins, model.chunk_bins) != (0, 16)):
             raise ValueError("Expected a zero-lookahead 16-bin frame_ln encoder with prefix sinks")
         self.adapter_ctc = model.ctc_tap == "adapter"
+        self.single_gelu = getattr(model, "neural_entry_mode", "double_gelu") == "single_gelu"
         enc = model.whisper.model.encoder
         assert_identity_stem(enc)
         self.bc = bc
@@ -387,7 +388,8 @@ class Encoder(nn.Module):
 
     def stream(self, spikes, chunk_pos_embed, valid, blocks, bias, mask, smooth, halos, keys, values):
         neural, smooth, halos = self.frontend(spikes, valid, blocks, bias, smooth, halos)
-        x = F.gelu(F.gelu(neural)) + chunk_pos_embed
+        entry = F.gelu(neural) if self.single_gelu else F.gelu(F.gelu(neural))
+        x = entry + chunk_pos_embed
         hidden, keys, values = self.stack(x, mask, keys, values)
         ck, cv = self.cross(hidden)
         logits = self.ctc_head(neural if self.adapter_ctc else hidden)
@@ -397,7 +399,8 @@ class Encoder(nn.Module):
     def forward(self, spikes, valid_mask, day_blocks, day_bias, attn_mask):
         neural = self.frontend(spikes, valid_mask, day_blocks, day_bias)
         seq = _seq(neural) if self.bc else neural
-        x = torch.cat((self.prefix_sink, F.gelu(F.gelu(seq))), dim=1)
+        entry = F.gelu(seq) if self.single_gelu else F.gelu(F.gelu(seq))
+        x = torch.cat((self.prefix_sink, entry), dim=1)
         positions = torch.arange(x.shape[1], device=x.device)
         x = self.positioned(_bc(x) if self.bc else x, positions, 1)
         hidden, _, _ = self.stack(x, attn_mask)

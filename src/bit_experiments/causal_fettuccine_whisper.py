@@ -71,6 +71,7 @@ V2D_DEFAULTS = {
     "rezero_masks_after_day_input": False,
     "inter_ctc_layer": 0,
     "inter_ctc_weight": 0.0,
+    "neural_entry_mode": "double_gelu",
 }
 
 
@@ -1140,6 +1141,7 @@ class CausalFettuccineWhisper(nn.Module):
         rezero_masks_after_day_input: bool = False,
         inter_ctc_layer: int = 0,
         inter_ctc_weight: float = 0.0,
+        neural_entry_mode: str = "double_gelu",
         audio_rehearsal: bool = False,
     ):
         super().__init__()
@@ -1169,6 +1171,8 @@ class CausalFettuccineWhisper(nn.Module):
             raise ValueError(f"inter_ctc_layer={inter_ctc_layer} exceeds encoder layers ({n_enc_layers})")
         if unet_causal_mode not in ("frame", "block", *FRAME_CAUSAL_MODES) or ctc_tap not in ("encoder", "adapter"):
             raise ValueError("Invalid U-Net mode or CTC tap")
+        if neural_entry_mode not in ("double_gelu", "single_gelu"):
+            raise ValueError(f"neural_entry_mode must be 'double_gelu' or 'single_gelu', got {neural_entry_mode!r}")
         if lora_targets == "attn_mlp":
             lora_targets = "attn_ffn"
         if lora_rank < 1 or lora_targets not in ("attn", "attn_ffn", "attn_cross_kv", "attn_cross_all", "attn_ffn_cross_all") or not 0 <= lora_dropout < 1:
@@ -1195,6 +1199,8 @@ class CausalFettuccineWhisper(nn.Module):
         self.lora_targets = lora_targets
         self.unfreeze_encoder_ln = unfreeze_encoder_ln
         self.ctc_tap = ctc_tap
+        self.neural_entry_mode = neural_entry_mode
+        self.freeze_lora_ffn = False
         self.encoder_dropout = float(encoder_dropout)
         self.encoder_layerdrop = float(encoder_layerdrop)
         self.rezero_masks_after_day_input = bool(rezero_masks_after_day_input)
@@ -1327,13 +1333,15 @@ class CausalFettuccineWhisper(nn.Module):
         self._invalidate_learned_parameters_cache()
         return super()._apply(fn, recurse=recurse)
 
-    def set_lora(self, enabled: bool) -> None:
+    def set_lora(self, enabled: bool, *, freeze_ffn: bool | None = None) -> None:
         self._invalidate_learned_parameters_cache()
-        for projection in self.whisper.model.modules():
+        ffn_frozen = self.freeze_lora_ffn if freeze_ffn is None else bool(freeze_ffn)
+        for name, projection in self.whisper.model.named_modules():
             if isinstance(projection, LoRAProjection):
                 projection.base.requires_grad_(False)
-                projection.a.requires_grad_(enabled)
-                projection.b.requires_grad_(enabled)
+                active = enabled and not (ffn_frozen and name.endswith((".fc1", ".fc2")))
+                projection.a.requires_grad_(active)
+                projection.b.requires_grad_(active)
         _build_learned_parameters_entry = learned_parameters(self)
         del _build_learned_parameters_entry
 
@@ -1601,10 +1609,16 @@ class CausalFettuccineWhisper(nn.Module):
         if t_enc > encoder.embed_positions.num_embeddings:
             self._extend_encoder_positions(t_enc)
 
-        inputs_embeds = F.gelu(encoder.conv1(neural.transpose(1, 2)))
-        inputs_embeds = F.gelu(encoder.conv2(inputs_embeds))
+        if self.neural_entry_mode == "single_gelu":
+            inputs_embeds = F.gelu(encoder.conv2(encoder.conv1(neural.transpose(1, 2))))
+        else:
+            inputs_embeds = F.gelu(encoder.conv1(neural.transpose(1, 2)))
+            inputs_embeds = F.gelu(encoder.conv2(inputs_embeds))
         inputs_embeds = inputs_embeds.permute(0, 2, 1)
-        return self._encoder_tail(inputs_embeds, neural, trial_lens, valid_lengths, bidirectional=bidirectional)
+        out = self._encoder_tail(inputs_embeds, neural, trial_lens, valid_lengths, bidirectional=bidirectional)
+        if self.training:
+            out.__dict__["stem_embeds"] = inputs_embeds
+        return out
 
     def encode_audio_rehearsal(
         self, mel_list: Sequence[torch.Tensor], *, bidirectional: bool = False, causal_stem: bool = True,
@@ -1642,6 +1656,8 @@ class CausalFettuccineWhisper(nn.Module):
         valid = torch.arange(x.size(1), device=x.device) < valid_lengths[:, None]
         x = x.masked_fill(~valid.unsqueeze(-1), 0)
         out = self._encoder_tail(x, x, lengths, valid_lengths, bidirectional=bidirectional, audio=True)
+        if self.training:
+            out.__dict__["stem_embeds"] = x
         tap = x if self.ctc_tap == "adapter" else out.last_hidden_state[:, self.prefix_sink_bins:]
         out.__dict__["ctc_logits"] = self.ctc_head(tap)
         if self.inter_ctc_head is not None:
@@ -1897,7 +1913,10 @@ class CausalFettuccineWhisper(nn.Module):
         if self.causal_input_center_tau_bins:
             updated = (*updated, center_state)
         encoder = self.whisper.model.encoder
-        x = F.gelu(encoder.conv2(F.gelu(encoder.conv1(neural)))).transpose(1, 2)
+        if self.neural_entry_mode == "single_gelu":
+            x = F.gelu(encoder.conv2(encoder.conv1(neural))).transpose(1, 2)
+        else:
+            x = F.gelu(encoder.conv2(F.gelu(encoder.conv1(neural)))).transpose(1, 2)
         return x, neural.transpose(1, 2), signal[:, :, -smooth_halo.shape[2]:].contiguous(), tuple(updated)
 
     def _encode_block(self, raw, write, smooth, halos, keys, values, day_id, *, return_inter: bool = False):

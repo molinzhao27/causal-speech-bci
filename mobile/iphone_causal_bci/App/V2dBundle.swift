@@ -329,6 +329,7 @@ struct MetalSpec: Decodable {
   }
   let version, nEncLayers, nDecLayers, ffnDim, decoderFfnDim: Int
   let quantMode, encoderQuant, unetCausalMode, ctcTap: String
+  let neuralEntryMode: String?
   let widths: [Int]
   let ctcClasses, blankId, lookaheadBins, weightBytes: Int
   let centerTau: Float
@@ -372,6 +373,7 @@ struct MetalSpec: Decodable {
       d / m.nHeads <= 256, d / m.nHeads > 0,
       (1...4096).contains(ctcClasses), (0..<ctcClasses).contains(blankId),
       ["frame_ln", "frame_ln_stationary"].contains(unetCausalMode),
+      ["double_gelu", "single_gelu"].contains(neuralEntryMode ?? "double_gelu"),
       ["adapter", "encoder"].contains(ctcTap), centerTau.isFinite, centerTau >= 0,
       lookaheadBins == 0, weightBytes > 0, weightBytes <= Int(UInt32.max), weightBytes % 16384 == 0,
       2*m.maxSourcePositions*d*max(nEncLayers,nDecLayers) <= Int(UInt32.max)+1,

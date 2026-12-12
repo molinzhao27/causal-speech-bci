@@ -9,6 +9,7 @@ final class MetalFrontend {
   private let c, d: Int
   private let alphaBits: Int
   private let stationary: Bool
+  private let singleGelu: Bool
   private let widths: [Int]
   private let spikes, valid: V2dBuffer
   private let raw, present, blocks, bias, pos, order, smooth, signal: MTLBuffer
@@ -24,6 +25,7 @@ final class MetalFrontend {
     let widths = spec.widths
     let stationary = spec.unetCausalMode == "frame_ln_stationary"
     self.stationary = stationary
+    self.singleGelu = (spec.neuralEntryMode ?? "double_gelu") == "single_gelu"
     self.widths = widths
     self.c = c
     self.d = d
@@ -126,7 +128,7 @@ final class MetalFrontend {
     e.bind(neural, 0)
     e.bind(pos, 1)
     e.bind(x, 2)
-    e.args([16 * d], 3)
+    e.args([16 * d, singleGelu ? 1 : 0], 3)
     e.groups((16 * d + 127) / 128, threads: 128)
   }
 }

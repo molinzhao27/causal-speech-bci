@@ -578,9 +578,12 @@ kernel void windows(device const float *x [[buffer(0)]], device const float *ski
     for (uint i=0;i<left;++i) halo[i*c+j]=signal[n+i];
 }
 kernel void positioned(device const float *neural [[buffer(0)]], device const half *pos [[buffer(1)]],
-                       device float *out [[buffer(2)]], constant uint &size [[buffer(3)]],
+                       device float *out [[buffer(2)]], constant uint2 &a [[buffer(3)]],
                        uint i [[thread_position_in_grid]]) {
-    if (i<size) out[i]=gelu(gelu(neural[i]))+float(pos[i]);
+    if (i<a.x) {
+        float g = gelu(neural[i]);
+        out[i] = (a.y ? g : gelu(g)) + float(pos[i]);
+    }
 }
 
 kernel void blankProb(device const float *logits [[buffer(0)]], device half *blank [[buffer(1)]],

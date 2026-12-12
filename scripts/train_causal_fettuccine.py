@@ -1020,7 +1020,7 @@ class AudioRehearsal:
             x = x + torch.from_numpy(noise)
         return x
 
-    def backward(self, model, prompt, rng, device):
+    def backward(self, model, prompt, rng, device, *, stem_aligner: StemAligner | None = None):
         """Normalize CE over all supervised tokens and CTC over all sampled utterances."""
         args = self.args
         ids = rng.integers(len(self.targets), size=args.audio_rehearsal_batch_size)
@@ -1034,6 +1034,8 @@ class AudioRehearsal:
                 mels = [self._augment_mel(m, rng, max_mel_frames) for m in mels]
             with fd.autocast(device):
                 enc = model.encode_audio_rehearsal(mels, causal_stem=args.audio_rehearsal_causal_stem)
+                if stem_aligner is not None and getattr(enc, "stem_embeds", None) is not None:
+                    stem_aligner.update(enc.stem_embeds, [n - model.prefix_sink_bins for n in enc.valid_lengths_cpu])
                 logits, labels, _, _ = _teacher_forced_sparse(model, enc, [self.targets[i] for i in rows], prompt)
                 ce = F.cross_entropy(logits.float(), labels, reduction="sum") / n_tokens
                 ctc = ce.new_zeros(())
@@ -1051,6 +1053,112 @@ class AudioRehearsal:
                 loss.backward()
             totals += torch.stack((ce.detach(), ctc.detach()))
         return totals
+
+
+class StemAligner:
+    """Training-only Layer-0 moment + CORAL alignment to the frozen Whisper audio stem (+0 deployed params)."""
+
+    def __init__(self, device: torch.device, *, momentum: float = 0.05):
+        self.device = device
+        self.momentum = float(momentum)
+        self.mean: torch.Tensor | None = None
+        self.std: torch.Tensor | None = None
+        self.cov: torch.Tensor | None = None
+
+    @staticmethod
+    def _moments(frames: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        x = frames.float()
+        mu = x.mean(dim=0)
+        xc = x - mu
+        n = max(1, x.size(0) - 1)
+        cov = (xc.T @ xc) / float(n)
+        sd = cov.diag().clamp_min(1e-6).sqrt()
+        return mu, sd, cov
+
+    @torch.no_grad()
+    def update(self, stem_embeds: torch.Tensor, lengths: Sequence[int]) -> None:
+        pieces = [stem_embeds[i, :n] for i, n in enumerate(lengths) if n > 0]
+        if not pieces:
+            return
+        frames = torch.cat(pieces, dim=0)
+        if frames.size(0) < 2:
+            return
+        mu, sd, cov = self._moments(frames)
+        if self.mean is None:
+            self.mean, self.std, self.cov = mu.detach().clone(), sd.detach().clone(), cov.detach().clone()
+        else:
+            m = self.momentum
+            self.mean.lerp_(mu.detach(), m)
+            self.std.lerp_(sd.detach(), m)
+            self.cov.lerp_(cov.detach(), m)
+
+    @torch.no_grad()
+    def prewarm(self, audio: AudioRehearsal, model, seed: int, max_utts: int = 64) -> None:
+        n_total = len(audio.targets)
+        if n_total == 0:
+            return
+        rng = np.random.default_rng([int(seed), 918273])
+        count = min(int(max_utts), n_total)
+        ids = rng.choice(n_total, size=count, replace=False)
+        max_mel_frames = max(2, 2 * (model.whisper.model.encoder.embed_positions.num_embeddings - model.prefix_sink_bins) - 1)
+        was_training = model.training
+        model.eval()
+        all_frames = []
+        bs = max(1, int(audio.args.micro_batch_size))
+        for start in range(0, len(ids), bs):
+            rows = ids[start:start + bs]
+            mels = [torch.from_numpy(audio.frames[audio.offsets[i]:audio.offsets[i + 1]].T) for i in rows]
+            if audio.has_aug:
+                mels = [audio._augment_mel(m, rng, max_mel_frames) for m in mels]
+            conv1, conv2 = model.audio_stem["conv1"], model.audio_stem["conv2"]
+            mel_lens = [m.size(1) for m in mels]
+            lengths = [(n + 1) // 2 for n in mel_lens]
+            padded = torch.nn.utils.rnn.pad_sequence([m.T for m in mels], batch_first=True).transpose(1, 2).to(conv1.weight)
+            def _conv(x, layer):
+                if audio.args.audio_rehearsal_causal_stem:
+                    return F.gelu(F.conv1d(F.pad(x, (2, 0)), layer.weight, layer.bias, stride=layer.stride))
+                return F.gelu(layer(x))
+            x = _conv(padded, conv1)
+            if not audio.args.audio_rehearsal_causal_stem:
+                end = torch.tensor(mel_lens, device=x.device)[:, None]
+                x = x.masked_fill((torch.arange(x.size(-1), device=x.device) >= end)[:, None], 0)
+            x = _conv(x, conv2).transpose(1, 2)
+            for i, n in enumerate(lengths):
+                if n > 0:
+                    all_frames.append(x[i, :n].float())
+        if was_training:
+            model.train()
+        if all_frames:
+            frames = torch.cat(all_frames, dim=0)
+            if frames.size(0) >= 2:
+                mu, sd, cov = self._moments(frames)
+                self.mean, self.std, self.cov = mu.detach().clone(), sd.detach().clone(), cov.detach().clone()
+
+    def loss(self, stem_embeds: torch.Tensor, chunk: Sequence[dict]) -> torch.Tensor:
+        zero = stem_embeds.new_zeros((), dtype=torch.float32)
+        if self.mean is None or self.std is None or self.cov is None:
+            return zero
+        pieces = []
+        t_max = stem_embeds.size(1)
+        for i, ex in enumerate(chunk):
+            if ex.get("is_silent", False):
+                continue
+            lo, hi = ex.get("active_bins", (0, len(ex["spikes"])))
+            lo = max(0, min(int(lo), t_max))
+            hi = max(lo, min(int(hi), t_max))
+            if hi - lo > 0:
+                pieces.append(stem_embeds[i, lo:hi])
+        if not pieces:
+            return zero
+        frames = torch.cat(pieces, dim=0)
+        if frames.size(0) < 2:
+            return zero
+        mu, sd, cov = self._moments(frames)
+        return (
+            F.mse_loss(mu, self.mean)
+            + F.mse_loss(sd, self.std)
+            + F.mse_loss(cov, self.cov)
+        )
 
 
 def slice_encoder_prefixes(model, encoder, row_indices, crop_bins):
@@ -1152,6 +1260,7 @@ def train_dual_view_batch(
     flush_pad_bins: int = 0, kd_scale: float = 1.0, ema=None, anchors=None, day_anchor_l2=0.,
     label_smoothing=0.0, decoder_batches=None, staged_ctc_batches=None, bucket_denoms: dict | None = None,
     async_metrics: bool = False, audio_backward=None,
+    stem_aligner: StemAligner | None = None, stem_align_weight: float = 0.0,
 ):
     if kd_logit_mode not in KD_LOGIT_MODES:
         raise ValueError(f"Unsupported --kd-logit-mode {kd_logit_mode!r}; expected one of {KD_LOGIT_MODES}")
@@ -1237,6 +1346,9 @@ def train_dual_view_batch(
         metric_names.append("inter_ctc_loss")
     if kd_dec_hidden_weight:
         metric_names.append("kd_dec_hidden_loss")
+    use_stem_align = bool(stem_aligner is not None and stem_align_weight > 0.0)
+    if use_stem_align:
+        metric_names.append("stem_align_loss")
     metric_rows = []
     for lo in range(0, len(examples), micro_batch):
         mb_idx = lo // micro_batch
@@ -1448,6 +1560,9 @@ def train_dual_view_batch(
                 hidden_kd = hidden_kd * float(kd_scale)
                 logit_kd = logit_kd * float(kd_scale)
                 dec_hidden_kd = dec_hidden_kd * float(kd_scale)
+            stem_align = zero
+            if use_stem_align and getattr(enc, "stem_embeds", None) is not None:
+                stem_align = stem_aligner.loss(enc.stem_embeds, chunk) * (len(chunk) / len(examples))
             loss = (
                 full_ce
                 + crop_weight * crop_ce
@@ -1457,6 +1572,7 @@ def train_dual_view_batch(
                 + kd_dec_hidden_weight * dec_hidden_kd
                 + model.aux_phoneme_ctc_weight * phoneme_ctc
                 + inter_weight * inter_ctc
+                + float(stem_align_weight) * stem_align
             )
         if day_anchor_l2 and lo == 0:
             loss = loss + day_anchor_l2 * day_anchor_penalty(model.day_input, anchors)
@@ -1468,6 +1584,8 @@ def train_dual_view_batch(
             values.append(inter_ctc)
         if kd_dec_hidden_weight:
             values.append(dec_hidden_kd)
+        if use_stem_align:
+            values.append(stem_align)
         metric_rows.append(torch.stack([v.detach() for v in values]))
     if audio_backward is not None:
         audio_backward()
@@ -2603,6 +2721,12 @@ def parser() -> argparse.ArgumentParser:
                    help="Max SpecAugment frequency mask width in mel bins (2 masks; 0=off)")
     p.add_argument("--audio-rehearsal-specaug-time", type=int, default=0,
                    help="Max SpecAugment time mask width in 100 Hz frames (2 masks capped at 15%%; 0=off)")
+    p.add_argument("--neural-entry-mode", choices=("double_gelu", "single_gelu"), default="double_gelu",
+                   help="Neural stem activation before encoder ('single_gelu' removes the -0.0735 double-GELU floor)")
+    p.add_argument("--stem-align-weight", type=float, default=0.0,
+                   help="Training-only Layer-0 moment+CORAL alignment loss weight to frozen audio_stem (+0 deployed params)")
+    p.add_argument("--freeze-lora-ffn", action="store_true",
+                   help="Freeze fc1/fc2 LoRA weights during training while retaining them in checkpoints")
     p.add_argument("--micro-batch-size", type=int, default=8)
     p.add_argument("--eval-batch-size", type=int, default=0,
                    help="Validation physical batch size (0 defaults to --micro-batch-size)")
@@ -2760,6 +2884,10 @@ def run(args: argparse.Namespace) -> dict:
             raise ValueError("--audio-rehearsal-cache requires positive --audio-rehearsal-prob")
         if args.audio_rehearsal_ctc_weight > 0 and args.ctc_tap == "adapter":
             raise ValueError("Audio rehearsal CTC requires --ctc-tap encoder (adapter tap differs from audio stem)")
+    if not math.isfinite(args.stem_align_weight) or args.stem_align_weight < 0.0:
+        raise ValueError("--stem-align-weight must be finite and non-negative")
+    if args.stem_align_weight > 0.0 and args.audio_rehearsal_cache is None:
+        raise ValueError("--stem-align-weight > 0 requires --audio-rehearsal-cache")
     out, device = args.out, torch.device(args.device)
     if args.cache is None:
         cache_name = "t12_b2t24_cache.h5" if args.dataset_preset == "t12" else "t15_b2t25_cache.h5"
@@ -2839,6 +2967,8 @@ def run(args: argparse.Namespace) -> dict:
         or (args.init_from_teacher != "none")
         or (args.bucket_token_norm != "batch")
         or (args.bucket_ctc_norm != "batch")
+        or bool(args.stem_align_weight)
+        or bool(args.freeze_lora_ffn)
     )
     full_view = conv or bool(
         args.dual_mask_bidir_prob
@@ -2931,6 +3061,7 @@ def run(args: argparse.Namespace) -> dict:
             *v3_defaults, *cw.V2D_DEFAULTS, *word_options, "label_smoothing", "adapter_widths", "length_bucket_mult", "bucket_token_norm",
             "bucket_ctc_norm", "kd_top_k", "kd_dec_hidden_weight", "kd_logit_mode", "kd_trim_teacher_flush",
             "kd_every_n", "lr_lora", "lr_day", "freeze_day_stage1", "lr_min", "weight_decay", "init_from_teacher",
+            "stem_align_weight", "freeze_lora_ffn",
             "conv_recall_floor", "conv_recall_tolerance", "warmup_epochs", "conv_max_wer_regression", "save_eval_snapshots", "resume", "out", "cache", "alignments", "device", "rclone_dest", "rclone_bin", "prefix_eval_max_trials",
             "allow_older_remote_overwrite", *runtime_only_keys, *cw.ARCHITECTURE_DEFAULTS, *V2_SETTINGS, *CONV_SETTINGS,
         }
@@ -2976,6 +3107,10 @@ def run(args: argparse.Namespace) -> dict:
             settings["lr_day"] = float(args.lr_day)
         if args.freeze_day_stage1:
             settings["freeze_day_stage1"] = True
+        if args.stem_align_weight > 0.0:
+            settings["stem_align_weight"] = float(args.stem_align_weight)
+        if args.freeze_lora_ffn:
+            settings["freeze_lora_ffn"] = True
         if args.lr_min is not None:
             settings["lr_min"] = float(args.lr_min)
         if args.weight_decay is not None:
@@ -3053,6 +3188,8 @@ def run(args: argparse.Namespace) -> dict:
                     and not (k == "kd_trim_teacher_flush" and not v)
                     and not (k == "freeze_day_stage1" and not v)
                     and not (k == "kd_every_n" and v == 1)
+                    and not (k == "stem_align_weight" and v == 0)
+                    and not (k == "freeze_lora_ffn" and not v)
                 }
             if args.teacher_ckpt:
                 config["teacher_sha256"] = saved_info.get("config", {}).get("teacher_sha256")
@@ -3101,6 +3238,7 @@ def run(args: argparse.Namespace) -> dict:
             load_options = {"audio_rehearsal": True} if audio_cache is not None else {}
             model, tokenizer = cw.load_causal_model(out, **load_options)
             model.fast_causal_attn = bool(args.fast_causal_attn)
+            model.freeze_lora_ffn = bool(args.freeze_lora_ffn)
             _verify_kd_d_model(model, teacher, args.kd_hidden_weight, args.kd_dec_hidden_weight)
             anchors = {} if args.day_anchor_l2 else None
             teacher_warm_info = warm_start_from_teacher(
@@ -3325,6 +3463,9 @@ def run(args: argparse.Namespace) -> dict:
         run_json_synced = False
         eos_id = int(model.whisper.config.eos_token_id)
         audio = AudioRehearsal(audio_cache, tokenizer, eos_id, args) if audio_cache is not None else None
+        stem_aligner = StemAligner(device) if (audio is not None and args.stem_align_weight > 0.0) else None
+        if stem_aligner is not None:
+            stem_aligner.prewarm(audio, model, args.seed)
         wait_id = model.wait_token_id
         use_days = model.day_input is not None or getattr(teacher, "day_input", None) is not None
         prompt = tokenizer.prefix_tokens
@@ -3497,7 +3638,7 @@ def run(args: argparse.Namespace) -> dict:
                     audio_rng = np.random.default_rng([args.seed, epoch, 3])
 
                     def audio_backward():
-                        audio_metrics.append(audio.backward(model, prompt, audio_rng, device))
+                        audio_metrics.append(audio.backward(model, prompt, audio_rng, device, stem_aligner=stem_aligner))
 
                 crop_count = silent_count = total_seen = rescaled_count = 0
                 with fd.prefetch_iter(lambda: training_batches(epoch), args.prefetch_batches) as batches:
@@ -3525,6 +3666,8 @@ def run(args: argparse.Namespace) -> dict:
                                 decoder_batches=decoder_batches, staged_ctc_batches=staged_ctc,
                                 bucket_denoms=bucket_denoms, async_metrics=True,
                                 audio_backward=audio_backward if rehearse else None,
+                                stem_aligner=stem_aligner,
+                                stem_align_weight=float(args.stem_align_weight),
                             ))
                         else:
                             crop_count += sum(ex["is_crop"] for ex in examples)
@@ -3534,6 +3677,8 @@ def run(args: argparse.Namespace) -> dict:
                                 silence_ctc_weight=args.silence_ctc_weight, decoder_batches=decoder_batches,
                                 bucket_denoms=bucket_denoms, async_metrics=True,
                                 audio_backward=audio_backward if rehearse else None,
+                                stem_aligner=stem_aligner,
+                                stem_align_weight=float(args.stem_align_weight),
                             ))
                             if ema is not None:
                                 update_ema(model, ema)
@@ -3579,6 +3724,8 @@ def run(args: argparse.Namespace) -> dict:
                         record[name] = float(np.mean([b[name] for b in batch_stats]))
                     if args.kd_dec_hidden_weight:
                         record["kd_dec_hidden_loss"] = float(np.mean([b["kd_dec_hidden_loss"] for b in batch_stats]))
+                    if stem_aligner is not None:
+                        record["stem_align_loss"] = float(np.mean([b["stem_align_loss"] for b in batch_stats]))
                     record["effective_lexical_tokens"] = sum(b["effective_lexical_tokens"] for b in batch_stats)
                     record["time_rescaled_trials"] = rescaled_count
 

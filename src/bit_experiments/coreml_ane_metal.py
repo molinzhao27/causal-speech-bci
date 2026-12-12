@@ -374,6 +374,11 @@ def export_pack(
         "quant_mode": quant,
         "encoder_quant": quant,
         "unet_causal_mode": model.unet_causal_mode,
+        **(
+            {"neural_entry_mode": model.neural_entry_mode}
+            if getattr(model, "neural_entry_mode", "double_gelu") != "double_gelu"
+            else {}
+        ),
         "widths": list(model.widths),
         "ctc_tap": model.ctc_tap,
         "ctc_classes": model.ctc_head[1].out_features,
