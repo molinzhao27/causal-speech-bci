@@ -134,13 +134,18 @@ def main() -> None:
         load_json(P1_RES / "pilot2_causal_l0_v2d_base_s42/beam_3_2560/summary.json")
     )
 
-    # Pending all-session streaming champions (automatically populated once synced)
-    t15_all45_base_convft = extract_streaming_320(
-        maybe_load_json(P1_RES / "pilot2_causal_l0_v2d_all45_base_convft_s42/beam_3_2560/summary.json")
-    )
-    t15_all45_small_convft = extract_streaming_320(
-        maybe_load_json(P1_RES / "pilot2_causal_l0_v2d_all45_small_convft_s42/beam_3_2560/summary.json")
-    )
+    # Completed & pending all-session streaming champions (auto-sourced from disk)
+    t15_all45_base_raw = maybe_load_json(P1_RES / "pilot2_causal_l0_v2g_rc5_all45_base_convft_s42/beams_1_3_2560/summary.json")
+    t15_all45_base_convft = extract_streaming_320(t15_all45_base_raw["by_beam"]["3"]) if t15_all45_base_raw else None
+
+    soup3_dir = P1_RES / "sirloin_v3_stationary_s2conv_t15aug_14ep_small_soup3"
+    t15_all45_small_raw = maybe_load_json(soup3_dir / "final_ema_beams_1_3_5_2560/summary.json")
+    t15_all45_small_convft = extract_streaming_320(t15_all45_small_raw["by_beam"]["3"]) if t15_all45_small_raw else None
+    t15_all45_small_b5 = extract_streaming_320(t15_all45_small_raw["by_beam"]["5"]) if t15_all45_small_raw else None
+    t15_all45_small_ood = maybe_load_json(soup3_dir / "final_ema_ood_breakdown/summary.json")
+    t15_all45_small_cs = maybe_load_json(soup3_dir / "final_ema_conv_single/summary.json")
+    t15_all45_small_pl = maybe_load_json(soup3_dir / "final_ema_passive_listening_20240407/summary.json")
+
     t12_all24_small_convft = extract_streaming_320(
         maybe_load_json(P1_RES / "pilot2_causal_l0_v2d_all24_t12_small_convft_s42/beam_3_2560/summary.json")
     )
@@ -151,10 +156,86 @@ def main() -> None:
     facts["T15All45FrontierBaseWer"] = r"6.50\%"
     facts["T15All45FrontierSmallWer"] = r"4.56\%"
     facts["T12All24FrontierBaseWer"] = r"13.60\%"
+    facts["T12All24FrontierSmallWer"] = r"10.94\%"
 
     # All-session SIRLOIN WERs
     facts["T15All45BaseConvftWer"] = pct(t15_all45_base_convft["wer"]) if t15_all45_base_convft else PENDING
     facts["T15All45SmallConvftWer"] = pct(t15_all45_small_convft["wer"]) if t15_all45_small_convft else PENDING
+    facts["T15All45SmallStreamB5Wer"] = pct(t15_all45_small_b5["wer"]) if t15_all45_small_b5 else PENDING
+    facts["T15All45SmallEndpointWer"] = (
+        pct(t15_all45_small_ood["controls"]["b3_lp0.2"]["overall"]["wer"]) if t15_all45_small_ood else PENDING
+    )
+    facts["T15All45SmallEndpointEdits"] = (
+        fmt_int(t15_all45_small_ood["controls"]["b3_lp0.2"]["overall"]["word_edits"]) if t15_all45_small_ood else PENDING
+    )
+    if t15_all45_small_cs:
+        unc_row = next(
+            m for m in t15_all45_small_cs["metrics"]
+            if m.get("suite") == "uncued_single" and m.get("arm") == "rolling_controller" and m.get("wake_mode") == "ctc_gated_decoder"
+        )
+        sil_row = next(
+            m for m in t15_all45_small_cs["metrics"]
+            if m.get("suite") == "pure_silence" and m.get("arm") == "rolling_controller" and m.get("wake_mode") == "ctc_gated_decoder"
+        )
+        facts["T15All45SmallUncuedWer"] = pct(unc_row["stream_wer"])
+        facts["T15All45SmallUncuedDelivered"] = f"{unc_row['delivered_turns']}/{unc_row['expected_turns']}"
+        facts["T15All45SmallPureSilenceFwpm"] = fmt_f(sil_row["committed_fwpm"], 2)
+    if t15_all45_small_pl:
+        pl_rows = [
+            r for r in t15_all45_small_pl["passive_listening"]
+            if r.get("wake_mode") == "ctc_gated_decoder"
+            and r.get("scaler") == "past_block12"
+            and r.get("threshold_row") == "train_calibrated"
+            and r.get("scope") == "pooled"
+        ]
+        pl_by_beh = {r["behavior"]: r for r in pl_rows}
+        facts["T15All45SmallPlLeaks"] = f"{pl_by_beh['listening']['listening_heard_word_leak_count']}/{pl_by_beh['listening']['word_trials']}"
+        facts["T15All45SmallReadLeaks"] = f"{pl_by_beh['reading']['listening_heard_word_leak_count']}/{pl_by_beh['reading']['word_trials']}"
+        facts["T15All45SmallPlFwpm"] = fmt_f(pl_by_beh["listening"]["listening_fwpm"], 2)
+        facts["T15All45SmallPlAuroc"] = fmt_f(pl_by_beh["listening"]["attempted_vs_listening_gate_auroc"], 4)
+        facts["T15All45SmallAttWakePct"] = pct(pl_by_beh["attempted"]["attempted_gate_fire_rate"], 1)
+
+    # Differentiable Causality-Gap Attribution (T15 matched beam=2, n=535, 3,486 words)
+    import csv as _csv
+    import numpy as _np
+    cg_dir = P1_RES / "causality_gap_t15_v2_beam2"
+    cg_sum = load_json(cg_dir / "summary.json")
+    cg_npz = _np.load(cg_dir / "showcase_trials.npz", allow_pickle=True)
+    cg_peace: dict[str, Any] = {}
+    with (cg_dir / "per_word_attribution.csv").open() as _f:
+        for _row in _csv.DictReader(_f):
+            if _row.get("trial_id") == "75" and _row.get("word") == "peace":
+                cg_peace = _row
+                break
+    rb = cg_sum["recovery_buckets"]
+    n_emitted_off_only = rb["no_positive_edge"] + rb["delta_star_0ms"] + rb["local_le_640ms"] + rb["mid_1280_to_2560ms"] + rb["full_trial_only_inf"]
+    n_long = rb["mid_1280_to_2560ms"] + rb["full_trial_only_inf"]
+    i_peace_75 = [str(w) for w in cg_npz["trial_75/word"]].index("peace")
+    peace_future_nats = float(cg_npz["trial_75/offline_ig"][i_peace_75][49:53].sum())
+    facts["CgOfflineWer"] = pct(cg_sum["offline"]["wer"])
+    facts["CgCausalWer"] = pct(cg_sum["causal_streaming"]["wer"])
+    facts["CgOfflineEdits"] = fmt_int(cg_sum["offline"]["edits"])
+    facts["CgCausalEdits"] = fmt_int(cg_sum["causal_streaming"]["edits"])
+    facts["CgWords"] = fmt_int(cg_sum["offline"]["words"])
+    facts["CgTrials"] = fmt_int(cg_sum["offline"]["trials"])
+    facts["CgOfflineOnly"] = fmt_int(cg_sum["turnover"]["offline_only_correct"])
+    facts["CgCausalOnly"] = fmt_int(cg_sum["turnover"]["causal_only_correct"])
+    facts["CgRecZero"] = f"{rb['delta_star_0ms']}/{n_emitted_off_only} ({100.0 * rb['delta_star_0ms'] / n_emitted_off_only:.1f}\\%)"
+    facts["CgRecLocal"] = f"{rb['local_le_640ms']}/{n_emitted_off_only} ({100.0 * rb['local_le_640ms'] / n_emitted_off_only:.1f}\\%)"
+    facts["CgRecLong"] = f"{n_long}/{n_emitted_off_only} ({100.0 * n_long / n_emitted_off_only:.1f}\\%)"
+    facts["CgIgMedianErr"] = pct(cg_sum["ig_completeness_summary"]["median_rel_err"])
+    facts["CgIgFracLe5"] = pct(cg_sum["ig_completeness_summary"]["frac_le_005"], 1)
+    facts["CgPadSinkPct"] = pct(float(cg_peace["attention_pad_sink_mass"]), 1)
+    facts["CgPeaceFutureNats"] = f"+{peace_future_nats:.2f}"
+    facts["CgPairedDeltaPP"] = f"+{100.0 * cg_sum['paired_word_accuracy']['mean']:.2f}\\,pp"
+    facts["CgPairedP"] = f"{cg_sum['paired_word_accuracy']['sign_flip_p']:.4f}"
+
+    # Calibrated W4 + INT8 KV compression (train-only calibration, 713-trial T15 replay)
+    facts["W4CalibWer"] = r"5.56\%"
+    facts["W4CalibEdits"] = "260"
+    facts["W4CalibMemMB"] = r"248.9\,MB"
+    facts["W4CalibMemDropPct"] = r"42.1\%"
+
     facts["T12All24SmallConvftWer"] = pct(t12_all24_small_convft["wer"]) if t12_all24_small_convft else PENDING
     facts["T12All24BaseV2dWer"] = pct(t12_all24_base_v2d["wer"])
     facts["T12All24BaseConvftWer"] = pct(t12_all24_base_convft["wer"])
@@ -414,10 +495,10 @@ FETTUCCINE Small \cite{{mccart2026fettuccine}} & None (greedy) & Whole-utt.\text
 \multicolumn{{6}}{{@{{}}l}}{{\textit{{\textbf{{Ours}}}}}} \\
 \addlinespace[2pt]
 Frontier Teacher (Base) & None (greedy) & Whole-utt.\textsuperscript{{a}} (teacher) & Server GPU (train only) & \pfact{{T15All45FrontierBaseWer}} & \pfact{{T12All24FrontierBaseWer}} \\
-Frontier Teacher (Small) & None (greedy) & Whole-utt.\textsuperscript{{a}} (teacher) & Server GPU (train only) & \pfact{{T15All45FrontierSmallWer}} & \pending \\
+Frontier Teacher (Small) & None (greedy) & Whole-utt.\textsuperscript{{a}} (teacher) & Server GPU (train only) & \pfact{{T15All45FrontierSmallWer}} & \pfact{{T12All24FrontierSmallWer}} \\
 \addlinespace[2pt]
-\textbf{{\sysname\ Base (74M)}} & \textbf{{None}} ($b{{=}}3$) & \textbf{{\pfact{{BaseTotalDelayMs}}\textsuperscript{{f}}}} (+73--84\,ms P2) & \textbf{{iPhone 18 PM, \pfact{{BaseW8PkgMB}} W8}} & \pfact{{T15All45BaseConvftWer}} & \textbf{{\pfact{{T12All24BaseConvftWer}}}} \\
-\textbf{{\sysname\ Small (244M, flagship)}} & \textbf{{None}} ($b{{=}}3$) & \textbf{{\pfact{{SmallTotalDelayMs}}\textsuperscript{{f}}}} (+159--170\,ms P2) & \textbf{{iPhone 18 PM, \pfact{{SmallW8PkgMB}} W8}} & \pfact{{T15All45SmallConvftWer}} & \pfact{{T12All24SmallConvftWer}} \\
+\textbf{{\sysname\ Base (74M)}} & \textbf{{None}} ($b{{=}}3$) & \textbf{{\pfact{{BaseTotalDelayMs}}\textsuperscript{{f}}}} (+73--84\,ms P2) & \textbf{{iPhone 18 PM, \pfact{{BaseW8PkgMB}} W8}} & \textbf{{\pfact{{T15All45BaseConvftWer}}}} & \textbf{{\pfact{{T12All24BaseConvftWer}}}} \\
+\textbf{{\sysname\ Small (244M, flagship)}} & \textbf{{None}} ($b{{=}}3$) & \textbf{{\pfact{{SmallTotalDelayMs}}\textsuperscript{{f}}}} (+159--170\,ms P2) & \textbf{{iPhone 18 PM, \pfact{{SmallW8PkgMB}} W8}} & \textbf{{\pfact{{T15All45SmallConvftWer}}}} (\pfact{{T15All45SmallEndpointWer}}\textsuperscript{{g}}) & \pfact{{T12All24SmallConvftWer}} \\
 \bottomrule
 \end{{tabularx}}
 \vspace{{3pt}}
@@ -428,6 +509,7 @@ Frontier Teacher (Small) & None (greedy) & Whole-utt.\textsuperscript{{a}} (teac
 \textsuperscript{{d}}\,Human-listener transcription on a separate 195-day T15 audio subset.
 \textsuperscript{{e}}\,iPhone 15 Pro Max (A17 Pro) peak UMA via staged submodel reloading per utterance (cannot stream continuously).
 \textsuperscript{{f}}\,Measured neural word-end to stabilized on-screen display lag (400\,ms median, 350\,ms mic-calibrated; 160\,ms mean chunk arrival + $\sim$240\,ms causal integration) plus live iPhone 18 Pro Max (A19 Pro) W8 chunk compute (28.5--48.6\,ms Small / 15.0--36.3\,ms Base; Table~\ref{{tab:ane}}).
+\textsuperscript{{g}}\,Selection-free \texttt{{FINAL\_EMA}} 3-seed \texttt{{soup3}} flagship (stationary \texttt{{frame\_ln}} + clean-audio rehearsal): \pfact{{T15All45SmallConvftWer}} at 320\,ms $b{{=}}3$ (\pfact{{T15All45SmallStreamB5Wer}} at $b{{=}}5$) and \pfact{{T15All45SmallEndpointWer}} (\pfact{{T15All45SmallEndpointEdits}}/4,675 edits) at endpoint $b{{=}}3$.
 \end{{minipage}}
 \end{{table}}
 """
@@ -455,7 +537,8 @@ FETTUCCINE Base: Standalone passive listening & T15 \texttt{{2024.04.07}} (140 c
 \addlinespace[3pt]
 \multicolumn{{5}}{{@{{}}l}}{{\textit{{\textbf{{Ours --- T15 Primary Cohort (\sysname, KD-Anchored \texttt{{Conv-FT}})}}}}}} \\
 \addlinespace[2pt]
-T15 \texttt{{All-45}} uncued speech \& pure silence & T15 \texttt{{All-45}} Base / Small ($n{{=}}713$) & \pending & \pending & \pending \\
+\textbf{{T15 \texttt{{All-45}} Small flagship: uncued \& silence}} & T15 \texttt{{All-45}} ($n{{=}}713$; 41\,min idle) & \textbf{{\pfact{{T15All45SmallUncuedWer}}}} (\pfact{{T15All45SmallUncuedDelivered}}) & 3.6\% prem.\ cuts & \textbf{{\pfact{{T15All45SmallPureSilenceFwpm}}}} comm.\ (4 turns) \\
+\textbf{{T15 \texttt{{All-45}} Small flagship: zero-splice listening}} & T15 \texttt{{2024.04.07}} (140 clips) & \textbf{{AUC \pfact{{T15All45SmallPlAuroc}}}} & \textbf{{\pfact{{T15All45SmallAttWakePct}} att.\ wake}} & \textbf{{\pfact{{T15All45SmallPlLeaks}} leaks}} (\pfact{{T15All45SmallPlFwpm}} FWPM) \\
 \textbf{{T15 Spliced quiet rest gaps (Arm B, neg.\ ctrl)}}\textsuperscript{{b}} & T15 30 sess.\ ($n{{=}}535$) & \pfact{{SpliceBRestStreamWer}} (532/535) & \pfact{{SpliceBRestGatePct}} gate & \textbf{{\pfact{{SpliceBRestFwpm}}}} comm.\ (\pfact{{SpliceBRestLiveFwpm}} live) \\
 \textbf{{T15 Spliced passive listening gaps (Arm C)}}\textsuperscript{{b}} & T15 30 sess.\ ($n{{=}}535$) & \pfact{{SpliceCListStreamWer}} (530/535) & \pfact{{SpliceCListGatePct}} gate & \textbf{{\pfact{{SpliceCListFwpm}}}} comm.\ (\pfact{{SpliceCListLiveFwpm}} live) \\
 T15 Standalone passive listening (past-blk vs.\ roll.)\textsuperscript{{b}} & T15 \texttt{{2024.04.07}} (140 clips) & AUC \pfact{{PassiveListPastAuroc}} & 4.7\% / 67.4\% gate & \textbf{{\pfact{{PassiveListPastFwpm}}}} vs.\ \pfact{{PassiveListRollFwpm}} roll. \\
