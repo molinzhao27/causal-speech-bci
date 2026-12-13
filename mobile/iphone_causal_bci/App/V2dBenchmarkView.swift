@@ -29,9 +29,13 @@ import UniformTypeIdentifiers
 
 struct V2dBenchmarkView: View {
   @State private var directory: URL? = {
-    let url = URL.documentsDirectory.appendingPathComponent("CausalV2d")
-    return FileManager.default.fileExists(
-      atPath: url.appendingPathComponent("bundle_manifest.json").path) ? url : nil
+    let candidates = [
+      URL.documentsDirectory.appendingPathComponent("CausalV2d"),
+      Bundle.main.resourceURL,
+    ].compactMap { $0 }
+    return candidates.first {
+      FileManager.default.fileExists(atPath: $0.appendingPathComponent("bundle_manifest.json").path)
+    }
   }()
   @State private var picking = false
   @State private var units = Compute.ane
@@ -47,7 +51,10 @@ struct V2dBenchmarkView: View {
         Button {
           picking = true
         } label: {
-          LabeledContent("Model bundle", value: directory?.lastPathComponent ?? "Choose folder…")
+          LabeledContent(
+            "Model bundle",
+            value: directory == Bundle.main.resourceURL
+              ? "Embedded SIRLOIN" : (directory?.lastPathComponent ?? "Choose folder…"))
         }
         Picker("Compute units", selection: $units) {
           ForEach(Compute.allCases) { Text($0.rawValue).tag($0) }

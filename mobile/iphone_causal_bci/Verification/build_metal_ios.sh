@@ -25,6 +25,9 @@ ln -sfn "$app/Verification/build/MetalApp" "$build/App"
 ln -sfn "$app/Kernels" "$build/Kernels"
 if [[ $spec == "$app/Kernels/project.yml" ]]; then
   ln -sfn "$(cd "$resources" && pwd -P)" "$build/Resources"
+  if [[ -d "$app/.inputs" ]]; then
+    ln -sfn "$app/.inputs" "$build/.inputs"
+  fi
 fi
 xcodegen generate --spec "$spec" --project-root "$build" --project "$build"
 xcodebuild -project "$build/CausalBCIBench.xcodeproj" -scheme CausalBCIBench \

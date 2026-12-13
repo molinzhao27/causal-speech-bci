@@ -137,8 +137,11 @@ final class ConversationDecoder {
     let threshold: Double
     let modelName: String
 
-    // Training-only calibration in step0_conv_baselines/v2g_convft_listening_20240407.
-    private static let calibratedModel = "6f2126fcc51a9522b9393a40cb71d2f60a2855d5dc4b1a571c55df3db0562c8b"
+    // Training-only CTC calibrations for audited T15 checkpoints.
+    private static let calibratedThresholds: [String: Double] = [
+        "6f2126fcc51a9522b9393a40cb71d2f60a2855d5dc4b1a571c55df3db0562c8b": 0.0006946921348571778,
+        "de1ec049977a1040403bc26a1a8bda082ed725f8d427dba1d3470174fa6bf49b": 0.0013289451599121096,
+    ]
 
     init(directory: URL, valIndexSha256: String, compute: Compute = .ane,
          fixedThreshold: Bool = true, extendedHold: Bool = true) throws {
@@ -154,9 +157,9 @@ final class ConversationDecoder {
         budget = min(96, m.cacheSize - runtime.meta.prefixTokens.count)
         capacity = min(1488, m.neuralCapacity / 16 * 16)
         gate = ConversationGate(extendedHold: extendedHold)
-        threshold = !fixedThreshold && m.checkpointSha256 == Self.calibratedModel ? 0.0006946921348571778 : 0.35
-        let name = m.dModel == 768 ? "Small" : m.dModel == 512 ? "Base" : "\(m.dModel)d"
-        modelName = "\(name) · \(m.quant.uppercased())"
+        threshold = !fixedThreshold ? (Self.calibratedThresholds[m.checkpointSha256] ?? 0.35) : 0.35
+        let name = m.dModel == 1024 ? "Medium" : m.dModel == 768 ? "Small" : m.dModel == 512 ? "Base" : "\(m.dModel)d"
+        modelName = m.pureMetal ? "\(name) · \(m.quant.uppercased()) Metal" : "\(name) · \(m.quant.uppercased())"
     }
 
     // Retain compiled functions across takes. The next arrival reseeds both states.

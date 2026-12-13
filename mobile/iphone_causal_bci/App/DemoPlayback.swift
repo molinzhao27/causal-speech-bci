@@ -202,7 +202,8 @@ struct StudioConfiguration: Equatable {
             guard let m = try? v2dJSON(V2dManifest.self, url.appendingPathComponent("bundle_manifest.json")),
                 !m.isArchitectureStub, m.inChannels == 512, m.valIndexSha256 == index, (try? m.validate()) != nil,
                 ["tokenizer_meta.json", "day_affines.bin", "sink_states.npz"].allSatisfy(exists),
-                ["CausalV2dEncoder", "WhisperV2dDecoder"].allSatisfy({ exists($0 + ".mlmodelc") || exists($0 + ".mlpackage") })
+                (m.pureMetal && exists("metal_weights.bin"))
+                    || ["CausalV2dEncoder", "WhisperV2dDecoder"].allSatisfy({ exists($0 + ".mlmodelc") || exists($0 + ".mlpackage") })
             else { return false }
             return true
         }
