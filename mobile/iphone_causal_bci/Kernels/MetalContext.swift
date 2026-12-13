@@ -64,26 +64,6 @@ private func mapWeights(_ url: URL, device: MTLDevice, spec: MetalSpec) throws -
   return result
 }
 
-extension MTLComputeCommandEncoder {
-  @inline(__always) func bind(_ buffer: MTLBuffer, _ index: Int, offset: Int = 0) {
-    setBuffer(buffer, offset: offset, index: index)
-  }
-  @inline(__always) func bind(_ w: MetalWeight, _ index: Int) { bind(w.buffer, index, offset: w.offset) }
-
-  @inline(__always) func args(_ values: [Int], _ index: Int) {
-    withUnsafeTemporaryAllocation(of: UInt32.self, capacity: values.count) { words in
-      for i in values.indices { words[i] = UInt32(values[i]) }
-      setBytes(words.baseAddress!, length: words.count * 4, index: index)
-    }
-  }
-
-  @inline(__always) func groups(_ width: Int, _ height: Int = 1, _ depth: Int = 1, threads: Int = 32) {
-    dispatchThreadgroups(
-      MTLSize(width: width, height: height, depth: depth),
-      threadsPerThreadgroup: MTLSize(width: threads, height: 1, depth: 1))
-  }
-}
-
 extension MTLBuffer {
   var u32: UnsafeMutablePointer<UInt32> { contents().assumingMemoryBound(to: UInt32.self) }
   var fp32: UnsafeMutablePointer<Float> { contents().assumingMemoryBound(to: Float.self) }
@@ -95,21 +75,29 @@ final class MetalContext {
   private let queue: MTLCommandQueue
   let weights: [String: MetalWeight]
   let control: MTLBuffer
+  let accounting: MetalAccounting
+  let blocksPerHead: Int
+  var scaleBytes: Int { 2 * blocksPerHead }
+  let q11: Bool
   private let partials: MTLBuffer
   let programs: [String: MTLComputePipelineState]
-  private let mv: [MTLComputePipelineState]
   let projection: [MTLComputePipelineState]
-  private let alignedMV: [MTLComputePipelineState]
-  private let shortMM, shortNarrowMM, narrowMM: MTLComputePipelineState
-  private let alignedMM: MTLComputePipelineState
-  private let mm: MTLComputePipelineState
+  private struct Products {
+    let mv, alignedMV: [MTLComputePipelineState]
+    let compactQKV, compactFFN: MTLComputePipelineState?
+    let mm, longMM, alignedMM, narrowMM, shortMM, shortNarrowMM: MTLComputePipelineState
+  }
+  private let products: [Int: Products]
+  private let cacheProjection: [Int: MTLComputePipelineState]
+  let projectTurn: MTLComputePipelineState?
+  var projectsIntoCache: Bool { !cacheProjection.isEmpty }
   private let halfMM: MTLComputePipelineState
 
-  init(_ m: V2dManifest, directory: URL) throws {
+  init(_ m: V2dManifest, directory: URL, kv: MetalKVMode, indirect: Bool, beamDraft: Bool = false, revisionDraft: Bool = false) throws {
     guard let spec = m.metal, let device = MTLCreateSystemDefaultDevice(),
       let queue = device.makeCommandQueue(),
       let partials = device.makeBuffer(length: 4 * 16 * 1024 * 4, options: .storageModePrivate),
-      let control = device.makeBuffer(length: 96, options: .storageModeShared)
+      let control = device.makeBuffer(length: 4 * (32 + m.cacheSize + (beamDraft ? 45 : 0)), options: .storageModeShared)
     else { throw BenchError("Cannot initialize the Metal device, queue or scratch buffers") }
     #if !targetEnvironment(simulator)
       guard device.supportsFamily(.apple7) else {
@@ -117,8 +105,14 @@ final class MetalContext {
       }
     #endif
     self.device = device
+    q11 = kv == .q11
+    blocksPerHead = kv.blocksPerHead
     self.queue = queue
+    accounting = MetalAccounting(m, kv)
     self.control = control
+    for i in 0..<m.cacheSize {
+      control.fp32[32 + i] = Float(pow(Double(i + 1), 0.2))
+    }
     self.partials = partials
     self.weights = try mapWeights(
       directory.appendingPathComponent("metal_weights.bin"), device: device, spec: spec)
@@ -131,7 +125,7 @@ final class MetalContext {
       library = try device.makeDefaultLibrary(bundle: .main)
     #endif
     let weightBits = weights["vocab"]!.spec.bits
-    func pipeline(_ name: String, _ bits: Int = 0, _ rows: Int = 0, short: Bool = false) throws
+    func pipeline(_ name: String, _ bits: Int = 0, _ rows: Int = 0, short: Bool = false, packed: Bool = false) throws
       -> MTLComputePipelineState
     {
       let constants = MTLFunctionConstantValues()
@@ -152,31 +146,103 @@ final class MetalContext {
         var h = UInt16(m.dModel / m.nHeads)
         constants.setConstantValue(&h, type: .ushort, index: 2)
       }
+      if ["flash", "flashMatrix", "appendKV", "ingest", "ingestANE", "projectCache", "revisionCross"].contains(name) {
+        var compact = packed
+        constants.setConstantValue(&compact, type: .bool, index: 5)
+        var grouped = packed && kv.blocksPerHead > 1
+        constants.setConstantValue(&grouped, type: .bool, index: 9)
+        var wide = packed && kv == .q11
+        constants.setConstantValue(&wide, type: .bool, index: 7)
+      }
+      if ["smoothCausal", "dayAffine", "revisionSmooth", "revisionAffine"].contains(name) {
+        var precise = m.dayAffines.dtype == "<f4"
+        constants.setConstantValue(&precise, type: .bool, index: 6)
+      }
+      if ["embed", "appendKV", "flash", "expandBeam", "followGreedy", "gemmAligned"].contains(name) {
+        var enabled = beamDraft
+        constants.setConstantValue(&enabled, type: .bool, index: 8)
+      }
       let f = try library.makeFunction(name: name, constantValues: constants)
-      let p = try device.makeComputePipelineState(function: f)
+      let descriptor = MTLComputePipelineDescriptor()
+      descriptor.computeFunction = f
+      descriptor.threadGroupSizeIsMultipleOfThreadExecutionWidth = name != "expandBeam" && name != "followGreedy"
+      #if !targetEnvironment(simulator)
+        // Only arrival kernels can enter an ICB. Long projections and
+        // bidirectional revision run directly. Their wider tiles should
+        // never set the temporary storage requirement of a beam program.
+        descriptor.supportIndirectCommandBuffers =
+          indirect && name != "gemmLong" && name != "ingestANE" && name != "projectCache"
+          && !name.hasPrefix("revision")
+      #endif
+      let p = try device.makeComputePipelineState(descriptor: descriptor, options: [], reflection: nil)
       guard p.threadExecutionWidth == 32, p.maxTotalThreadsPerThreadgroup >= (name == "projectTop" ? 256 : 128)
       else {
         throw BenchError("Unexpected SIMD width or threadgroup limit for " + name)
       }
       return p
     }
-    projection = try (1...8).map { try pipeline("projectTop", weightBits, $0) }
-    alignedMM = try pipeline("gemmAligned", weightBits)
-    narrowMM = try pipeline("gemmAligned", weightBits, 8)
-    shortMM = try pipeline("gemmAligned", weightBits, 16, short: true)
-    shortNarrowMM = try pipeline("gemmAligned", weightBits, 8, short: true)
-    alignedMV = try (1...8).map { try pipeline("gemvAligned", weightBits, $0) }
-    mm = try pipeline("gemm", weightBits)
+    projection = m.dModel % 32 == 0 ? try (Array(1...8) + (beamDraft ? [10, 13] : [])).map {
+      try pipeline("projectTop", weightBits, $0)
+    } : []
+    var table = [Int: Products]()
+    // Specializations have both code and driver state. Do not instantiate
+    // eight generic beam kernels for every precision of an all-aligned pack.
+    // Keep all eight widths for each path this model can actually invoke.
+    let matrices = spec.tensors.filter { !$0.value.raw && $0.key != "ctc" }.values
+    let compact = m.dModel <= 256 && m.dModel % 32 == 0
+    for (bits, group) in Dictionary(grouping: matrices, by: { $0.bits }) {
+      let aligned = group.contains { $0.cols % 32 == 0 }
+      let irregular = group.contains { $0.cols % 32 != 0 }
+      table[bits] = try Products(
+        mv: irregular ? (1...8).map { try pipeline("gemv", bits, $0) } : [],
+        alignedMV: aligned ? (1...(beamDraft || revisionDraft ? 16 : 8)).map { try pipeline("gemvAligned", bits, $0) } : [],
+        compactQKV: compact ? pipeline("compactQKV", bits) : nil,
+        compactFFN: compact ? pipeline("compactFFN", bits) : nil,
+        mm: pipeline("gemm", bits),
+        longMM: pipeline("gemmLong", bits),
+        alignedMM: pipeline("gemmAligned", bits),
+        narrowMM: pipeline("gemmAligned", bits, 8),
+        shortMM: pipeline("gemmAligned", bits, 16, short: true),
+        shortNarrowMM: pipeline("gemmAligned", bits, 8, short: true))
+    }
+    var packs = [Int: MTLComputePipelineState]()
+    if m.pureMetal && m.dModel >= 512 && m.dModel / m.nHeads == 64 {
+      for (name, spec) in spec.tensors where name == "cross_kv" || (name.hasPrefix("enc.") && name.hasSuffix(".qkv")) {
+        let packed = name == "cross_kv" ? kv.packsCross : kv.packsEncoder
+        let index = spec.bits + (packed ? 32 : 0)
+        if packs[index] == nil { packs[index] = try pipeline("projectCache", spec.bits, packed: packed) }
+      }
+    }
+    cacheProjection = packs
+    if !packs.isEmpty && m.pass2MaxBins > 0, let cross = spec.tensors["cross_kv"] {
+      let p = try pipeline("revisionCross", cross.bits, packed: kv.packsCross)
+      projectTurn = p.maxTotalThreadsPerThreadgroup >= 128 ? p : nil
+    } else {
+      projectTurn = nil
+    }
+    products = table
     halfMM = try pipeline("gemm", 16)
-    mv = try (1...8).map { try pipeline("gemv", weightBits, $0) }
     var all = [String: MTLComputePipelineState]()
     for name in [
-      "norm", "reduceLinear", "appendKV", "flash", "mergeFlash", "flashMatrix", "mergeMatrix", "localTop",
+      "norm", "reduceLinear", "residualNorm", "normWindows", "reduceEntry", "appendKV", "flash", "mergeFlash", "flashMatrix", "mergeMatrix", "localTop",
       "reduceTop", "expandBeam",
-      "smoothCausal", "dayAffine", "windows", "positioned", "blankProb", "ingest", "ingestANE",
+      "smoothCausal", "dayAffine", "windows", "positioned", "saveEntry", "revisionSaved", "blankProb", "ingest", "ingestANE",
+      "revisionSmooth", "revisionAffine", "revisionWindows", "revisionEntry", "revisionFlash", "revisionGeneric",
     ] {
-      all[name] = try pipeline(name)
+      if name.hasPrefix("revision") {
+        if !m.pureMetal || m.pass2MaxBins == 0 { continue }
+        if (name == "revisionFlash" || name == "revisionGeneric")
+          && (name == "revisionFlash") != (m.dModel / m.nHeads == 64) { continue }
+      }
+      if name == "ingestANE" && m.pureMetal { continue }
+      if ["flash", "flashMatrix", "appendKV", "ingest", "ingestANE"].contains(name) {
+        if kv != .q8 && kv != .q11 { all[name] = try pipeline(name) }
+        if kv.packsCross { all[name + "Packed"] = try pipeline(name, packed: true) }
+      } else {
+        all[name] = try pipeline(name)
+      }
     }
+    if revisionDraft { all["followGreedy"] = try pipeline("followGreedy") }
     all["embed"] = try pipeline("embed", weightBits)
     programs = all
   }
@@ -186,6 +252,9 @@ final class MetalContext {
       let buffer = device.makeBuffer(length: bytes, options: shared ? .storageModeShared : .storageModePrivate)
     else { throw BenchError("Cannot allocate " + label + " (" + String(bytes) + " bytes)") }
     buffer.label = label
+    // A growing slab may coexist with its predecessor until the copy ends.
+    // Sampling only at arrival boundaries would miss that transient overlap.
+    if accounting.enabled { accounting.sampleMemory(device.currentAllocatedSize) }
     return buffer
   }
 
@@ -193,73 +262,152 @@ final class MetalContext {
   // in the deallocator keeps its MLMultiArray alive through command completion.
   func alias(_ src: V2dBuffer) throws -> MTLBuffer {
     let page = Int(getpagesize())
-    let length = (src.array.count * 2 + page - 1) / page * page
+    let length = (src.array.count * src.itemBytes + page - 1) / page * page
     guard
       let b = device.makeBuffer(
         bytesNoCopy: src.raw, length: length, options: .storageModeShared,
         deallocator: { [src] _, _ in withExtendedLifetime(src) {} })
     else { throw BenchError("Cannot share encoder output backing with Metal") }
+    if accounting.enabled { accounting.sampleMemory(device.currentAllocatedSize) }
     return b
   }
 
   @discardableResult
-  func submit(_ label: String, _ encode: (MTLComputeCommandEncoder) -> Void) throws -> Double {
+  func submit(_ label: String, _ encode: (MetalDispatch) -> Void) throws -> Double {
     try autoreleasepool {
-      guard let cmd = queue.makeCommandBuffer(), let e = cmd.makeComputeCommandEncoder() else {
+      guard let cmd = queue.makeCommandBuffer(), let e = cmd.makeComputeCommandEncoder(dispatchType: .serial) else {
         throw BenchError("Metal command allocation failed")
       }
       cmd.label = label
-      e.bind(control, 7)
-      encode(e)
+      e.setBuffer(control, offset: 0, index: 7)
+      let encoded = MetalDispatch(e)
+      encode(encoded)
       e.endEncoding()
       cmd.commit()
       cmd.waitUntilCompleted()
       guard cmd.status == .completed else {
         throw BenchError(label + " failed. " + (cmd.error?.localizedDescription ?? "GPU error"))
       }
-      return (cmd.gpuEndTime - cmd.gpuStartTime) * 1000
+      let gpuMs = (cmd.gpuEndTime - cmd.gpuStartTime) * 1000
+      accounting.submit(encoded, gpuMs: gpuMs, control: control)
+      return gpuMs
     }
   }
 
+  typealias Window = (halo: MTLBuffer, columns: MTLBuffer, dilation: Int, keep: Bool)
+
   @inline(__always) func linear(
-    _ e: MTLComputeCommandEncoder, _ name: String,
-    _ x: MTLBuffer, _ y: MTLBuffer, _ n: Int, fusion: Int = 0, start: Int = 0
+    _ e: MetalDispatch, _ name: String,
+    _ x: MTLBuffer, _ y: MTLBuffer, _ n: Int, fusion: Int = 0, start: Int = 0,
+    next: (String, MTLBuffer)? = nil, position: MTLBuffer? = nil, draftDepth: Int = 0, asVectors: Bool = false,
+    window: Window? = nil
   ) {
     let w = weights[name]!
     let s = w.spec
-    let short = (6...8).contains(n) && name != "vocab" && s.cols % 32 == 0 && s.rows % 16 == 0
-    let useMV = n <= 8 && name != "ctc" && !short
+    let kernels = products[s.bits]
+    // Preserve the ordinary prompt's reduction order. Short prompts
+    // and up to twelve sibling rows can share one vector pass.
+    let prompt = asVectors ? 1 : n - 3 * draftDepth
+    let short = (6...8).contains(prompt) && name != "vocab" && s.cols % 32 == 0 && s.rows % 16 == 0
+    let useMV = prompt <= 8 && name != "ctc" && !short
+    let long = n >= 48 && name != "ctc" && s.cols % 32 == 0 && s.rows % 32 == 0
     var tile = 16
     var stripes = 1
     if useMV {
-      e.setComputePipelineState(s.cols % 32 == 0 ? alignedMV[n - 1] : mv[n - 1])
+      e.setComputePipelineState(s.cols % 32 == 0 ? kernels!.alignedMV[n - 1] : kernels!.mv[n - 1])
+    } else if long {
+      e.setComputePipelineState(kernels!.longMM)
     } else if name != "ctc" && s.cols % 32 == 0 && s.rows % 16 == 0 {
-      tile = s.rows <= 1024 ? 8 : 16
-      if tile == 8 && n <= 16 && s.cols >= 768 { stripes = s.cols >= 1536 ? 4 : 2 }
-      e.setComputePipelineState(tile == 8 ? (short ? shortNarrowMM : narrowMM) : (short ? shortMM : alignedMM))
+      // Eight columns give the FFN input projection enough independent
+      // SIMD groups. Only narrow outputs need the additional K reduction.
+      tile = s.rows <= 4096 ? 8 : 16
+      if s.rows <= 1024 && n <= 16 && s.cols >= 768 { stripes = s.cols >= 1536 ? 4 : 2 }
+      e.setComputePipelineState(tile == 8 ? (short ? kernels!.shortNarrowMM : kernels!.narrowMM) :
+                                  (short ? kernels!.shortMM : kernels!.alignedMM))
+      e.bind(position ?? x, 8)
     } else {
-      e.setComputePipelineState(s.bits == 16 ? halfMM : mm)
+      e.setComputePipelineState(s.bits == 16 ? halfMM : kernels!.mm)
     }
     e.bind(w, 0)
     e.bind(x, 1)
     e.bind(stripes == 1 ? y : partials, 2)
     e.args([s.cols, s.rows, s.stride, s.group, n, fusion, start], 3)
     if useMV {
-      e.groups((s.rows + 3) / 4, threads: 128)
+      let outputs = s.cols % 32 == 0 ? 8 : 4
+      e.groups((s.rows + outputs - 1) / outputs, threads: 128)
+    } else if long {
+      e.groups(s.rows / 32, (n + 63) / 64, threads: 128)
     } else {
-      e.groups((s.rows + tile - 1) / tile, (n + 15) / 16, stripes)
+      // Keep the original matrix reduction for prompt rows. Additional
+      // SIMD groups share one matrix read across all the draft rows.
+      let extra = draftDepth > 0 ? s.rows / (2 * stripes) : 0
+      e.groups((s.rows + tile - 1) / tile + extra, (n + 15) / 16, stripes)
+    }
+    if let (halo, columns, dilation, keep) = window, let (ln, output) = next {
+      e.setComputePipelineState(programs["normWindows"]!)
+      e.bind(stripes == 1 ? y : partials, 0)
+      e.bind(halo, 1)
+      e.bind(weights[ln]!, 2)
+      e.bind(output, 3)
+      e.args([s.rows, dilation, stripes, keep ? 1 : 0], 4)
+      e.bind(columns, 5)
+      e.groups(n)
+      return
     }
     if stripes > 1 {
-      e.setComputePipelineState(programs["reduceLinear"]!)
+      if let (ln, output) = next {
+        e.setComputePipelineState(programs["residualNorm"]!)
+        e.bind(partials, 0)
+        e.bind(y, 1)
+        e.bind(weights[ln]!, 2)
+        e.bind(output, 3)
+        // A plain convolution followed by frame norm has GELU instead of
+        // a residual. Only the normalized output has another consumer.
+        e.args([s.rows, n, stripes, fusion == 0 ? 1 : 0], 4)
+        e.groups(n)
+        return
+      }
+      e.setComputePipelineState(programs[position == nil ? "reduceLinear" : "reduceEntry"]!)
       e.bind(partials, 0)
       e.bind(y, 1)
       e.args([s.rows * n, stripes, fusion, 0], 2)
+      if let position { e.bind(position, 3) }
       e.groups((s.rows * n + 127) / 128, threads: 128)
     }
+    if let (ln, output) = next { norm(e, ln, y, output, n, gelu: fusion == 0) }
+  }
+
+  func compactQKV(_ e: MetalDispatch, _ prefix: String, _ x: MTLBuffer, _ qkv: MTLBuffer, _ n: Int) {
+    let weight = weights[prefix + "qkv"]!
+    let s = weight.spec
+    e.setComputePipelineState(products[s.bits]!.compactQKV!)
+    e.bind(weight, 0)
+    e.bind(weights[prefix + "self_ln"]!, 1)
+    e.bind(x, 2)
+    e.bind(qkv, 3)
+    e.args([s.cols, s.rows, s.stride, s.group, n, 0, 0], 4)
+    e.groups(n, threads: 128)
+  }
+
+  // Discard the intermediate only if a single threadgroup can hold all
+  // hidden values without spilling or duplicating a projection.
+  func compactFFN(_ e: MetalDispatch, _ prefix: String, _ src: MTLBuffer, _ x: MTLBuffer, _ n: Int) -> Bool {
+    let up = weights[prefix + "fc1"]!, down = weights[prefix + "fc2"]!
+    let a = up.spec, b = down.spec
+    guard a.rows <= 512, a.rows % 32 == 0, a.bits == b.bits else { return false }
+    e.setComputePipelineState(products[a.bits]!.compactFFN!)
+    e.bind(up, 0)
+    e.bind(down, 1)
+    e.bind(src, 2)
+    e.bind(x, 3)
+    e.args([a.cols, a.rows, a.stride, a.group, n, 0, 0], 4)
+    e.args([b.cols, b.rows, b.stride, b.group, n, 0, 0], 5)
+    e.groups(n, threads: 128)
+    return true
   }
 
   @inline(__always) func norm(
-    _ e: MTLComputeCommandEncoder, _ name: String,
+    _ e: MetalDispatch, _ name: String,
     _ x: MTLBuffer, _ y: MTLBuffer, _ n: Int, gelu: Bool = false, start: Int = 0
   ) {
     let w = weights[name]!
@@ -269,5 +417,58 @@ final class MetalContext {
     e.bind(y, 2)
     e.args([w.spec.cols, gelu ? 1 : 0, start, 0], 3)
     e.groups(n)
+  }
+}
+
+extension MetalContext {
+  func projectCache(_ e: MetalDispatch, name: String, input: MTLBuffer, query: MTLBuffer,
+                    cache: MetalCache, m: V2dManifest, layer first: Int? = nil,
+                    start: Int, count: Int) -> Bool {
+    guard !cacheProjection.isEmpty else { return false }
+    let w = weights[name]!, s = w.spec
+    e.setComputePipelineState(cacheProjection[s.bits + (cache.packed ? 32 : 0)]!)
+    e.bind(w, 0)
+    e.bind(input, 1)
+    e.bind(query, 2)
+    e.args([s.cols, s.rows, s.stride, s.group, 16, 0, 0], 3)
+    if first == nil { cache.use(e, write: true) }
+    for layer in stride(from: first ?? 0, to: first.map { $0 + 1 } ?? cache.layers, by: cache.slabDepth) {
+      e.bind(cache.buffer(layer), 4)
+      e.args([m.dModel, m.nHeads, first == nil ? layer : cache.local(layer), cache.capacity, 1,
+              start, count, m.prefixSinkBins, 0, first == nil ? 3 : 2, 0, 0, cache.page], 5)
+      e.groups((first == nil ? 2 : 3) * m.nHeads, 1,
+               first == nil ? min(cache.slabDepth, cache.layers - layer) : 1, threads: 128)
+    }
+    return true
+  }
+
+  func crossTurn(_ e: MetalDispatch, input: MTLBuffer, cache: MetalCache,
+                 m: V2dManifest, count: Int, pipeline: MTLComputePipelineState) {
+    let w = weights["cross_kv"]!, s = w.spec
+    e.setComputePipelineState(pipeline)
+    e.bind(w, 0)
+    e.bind(input, 1)
+    e.args([s.cols, s.rows, s.stride, s.group, count, 0, 0], 3)
+    cache.use(e, write: true)
+    for layer in stride(from: 0, to: cache.layers, by: cache.slabDepth) {
+      e.bind(cache.buffer(layer), 2)
+      e.args([m.dModel, m.nHeads, layer, cache.capacity, 1, 0, count, m.prefixSinkBins,
+              0, 3, 0, 0, cache.page], 4)
+      e.groups(2 * m.nHeads, (count + 31) / 32, min(cache.slabDepth, cache.layers - layer), threads: 128)
+    }
+  }
+
+  func ingest(_ e: MetalDispatch, src: MTLBuffer, cache: MetalCache, m: V2dManifest,
+              start: Int, count: Int, sourceRow: Int = 0) {
+    e.setComputePipelineState(programs[cache.packed ? "ingestPacked" : "ingest"]!)
+    cache.use(e, write: true)
+    e.bind(src, 0)
+    for layer in stride(from: 0, to: cache.layers, by: cache.slabDepth) {
+      e.bind(cache.buffer(layer), 1)
+      e.args([m.dModel, m.nHeads, layer, cache.capacity, 1, start, count, m.prefixSinkBins, 0, 3,
+              cache.layers, sourceRow, cache.page], 2)
+      e.groups(((cache.packed ? 64 * m.nHeads : m.dModel * 2) + 127) / 128, count,
+               min(cache.slabDepth, cache.layers - layer), threads: 128)
+    }
   }
 }

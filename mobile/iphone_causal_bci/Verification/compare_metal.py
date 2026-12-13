@@ -157,6 +157,10 @@ def compare(before, after):
     a, b = validate(before), validate(after)
     if any(before[k] != after[k] for k in IDENTITY + PROTOCOL) or list(a) != list(b):
         raise ValueError("Different checkpoints, validation cohorts or benchmark settings")
+    if "pass2" in before["modes"]:
+        beams = [r.get("kernels", {}).get("v2", {}).get("revision_beam", 1) for r in (before, after)]
+        if beams[0] != beams[1]:
+            raise ValueError("Different revision beam widths")
     if any(
         a[i][k] != b[i][k]
         for i in a
@@ -188,7 +192,32 @@ def compare(before, after):
     return result
 
 
-def compare_probes(baseline, candidate, before, after, vocab):
+def suppression_effect(logits, eos, wait, first=None):
+    """Change in every retained log probability if suppressed suffix mass is lost.
+
+    Round once to the classifier's binary16 boundary. Use stable float64
+    log-sum-exp for the diagnostic so reduction order cannot hide the effect.
+    Both EOS and WAIT stay in the denominator in both calculations.
+    """
+    import numpy as np
+
+    scores = np.asarray(logits).astype(np.float16).astype(np.float64)
+    first = eos + 1 if first is None else first
+    if scores.ndim != 2 or not 0 < eos < first <= wait < scores.shape[1] or not np.isfinite(scores).all():
+        raise ValueError("Invalid classifier scores, EOS or WAIT")
+    kept = np.concatenate((scores[:, :first], scores[:, wait : wait + 1]), axis=1)
+    removed = np.concatenate((scores[:, first:wait], scores[:, wait + 1 :]), axis=1)
+    if not removed.size:
+        return np.zeros(len(scores))
+
+    def normalizer(x):
+        maximum = x.max(axis=1)
+        return maximum + np.log(np.exp(x - maximum[:, None]).sum(axis=1))
+
+    return np.logaddexp(0.0, normalizer(removed) - normalizer(kept))
+
+
+def compare_probes(baseline, candidate, before, after, vocab, *, stops=None):
     """Check paired, forced decoder contexts separately from streaming WER."""
     import numpy as np
 
@@ -200,6 +229,18 @@ def compare_probes(baseline, candidate, before, after, vocab):
             meta = json.loads(path.read_bytes())
             trial = meta["trial"]
             keys = ("is_architecture_stub", "checkpoint_sha256", "val_index_sha256", "quant", "arch_variant")
+            kernels = report.get("kernels", {})
+            if kernels.get("v2", {}).get("fp32_preprocess", False) != meta.get("fp32_preprocess", False):
+                raise ValueError("Probe preprocessing precision differs from the recorded run")
+            # Pre-v2 probes did not identify the packed file or cache type.
+            # A v2 report requires both, including FP16 runs of mixed packs.
+            if (
+                ("v2" in kernels or "weight_sha256" in meta)
+                and kernels.get("weight_sha256") != meta.get("weight_sha256")
+            ) or kernels.get("v2", {}).get("kv_cache", "fp16") != meta.get(
+                "kv_cache", None if "v2" in kernels else "fp16"
+            ):
+                raise ValueError("Probe weights or KV precision differ from the recorded run")
             if (
                 meta["split"] != "val"
                 or any(report[k] != meta[k] for k in keys)
@@ -219,19 +260,36 @@ def compare_probes(baseline, candidate, before, after, vocab):
     if a.keys() != b.keys():
         raise ValueError("Unpaired validation endpoints")
     counts = {k: 0 for k in ("1", "3")}
-    total = matches = 0
+    total = matches = exact_logits = 0
     max_error = squares = max_blank = blank_squares = 0.0
-    blank_frames = threshold_changes = 0
+    blank_frames = exact_blank = threshold_changes = nonblank_changes = 0
+    winner_frames = winner_changes = 0
+    suppression = []
     min_cosine = 1.0
+    hidden_size = hidden_equal = 0
+    hidden_max = hidden_squares = 0.0
+    hidden_cosine = 1.0
+    include_hidden = before["arch_variant"] == after["arch_variant"] == "metal"
+    has_hidden = any((folder / "hidden.f32").is_file() for _, folder in (*a.values(), *b.values()))
 
     def load(folder, name, count):
         path = folder / (name + ".f32")
         if path.stat().st_size != count * 4:
             raise ValueError("Wrong probe length")
-        data = np.fromfile(path, "<f4").astype(np.float64)
+        data = np.fromfile(path, "<f4")
         if not np.isfinite(data).all():
             raise ValueError("Nonfinite probe")
         return data
+
+    def distance(x, y):
+        same = int(np.count_nonzero(x.view("<u4") == y.view("<u4")))
+        if same == x.size:
+            return same, 0.0, 0.0, 1.0
+        x, y = x.astype(np.float64), y.astype(np.float64)
+        delta = x - y
+        norm = float((np.sum(x**2) * np.sum(y**2)) ** 0.5)
+        cosine = float(np.sum(x * y)) / norm if norm else float(np.array_equal(x, y))
+        return same, float(np.max(np.abs(delta))), float(np.sum(delta**2)), min(1.0, max(-1.0, cosine))
 
     for trial in sorted(a):
         (old, left), (new, right) = a[trial], b[trial]
@@ -242,28 +300,54 @@ def compare_probes(baseline, candidate, before, after, vocab):
         ):
             raise ValueError("Probe decoding contexts differ")
         x, y = (load(p, "logits", 7 * vocab).reshape(7, vocab) for p in (left, right))
-        delta = x - y
+        if stops:
+            suppression.append(suppression_effect(y, *stops))
         matches += int((x.argmax(1) == y.argmax(1)).sum())
         total += x.size
-        max_error = max(max_error, float(np.max(np.abs(delta))))
-        squares += float(np.sum(delta**2))
-        scale = float((np.sum(x**2) * np.sum(y**2)) ** 0.5)
-        cosine = float(np.sum(x * y)) / scale if scale else float(np.array_equal(x, y))
-        min_cosine = min(min_cosine, max(-1.0, cosine))
+        same, error, sq, cosine = distance(x, y)
+        exact_logits += same
+        max_error = max(max_error, error)
+        squares += sq
+        min_cosine = min(min_cosine, cosine)
+        if include_hidden and has_hidden:
+            if not all((folder / "hidden.f32").is_file() for folder in (left, right)):
+                raise ValueError("Unpaired hidden state probes")
+            size = old["bins"] * before["d_model"]
+            same, error, sq, cosine = distance(*(load(p, "hidden", size) for p in (left, right)))
+            hidden_size += size
+            hidden_equal += same
+            hidden_max = max(hidden_max, error)
+            hidden_squares += sq
+            hidden_cosine = min(hidden_cosine, cosine)
         p, q = (load(folder, "blank", old["bins"]) for folder in (left, right))
         if np.any((p < 0) | (p > 1) | (q < 0) | (q > 1)):
             raise ValueError("Invalid CTC blank probabilities")
-        max_blank = max(max_blank, float(np.max(np.abs(p - q))))
+        same, error, sq, _ = distance(p, q)
+        exact_blank += same
+        max_blank = max(max_blank, error)
         blank_frames += p.size
-        blank_squares += float(np.sum((p - q) ** 2))
+        blank_squares += sq
         # A diagnostic cutoff only. An autonomous turn detector generally
         # uses history and duration in addition to a frame threshold.
         threshold_changes += int(np.sum((p >= 0.5) != (q >= 0.5)))
+        nonblank_changes += int(np.sum((1 - p >= 0.35) != (1 - q >= 0.35)))
+        if "blank_id" in old and "blank_id" in new:
+            first, second = (np.fromfile(folder / "blank_top.u8", dtype="u1") for folder in (left, right))
+            if (
+                old["blank_id"] != new["blank_id"]
+                or len(first) != old["bins"]
+                or first.shape != second.shape
+                or np.any((first > 1) | (second > 1))
+            ):
+                raise ValueError("Invalid CTC blank classification")
+            winner_frames += first.size
+            winner_changes += int((first != second).sum())
         for beam in counts:
             counts[beam] += old["beam_ids"][beam] == new["beam_ids"][beam]
-    return {
+    metrics = {
         "endpoints": len(a),
         "logits_compared": total,
+        "bit_identical_logits": exact_logits,
         "rows": 7 * len(a),
         "identical_argmax": matches,
         "max_logit_abs": max_error,
@@ -271,11 +355,39 @@ def compare_probes(baseline, candidate, before, after, vocab):
         "min_endpoint_logit_cosine": min_cosine,
         "max_ctc_blank_abs": max_blank,
         "ctc_blank_frames": blank_frames,
+        "bit_identical_ctc_blanks": exact_blank,
         "ctc_blank_rmse": (blank_squares / blank_frames) ** 0.5,
         "ctc_blank_disagreements_at_0_5": threshold_changes,
+        "ctc_nonblank_disagreements_at_0_35": nonblank_changes,
         "greedy_ids_equal": counts["1"],
         "beam3_ids_equal": counts["3"],
     }
+    if hidden_size:
+        metrics.update(
+            hidden_compared=hidden_size,
+            bit_identical_hidden=hidden_equal,
+            max_hidden_abs=hidden_max,
+            hidden_rmse=(hidden_squares / hidden_size) ** 0.5,
+            min_endpoint_hidden_cosine=hidden_cosine,
+        )
+    if winner_frames:
+        metrics.update(ctc_winner_frames=winner_frames, ctc_blank_winner_disagreements=winner_changes)
+    if suppression:
+        shift = np.concatenate(suppression)
+        first = stops[2] if len(stops) > 2 else stops[0] + 1
+        metrics["candidate_without_suppressed_mass"] = {
+            "eos": stops[0],
+            "wait": stops[1],
+            "first_suppressed": first,
+            "omitted_rows": vocab - first - 1,
+            "rows": len(shift),
+            "changed_by_over_1e_6": int(np.count_nonzero(shift > 1e-6)),
+            "median_mass_fraction": float(np.median(-np.expm1(-shift))),
+            "max_mass_fraction": float(-np.expm1(-shift.max())),
+            "median_log_probability_shift": float(np.median(shift)),
+            "max_log_probability_shift": float(shift.max()),
+        }
+    return metrics
 
 
 def paired_reports(before, after, before_pack, after_pack, before_probes=None, after_probes=None):
@@ -287,7 +399,18 @@ def paired_reports(before, after, before_pack, after_pack, before_probes=None, a
         vocabs = {json.loads((p / FILES[0]).read_bytes())["vocab_size"] for p in (before_pack, after_pack)}
         if not before_probes or not after_probes or len(vocabs) != 1:
             raise ValueError("Supply two probe directories with the same vocabulary size")
-        result["forced_contexts"] = compare_probes(before_probes, after_probes, old, new, vocabs.pop())
+        stops = None
+        if "v2" in new.get("kernels", {}):
+            tokenizer = json.loads((after_pack / "tokenizer_meta.json").read_bytes())
+            # Retain the start-of-transcript token immediately after EOS.
+            # For the English 51,864-row vocabulary, remove 50,258 onward
+            # except WAIT, exactly 1,605 rows.
+            eos, wait = tokenizer["eos_id"], tokenizer["wait_id"]
+            start = tokenizer["prefix_tokens"][0]
+            stops = (eos, wait, start + 1 if start == eos + 1 and start < wait else eos + 1)
+        result["forced_contexts"] = compare_probes(
+            before_probes, after_probes, old, new, vocabs.pop(), stops=stops
+        )
     return result
 
 

@@ -21,6 +21,39 @@ enum V2dSelfTest {
     try check(revision.totals.cpuAverageMw == 200 && revision.totals.cpuMjPerArrival == nil,
               "standalone revision has no live arrivals")
 
+    #if SIRLOIN_METAL
+      var gate = MetalGate(threshold: 0.5)
+      gate.reset()
+      try check(gate.skip(committed: [], final: false, revision: false), "idle gate")
+      try check(!gate.skip(committed: [1], final: false, revision: false)
+                && !gate.skip(committed: [], final: true, revision: false)
+                && !gate.skip(committed: [], final: false, revision: true), "never skip committed or final")
+      let quiet = Array(repeating: Float16(1), count: 31)
+      try ([Float16(0.5)] + quiet).withUnsafeBufferPointer { try gate.observe($0) }
+      try [Float16(0.5)].withUnsafeBufferPointer { try gate.observe($0) }
+      try check(!gate.active, "expired evidence is outside the last 32 frames")
+      try [Float16(0.5)].withUnsafeBufferPointer { try gate.observe($0) }
+      try check(gate.active, "two threshold hits wake")
+      try (quiet + quiet).withUnsafeBufferPointer { try gate.observe($0) }
+      try check(gate.active, "wake latch survives a pause")
+      gate.reset()
+      try check(!gate.active, "reset closes the gate")
+      try check((try? [Float16.nan].withUnsafeBufferPointer { try gate.observe($0) }) == nil, "invalid CTC")
+      var early = MetalGate(threshold: 0.5, minFrames: 1)
+      early.reset()
+      try [Float16(0.5)].withUnsafeBufferPointer { try early.observe($0) }
+      try check(early.active, "a single threshold hit can wake")
+      var strict = MetalGate(threshold: 0.5, minFrames: 32)
+      strict.reset()
+      try [Float16](repeating: 0.5, count: 31).withUnsafeBufferPointer { try strict.observe($0) }
+      try check(!strict.active, "the longest CTC window waits for the last bin")
+      try [Float16(0.5)].withUnsafeBufferPointer { try strict.observe($0) }
+      try check(strict.active, "all 32 bins count")
+      var disabled = MetalGate(threshold: nil)
+      disabled.reset()
+      try check(!disabled.skip(committed: [], final: false, revision: false), "opt-in gate")
+    #endif
+
     func manifest(days: Range<Int>, attention: String = "matmul4d") -> V2dManifest {
       V2dManifest(
         schemaVersion: 2, dModel: 128, nLayers: 1, nHeads: 2, inChannels: 512, chunkBins: 16,
@@ -68,6 +101,45 @@ enum V2dSelfTest {
     let launch = ["--autorun-v2d", "Models/Base", "--val-only", "--compute", "CPU_AND_NE", "--paced", "1",
                   "--modes", "greedy,pass2", "--out", "base.json"]
     let options = try V2dAutorunOptions(arguments: launch, documents: documents)
+    let draft = launch.map { $0 == "greedy,pass2" ? "beam3,pass2" : $0 } + ["--gpu-search", "--revision-draft"]
+    try check((try? V2dAutorunOptions(arguments: draft, documents: documents)) != nil, "same-session draft")
+    try check((try? V2dAutorunOptions(arguments: launch + ["--revision-draft"], documents: documents)) == nil,
+              "no draft without beam three")
+    try check((try? V2dAutorunOptions(arguments: draft + ["--revision-beam", "3"], documents: documents)) == nil,
+              "draft verification is greedy")
+    let joint = draft + ["--beam-draft"]
+    try check((try? V2dAutorunOptions(arguments: joint, documents: documents)) != nil,
+              "native beam and revision drafts may be combined")
+    let cached = joint + ["--revision-reuse"]
+    try check((try? V2dAutorunOptions(arguments: cached, documents: documents)) != nil,
+              "the live frontend can supply a same-turn revision")
+    for invalid in [launch + ["--revision-reuse"], cached + ["--revision-reuse"],
+                    cached.map { $0 == "beam3,pass2" ? "beam3" : $0 }] {
+      try check((try? V2dAutorunOptions(arguments: invalid, documents: documents)) == nil,
+                "reject missing or ambiguous live inputs for Pass 2")
+    }
+    let gated = cached + ["--ctc-gated", "--ctc-threshold", "0.35", "--ctc-min-frames", "1"]
+    let shadow = launch + ["--ctc-shadow", "--ctc-min-frames", "32"]
+    for args in [gated, shadow] {
+      try check((try? V2dAutorunOptions(arguments: args, documents: documents)) != nil,
+                "only live arrivals in a combined run use the CTC gate")
+    }
+    for invalid in [launch + ["--ctc-min-frames", "1"], shadow + ["--ctc-gated"],
+                    shadow.map { $0 == "32" ? "33" : $0 }, gated.map { $0 == "0.35" ? "nan" : $0 },
+                    shadow.map { $0 == "greedy,pass2" ? "pass2" : $0 }] {
+      try check((try? V2dAutorunOptions(arguments: invalid, documents: documents)) == nil,
+                "invalid CTC settings")
+    }
+    for count in [2, 8, 16] {
+      let args = joint + ["--steps-per-submission", String(count)]
+      try check((try? V2dAutorunOptions(arguments: args, documents: documents))?.stepsPerSubmission == count,
+                "bounded GPU search with live drafts")
+    }
+    for invalid in [launch + ["--gpu-search", "--beam-draft"], draft.filter { $0 != "--gpu-search" },
+                    joint + ["--steps-per-submission", "17"], joint + ["--beam-draft"]] {
+      try check((try? V2dAutorunOptions(arguments: invalid, documents: documents)) == nil,
+                "invalid GPU search options")
+    }
     try check(options.directory.path == "/Documents/Models/Base" && options.output.path == "/Documents/base.json"
               && options.compute == .ane && options.paced && options.modes == [.greedy, .pass2], "headless options")
     try check(options.plans && options.stepsPerSubmission == 1, "default plans and dispatch count")
@@ -325,6 +397,44 @@ enum V2dSelfTest {
         changed["split"] = "invalid"
         try check(try !accepts(changed), "reject non-validation pack")
         let originalMetal = original["metal"] as! [String:Any]
+        #if SIRLOIN_METAL
+          if m.pureMetal, let spec = m.metal {
+            for (key, value) in [("kv_cache", "int4" as Any), ("quant_overrides", ["ctc": 4]),
+                                 ("quant_overrides", ["vocab": 5]), ("quant_overrides", ["fake": 8])] {
+              var details = originalMetal
+              details[key] = value
+              changed = original
+              changed["metal"] = details
+              try check(try !accepts(changed), "reject invalid Metal " + key)
+            }
+            let settings = SirloinMetalConfiguration(
+              cache: .q8, beamDraft: true, stepsPerSubmission: 16, wake: .gated(threshold: 0.8, minFrames: 32))
+            let options = try MetalOptions(m, configuration: settings)
+            let cli = try MetalOptions(m, arguments: [
+              "--kv-cache", "q8_0", "--gpu-search", "--beam-draft", "--ctc-gated",
+              "--ctc-threshold", "0.8", "--ctc-min-frames", "32",
+            ])
+            try check(options.ctcGated && options.gpuSearch && options.beamDraft && options.kv == cli.kv
+                      && options.gate == cli.gate && options.minFrames == cli.minFrames, "per-session controls")
+            for invalid in [SirloinMetalConfiguration(gpuSearch: false, beamDraft: true),
+                            .init(gpuSearch: false, stepsPerSubmission: 9), .init(stepsPerSubmission: 17),
+                            .init(wake: .gated(threshold: .nan)), .init(wake: .shadow(minFrames: 33))] {
+              try check((try? MetalOptions(m, configuration: invalid)) == nil, "invalid session controls")
+            }
+            let plan = MetalWorkPlan(m, kv: .q8)
+            let d = m.dModel, layers = spec.nDecLayers
+            let row = (2 * d + 4 * m.nHeads) * layers
+            let expansion = plan.expansion(3, path: 5, visible: 20)
+            let perLayer = 6 * d * d + 2 * spec.decoderFfnDim * d
+            try check(expansion.linearMacs == 3 * (layers * perLayer + m.vocabSize * d)
+                      && expansion.attentionMacs == 3 * 2 * d * layers * 25, "decoder MAC accounting")
+            try check(expansion.kvReadBytes == row * 35 && expansion.kvWriteBytes == row * 3, "Q8 payload")
+            let before = MetalWorkPlan(m, kv: .fp16).prompt(4, visible: 20)
+            try check(before.kvReadBytes == 4 * d * layers * 24, "FP16 prompt reuse")
+            try check(plan.chunk(visible: 16 + m.prefixSinkBins).attentionMacs
+                      == 2 * d * spec.nEncLayers * (16 * m.prefixSinkBins + 136), "causal mask work")
+          }
+        #endif
         for (key,value) in [("lookahead_bins",1),("n_dec_layers",0),("ffn_dim",0),
                             ("weight_bytes",16383),("blank_id",-1)] {
           var details = originalMetal
@@ -343,6 +453,11 @@ enum V2dSelfTest {
           try check(try !accepts(changed), "reject invalid vocabulary " + key)
         }
         var maps = original["day_affines"] as! [String:Any]
+        maps["dtype"] = m.dayAffines.dtype == "<f4" ? "<f2" : "<f4"
+        changed = original
+        changed["day_affines"] = maps
+        try check(try !accepts(changed), "reject mismatched calibration and temporal filter")
+        maps["dtype"] = m.dayAffines.dtype
         maps["channel_order"] = Array((0..<m.inChannels).reversed())
         changed = original
         changed["day_affines"] = maps
@@ -357,6 +472,15 @@ enum V2dSelfTest {
         "exported positions")
       let meta = try v2dJSON(V2dTokens.self, dir.appendingPathComponent("tokenizer_meta.json"))
       let decoder = try meta.byteDecoder(vocabSize: m.vocabSize, cleanup: true)
+      #if SIRLOIN_METAL
+        if let table = sidecars["byte_decoder"] {
+          let (fast, header) = try MetalLexicon.load(table, m, cleanup: true)
+          try check(fast.bytes == decoder.bytes && header.prefixTokens == meta.prefixTokens
+            && header.eosId == meta.eosId && header.waitId == meta.waitId
+            && header.suppressTokens == meta.suppressTokens && header.beginSuppressTokens == meta.beginSuppressTokens,
+            "entire byte vocabulary and search controls")
+        }
+      #endif
       if !m.isArchitectureStub && meta.eosId == 50256 {
         try check(decoder.bytes[220] == Data([32]), "exported English whitespace token")
       } else {
@@ -366,7 +490,7 @@ enum V2dSelfTest {
                 "exported decoder sink geometry")
       _ = try DayAffines(
         days: m.dayAffines.dayIds, channels: m.inChannels,
-        data: Data(contentsOf: dir.appendingPathComponent("day_affines.bin")))
+        data: Data(contentsOf: dir.appendingPathComponent("day_affines.bin")), dtype: m.dayAffines.dtype)
       print(
         "Validated sidecars · schema \(m.schemaVersion) · d_model \(m.dModel) · \(m.nLayers) layers · \(m.nHeads) heads"
       )

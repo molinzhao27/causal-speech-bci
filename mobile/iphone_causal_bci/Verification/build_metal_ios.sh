@@ -19,8 +19,9 @@ else
   done
 fi
 mkdir -p "$build"
+Verification/prepare_metal_app.sh
 ln -sfn "$app/project.yml" "$build/project.yml"
-ln -sfn "$app/App" "$build/App"
+ln -sfn "$app/Verification/build/MetalApp" "$build/App"
 ln -sfn "$app/Kernels" "$build/Kernels"
 if [[ $spec == "$app/Kernels/project.yml" ]]; then
   ln -sfn "$(cd "$resources" && pwd -P)" "$build/Resources"

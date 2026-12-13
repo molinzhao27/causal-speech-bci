@@ -24,6 +24,8 @@ from . import coreml_ane_v2d as ane
 from .fettuccine_whisper import array_channel_groups
 
 QUANTS = {"fp16": 16, "w8": 8, "w6": 6, "w4": 4}
+PACK_QUANTS = (*QUANTS, "mixed_w4_w6")
+KV_MODES = ("fp16", "q8_0", "q8_decoder", "q8_source", "q8_cross", "q8_cross_blocks", "q11_0")
 PAGE = 16384
 WEIGHTS = "metal_weights.bin"
 SIDECARS = ("day_affines.bin", "tokenizer_meta.json", "sink_states.npz")
@@ -33,13 +35,17 @@ def _align(n, alignment):
     return (n + alignment - 1) // alignment * alignment
 
 
-def _half(x):
+def _floating(x, precision):
     if isinstance(x, torch.Tensor):
         x = x.detach().cpu().float().numpy()
-    a = np.ascontiguousarray(x, dtype="<f2")
+    a = np.ascontiguousarray(x, dtype=precision)
     if not np.isfinite(a).all():
-        raise ValueError("Nonfinite or out-of-range FP16 tensor")
+        raise ValueError(f"Nonfinite or out-of-range FP{a.itemsize * 8} tensor")
     return a
+
+
+def _half(x):
+    return _floating(x, "<f2")
 
 
 def pack_matrix(weight, quant):
@@ -74,7 +80,10 @@ def pack_matrix(weight, quant):
     if not np.isfinite(scale).all():
         raise ValueError("Nonfinite group scale")
     codes = np.divide(
-        groups - lo[..., None], scale[..., None], out=np.zeros_like(groups), where=scale[..., None] != 0
+        groups - lo[..., None],
+        scale[..., None],
+        out=np.zeros_like(groups),
+        where=scale[..., None] != 0,
     )
     codes = np.rint(codes).clip(0, (1 << bits) - 1).astype("u1").reshape(rows, -1)
     if bits == 4:
@@ -99,10 +108,62 @@ def unpack_matrix(packed, params, bits, cols):
     return values.reshape(rows, -1)[:, :cols].astype("<f2")
 
 
+def tensor_quant(name, quant, overrides=None):
+    """Resolve a packed matrix, after Q/K/V stacking and LoRA folding."""
+    if overrides and name in overrides:
+        return overrides[name]
+    if quant == "mixed_w4_w6":
+        return "w4" if name.endswith((".fc1", ".fc2")) else "w6"
+    return quant
+
+
+def quant_overrides(profile, provenance):
+    """Read a name -> precision map or its checkpoint-bound training envelope."""
+    if profile is None:
+        return {}
+    if isinstance(profile, (str, Path)):
+
+        def unique(pairs):
+            if len(dict(pairs)) != len(pairs):
+                raise ValueError("Duplicate quantization profile key")
+            return dict(pairs)
+
+        profile = json.loads(Path(profile).read_text(), object_pairs_hook=unique)
+    if not isinstance(profile, dict) or not profile:
+        raise ValueError("Expected a nonempty quantization profile")
+    if "tensors" in profile:
+        if profile.get("split") != "train":
+            raise ValueError("Calibration profiles must be training-only")
+        if profile.get("checkpoint_sha256") != provenance["checkpoint_sha256"]:
+            raise ValueError("Quantization profile and checkpoint differ")
+        if "train_index_sha256" in profile:
+            index = profile["train_index_sha256"]
+            if (
+                not isinstance(index, str)
+                or len(index) != 64
+                or any(c not in "0123456789abcdef" for c in index)
+                or index != provenance.get("train_index_sha256")
+            ):
+                raise ValueError("Quantization profile and training index differ")
+        profile = profile["tensors"]
+    if not isinstance(profile, dict) or not profile:
+        raise ValueError("Missing quantization profile tensors")
+    result = {}
+    for name, mode in profile.items():
+        if type(mode) is int:
+            mode = "fp16" if mode == 16 else f"w{mode}"
+        if not isinstance(name, str) or not isinstance(mode, str) or mode not in QUANTS:
+            raise ValueError(f"Invalid packed quantization profile entry {name!r}")
+        result[name] = mode
+    return result
+
+
 class Writer:
-    def __init__(self, handle, quant):
+    def __init__(self, handle, quant, overrides=None):
         self.file = handle
         self.quant = quant
+        self.overrides = overrides or {}
+        self.fp32_preprocess = False
         self.entries = {}
         self.sha = hashlib.sha256()
 
@@ -120,10 +181,13 @@ class Writer:
         self.align(256)
         offset = self.file.tell()
         rows, cols = weight.shape
-        quant = "fp16" if raw or fp16 else self.quant
+        fp32_taps = raw and name == "smooth" and self.fp32_preprocess
+        if (raw or fp16) and name in self.overrides:
+            raise ValueError(f"Cannot override protected FP16 tensor {name}")
+        quant = "fp16" if raw or fp16 else tensor_quant(name, self.quant, self.overrides)
         group = 0
         if raw:
-            self.write(_half(weight))
+            self.write(_floating(weight, "<f4" if fp32_taps else "<f2"))
         else:
             # Keep peak scratch independent of vocabulary size. All code rows
             # precede the (much smaller) per-group descriptors.
@@ -141,7 +205,7 @@ class Writer:
             "bytes": self.file.tell() - offset,
             "rows": rows,
             "cols": cols,
-            "bits": QUANTS[quant],
+            "bits": 32 if fp32_taps else QUANTS[quant],
             "group": group,
             "raw": raw,
         }
@@ -202,7 +266,11 @@ class Writer:
         pair("mid", adapter.bottleneck, 2 ** len(adapter.down) if stationary else 1)
         for i, (up, refine) in enumerate(zip(adapter.up, adapter.refine, strict=True)):
             self.linear(f"up.{i}", up if stationary else up[1])
-            pair(f"refine.{i}", refine, 2 ** (len(adapter.down) - 1 - i) if stationary else 1)
+            pair(
+                f"refine.{i}",
+                refine,
+                2 ** (len(adapter.down) - 1 - i) if stationary else 1,
+            )
         self.linear("project", adapter.project)
         self.norm("ctc.ln", model.ctc_head[0])
         self.linear("ctc", model.ctc_head[1], fp16=True)
@@ -211,7 +279,10 @@ class Writer:
 def _seeds(model):
     state = model.init_incremental_state(max_neural_bins=16)
     n = model.prefix_sink_bins
-    seeds = {"enc_k_cache": state.enc_k_cache[:, :, :n], "enc_v_cache": state.enc_v_cache[:, :, :n]}
+    seeds = {
+        "enc_k_cache": state.enc_k_cache[:, :, :n],
+        "enc_v_cache": state.enc_v_cache[:, :, :n],
+    }
     for key in ("k", "v"):
         projected = []
         for layer in model.whisper.model.decoder.layers:
@@ -269,6 +340,42 @@ def _hybrid(out, directory, manifest, tokens):
     manifest["metal"]["encoder_quant"] = old["quant"]
 
 
+def _lexical_table(tokens: dict, metadata: bytes) -> np.ndarray:
+    """Encode the byte-level decoder once, binding it to the original HF metadata."""
+    vocab = tokens.get("tokenizer", {}).get("model", {}).get("vocab")
+    if not isinstance(vocab, dict):
+        raise TypeError("Missing byte-level BPE vocabulary")
+    inverse = {}
+    escape = 256
+    for byte in range(256):
+        if 33 <= byte <= 126 or 161 <= byte <= 172 or byte >= 174:
+            inverse[chr(byte)] = byte
+        else:
+            inverse[chr(escape)] = byte
+            escape += 1
+    entries = [None] * tokens["eos_id"]
+    for piece, index in vocab.items():
+        if type(index) is not int or index < 0:
+            raise ValueError("Invalid BPE vocabulary ID")
+        if index >= len(entries):
+            continue
+        if not isinstance(piece, str) or not 0 < len(piece) <= 65535 or entries[index] is not None:
+            raise ValueError("Invalid or duplicate byte-level BPE piece")
+        try:
+            entries[index] = len(piece).to_bytes(2, "little") + bytes(inverse[x] for x in piece)
+        except KeyError as exc:
+            raise ValueError("Invalid byte-level BPE piece") from exc
+    if any(x is None for x in entries):
+        raise ValueError("Incomplete byte-level BPE vocabulary")
+    header = {
+        key: tokens[key]
+        for key in ("prefix_tokens", "eos_id", "wait_id", "suppress_tokens", "begin_suppress_tokens")
+    }
+    header["tokenizer_sha256"] = hashlib.sha256(metadata).hexdigest()
+    blob = json.dumps(header, separators=(",", ":")).encode() + b"\0" + b"".join(entries)
+    return np.frombuffer(blob, dtype=np.uint8)
+
+
 @torch.inference_mode()
 def export_pack(
     model,
@@ -281,15 +388,22 @@ def export_pack(
     hybrid_encoder=None,
     build_hybrid_encoder=None,
     cache_size=128,
+    quant_profile=None,
+    kv_cache="fp16",
+    fp32_preprocess=False,
 ):
     """Export an atomic standalone pack. Hybrid mode copies only the Core ML encoder."""
     if not val_only or model.training or model.condition != "zero_shot":
         raise ValueError("Expected validation-only zero-shot evaluation")
-    if quant not in QUANTS:
+    if quant not in PACK_QUANTS:
         raise ValueError("Unknown Metal quantization")
+    if kv_cache not in KV_MODES:
+        raise ValueError("Unknown Metal KV cache mode")
     cfg = model.whisper.config
     enc, dec = model.whisper.model.encoder, model.whisper.model.decoder
     hybrid = hybrid_encoder is not None or build_hybrid_encoder is not None
+    if fp32_preprocess and hybrid:
+        raise ValueError("FP32 preprocessing requires a standalone Metal pack")
     if build_hybrid_encoder is not None and (
         hybrid_encoder is not None or build_hybrid_encoder not in ane.QUANTIZATIONS
     ):
@@ -302,6 +416,7 @@ def export_pack(
         model.lookahead_bins != 0
         or model.chunk_bins != 16
         or not model.causal_unet
+        or getattr(model, "neural_entry_mode", "double_gelu") not in ("single_gelu", "double_gelu")
         or model.unet_causal_mode not in ("frame_ln_stationary", "frame_ln")
         or not 1 <= model.prefix_sink_bins <= 16
         or not 1 <= cache_size <= cfg.max_target_positions
@@ -326,6 +441,8 @@ def export_pack(
     ):
         raise ValueError("Expected a physical day map and a trained WAIT token")
     d, h = cfg.d_model, cfg.encoder_attention_heads
+    if kv_cache in ("q11_0", "q8_cross_blocks") and d != 64 * h:
+        raise ValueError("Q11 and grouped cross KV require 64-wide attention heads")
     if (
         model.in_channels not in (128, 256, 512)
         or not 2 <= d <= 2048
@@ -365,8 +482,12 @@ def export_pack(
     directory.parent.mkdir(parents=True, exist_ok=True)
     days = list(model.day_input.day_ids) if model.day_input is not None else []
     c, d = model.in_channels, cfg.d_model
+    overrides = quant_overrides(quant_profile, provenance)
+    native_revision = not hybrid and model.mode_embedding is not None
     metal = {
-        "version": 1,
+        "version": 2,
+        "kv_cache": kv_cache,
+        "quant_overrides": {name: QUANTS[q] for name, q in sorted(overrides.items())},
         "n_enc_layers": len(enc.layers),
         "n_dec_layers": len(dec.layers),
         "ffn_dim": cfg.encoder_ffn_dim,
@@ -404,13 +525,13 @@ def export_pack(
         prefix_sink_bins=model.prefix_sink_bins,
         max_source_positions=model.max_source_positions,
         neural_capacity=model.max_source_positions - model.prefix_sink_bins,
-        pass2_max_bins=0,
+        pass2_max_bins=model.max_source_positions - model.prefix_sink_bins if native_revision else 0,
         prefill_len=min(32, cache_size),
         cache_size=cache_size,
         vocab_size=cfg.vocab_size,
         day_affines={
             "day_ids": days,
-            "dtype": "<f2",
+            "dtype": "<f4" if fp32_preprocess else "<f2",
             "channel_order": array_channel_groups(c).flatten().tolist(),
         },
         metal=metal,
@@ -435,14 +556,33 @@ def export_pack(
         if hybrid:
             _hybrid(out, hybrid_encoder, manifest, tokenizer_meta)
         else:
-            np.savez(out / "sink_states.npz", **ane.position_tables(model), **_seeds(model))
+            # A live sink KV is already contextualized and cannot be used as a
+            # bidirectional input. Store just the uncontextualized prefix once.
+            revision = (
+                {"prefix_sink": model.prefix_sink[0].detach().cpu().float().numpy()}
+                if native_revision
+                else {}
+            )
+            if revision and not np.isfinite(revision["prefix_sink"]).all():
+                raise ValueError("Nonfinite revision prefix")
+            # Keep the original tokenizer verbatim for portable consumers.
+            # The optional decoder table is protected by the same NPZ digest.
+            metadata = json.dumps(tokenizer_meta).encode()
+            np.savez(
+                out / "sink_states.npz",
+                byte_decoder=_lexical_table(tokenizer_meta, metadata),
+                **ane.position_tables(model),
+                **_seeds(model),
+                **revision,
+            )
             with (out / "day_affines.bin").open("wb") as handle:
                 for day in days:
                     for tensor in ane.day_affine(model, day):
-                        _half(tensor).tofile(handle)
-            (out / "tokenizer_meta.json").write_text(json.dumps(tokenizer_meta))
+                        _floating(tensor, manifest["day_affines"]["dtype"]).tofile(handle)
+            (out / "tokenizer_meta.json").write_bytes(metadata)
         with (out / WEIGHTS).open("wb") as handle:
-            writer = Writer(handle, quant)
+            writer = Writer(handle, quant, overrides)
+            writer.fp32_preprocess = fp32_preprocess
             writer.add("vocab", dec.embed_tokens.weight)
             writer.transformer("dec", dec, True)
             if not hybrid:
@@ -456,9 +596,14 @@ def export_pack(
                         for op in (layer.encoder_attn.k_proj, layer.encoder_attn.v_proj)
                     ),
                 )
+            unknown = set(overrides) - set(writer.entries)
+            if unknown:
+                raise ValueError(f"Unknown packed quantization profile tensors {sorted(unknown)}")
             writer.align(PAGE)
             metal.update(
-                tensors=writer.entries, weight_bytes=handle.tell(), weight_sha256=writer.sha.hexdigest()
+                tensors=writer.entries,
+                weight_bytes=handle.tell(),
+                weight_sha256=writer.sha.hexdigest(),
             )
         if metal["weight_bytes"] >= 2**32:
             raise ValueError("Packed weights exceed the schema-3 byte limit")

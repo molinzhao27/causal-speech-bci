@@ -3,7 +3,7 @@
 
 The dense, triangular encoder is computed once per validation recording. Each
 arrival exposes only the corresponding KV prefix to PyTorch. The decoder runs
-with the same FP16 KV and classification-logit boundaries as the GPU.
+with the replay’s cache format and FP16 classification-logit boundary.
 """
 
 from __future__ import annotations
@@ -22,12 +22,14 @@ from transformers.modeling_outputs import BaseModelOutput
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts")]
 from bench_coreml_v2d import POLICY, Replay, streaming
-from metal_parity import TorchLogits, encode, load_checkpoint, prepare, read_input
-
-
-class Float16Logits(TorchLogits):
-    def prefill(self, ids):
-        return super().prefill(ids).astype("f2")
+from export_sirloin_metal_pack import load_metal_checkpoint
+from metal_parity import (
+    TorchLogits,
+    encode,
+    fitted_reference,
+    prepare,
+    read_input,
+)
 
 
 @torch.inference_mode()
@@ -46,12 +48,18 @@ def run(args):
         or any(report[k] != manifest[k] for k in keys)
         or corpus["val_index_sha256"] != report["val_index_sha256"]
         or report["kernels"]["weight_sha256"] != manifest["metal"]["weight_sha256"]
+        or report["kernels"].get("v2", {}).get("fp32_preprocess", False)
+        != (manifest["day_affines"]["dtype"] == "<f4")
     ):
         raise ValueError("A matching completed validation-only Metal replay is required")
+    modes = [(b, name) for b, name in ((1, "greedy"), (3, "beam3")) if name in report["modes"]]
+    if not modes:
+        raise ValueError("Expected a greedy or beam-3 streaming replay")
     rows = {(r["trial"], r["mode"]): r for r in report["trials"]}
     if len(rows) != len(report["trials"]):
         raise ValueError("Duplicate trial rows")
-    model, meta, provenance = load_checkpoint(args.checkpoint_dir, metal=True)
+    fitted = bool((manifest.get("calibration") or {}).get("packed_bytes"))
+    model, meta, provenance = load_metal_checkpoint(args.checkpoint_dir, with_training_index=fitted)
     if any(
         manifest[k] != provenance[k]
         for k in ("checkpoint_sha256", "val_index_sha256", "is_architecture_stub")
@@ -62,7 +70,31 @@ def run(args):
         clean_up_tokenization_spaces=corpus["config"]["clean_up_tokenization_spaces"],
     )
     tok = SimpleNamespace(prefix_tokens=meta["prefix_tokens"], decode=tokenizer.decode)
-    enc, dec, seeds, pos = prepare(model, report["quant"])
+    v2 = report["kernels"].get("v2", {})
+    cache = v2.get("kv_cache", "fp16")
+    threshold = v2.get("ctc_threshold") if v2.get("ctc_gated", True) else None
+    if threshold is not None and not 0 < threshold <= 1:
+        raise ValueError("Invalid CTC gate threshold")
+    if fitted:
+        enc, dec, seeds, pos = fitted_reference(
+            model,
+            args.pack,
+            provenance,
+            {
+                "fitted_weights": True,
+                "quant": report["quant"],
+                "weight_sha256": report["kernels"]["weight_sha256"],
+                "kv_cache": cache,
+            },
+        )
+    else:
+        enc, dec, seeds, pos = prepare(
+            model,
+            report["quant"],
+            cache,
+            manifest["metal"].get("quant_overrides", {}),
+            fp32_preprocess=manifest["day_affines"]["dtype"] == "<f4",
+        )
     capacity = manifest["neural_capacity"]
     s = model.prefix_sink_bins
     if not corpus["trials"] or (args.trials is not None and not 1 <= args.trials <= len(corpus["trials"])):
@@ -84,12 +116,22 @@ def run(args):
                 provenance,
                 model.in_channels,
             )
-            hidden, _, full = encode(model, enc, seeds, raw, day, keep_history=True)
-            logits = Float16Logits(dec, pos, full)
-            replay = Replay(model, tok, manifest, corpus["flush_bins"], report["max_tokens"], runtime=logits)
+            hidden, blank, full = encode(model, enc, seeds, raw, day, keep_history=True)
+            logits = TorchLogits(dec, pos, full)
+            logits.fp16_classification = True
+            replay = Replay(
+                model,
+                tok,
+                manifest,
+                corpus["flush_bins"],
+                report["max_tokens"],
+                runtime=logits,
+            )
             replay.encoded = BaseModelOutput(last_hidden_state=hidden[:, :1])
             row = {"trial": index}
-            for beam, mode in ((1, "greedy"), (3, "beam3")):
+            for beam, mode in modes:
+                awake = threshold is None
+                skipped = 0
                 ref = rows[index, mode]
                 if ref["day"] != day or ref["bins"] != length or ref["reference"] != trial["ref"]:
                     raise ValueError("Unpaired replay window")
@@ -98,6 +140,12 @@ def run(args):
                     end = min(length, start + 16)
                     final = end == length
                     seen = bins if final else min(end, capacity // 16 * 16)
+                    if not awake and not final:
+                        window_blank = blank.flatten()[max(0, seen - 32) : seen]
+                        awake = bool((1 - window_blank >= threshold).sum() >= 2)
+                        if not awake:
+                            skipped += 1
+                            continue
                     first = max(0, ((seen + 15) // 16) * 16 - capacity)
 
                     def window(x, first=first, seen=seen):
@@ -110,11 +158,12 @@ def run(args):
                     replay.update(policy, end, final, beam)
                 ids = list(policy.display_ids)
                 row[mode] = ids
+                row[mode + "_skipped"] = skipped
                 row[mode + "_equal"] = ids == ref["ids"]
                 if not row[mode + "_equal"]:
                     discrepancies.append((index, mode))
             print(json.dumps(row), file=out, flush=True)
-            print(index, row["greedy_equal"], row["beam3_equal"], flush=True)
+            print(index, *(row[mode + "_equal"] for _, mode in modes), flush=True)
     if discrepancies:
         raise SystemExit(f"Streaming token differences at {discrepancies}")
 

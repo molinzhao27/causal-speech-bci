@@ -1,0 +1,814 @@
+--- a/V2dBundle.swift
++++ b/V2dBundle.swift
+@@ -29,6 +29,8 @@
+   let isArchitectureStub: Bool
+   let functions: [String: Function]
+   let dayAffines: Affines
++  struct Calibration: Decodable { let packedBytes: Int? }
++  var calibration: Calibration? = nil
+   var metal: MetalSpec? = nil
+   var fifo: Bool { schemaVersion >= 2 }
+   var pureMetal: Bool { archVariant == "metal" }
+@@ -47,10 +49,10 @@
+       chunkBins == 16, (pureMetal ? (1...16).contains(prefixSinkBins) : prefixSinkBins == 4),
+       (prefixSinkBins + 16...32768).contains(maxSourcePositions),
+       neuralCapacity == maxSourcePositions - prefixSinkBins,
+-      (pureMetal ? pass2MaxBins == 0 : (16...neuralCapacity).contains(pass2MaxBins)),
+-      pass2MaxBins % 16 == 0,
++      validRevisionLimit,
+       (1...2048).contains(cacheSize), (1...cacheSize).contains(prefillLen),
+-      (4...131072).contains(vocabSize), dayAffines.dtype == "<f2",
++      (4...131072).contains(vocabSize),
++      dayAffines.dtype == "<f2" || (pureMetal && metal?.version == 2 && dayAffines.dtype == "<f4"),
+       Set(dayAffines.dayIds).count == dayAffines.dayIds.count
+     else { throw BenchError("Invalid geometry or unsupported stateful validation export") }
+
+@@ -150,14 +152,15 @@
+   let dtype: String
+   let bytes: Data
+
+-  init(npy: Data) throws {
++  init(npy: Data, mappedPositions: Bool = false, lexicon: Bool = false) throws {
++    let base = npy.startIndex
+     guard npy.count >= 10, npy.prefix(6).elementsEqual([0x93, 78, 85, 77, 80, 89]),
+-      (1...3).contains(npy[6]), npy[7] == 0
++      (1...3).contains(npy[base + 6]), npy[base + 7] == 0
+     else { throw BenchError("Invalid NPY signature") }
+-    let start = npy[6] == 1 ? 10 : 12
++    let start = npy[base + 6] == 1 ? 10 : 12
+     let length = try npy.little(8, start - 8)
+     guard length <= npy.count - start,
+-      let header = String(data: npy[start..<start + length], encoding: .utf8)
++      let header = String(data: npy[base + start..<base + start + length], encoding: .utf8)
+     else { throw BenchError("Invalid NPY header length") }
+     func field(_ pattern: String) throws -> String {
+       let regex = try NSRegularExpression(pattern: pattern)
+@@ -169,8 +172,8 @@
+     }
+     dtype = try field(#"'descr'\s*:\s*'([^']+)'"#)
+     let order = try field(#"'fortran_order'\s*:\s*(\w+)"#)
+-    guard ["<f2", "<f4"].contains(dtype), order == "False" else {
+-      throw BenchError("Expected little-endian C-order FP16/FP32")
++    guard (lexicon ? dtype == "|u1" : ["<f2", "<f4"].contains(dtype)), order == "False" else {
++      throw BenchError("Incompatible NumPy member or storage order")
+     }
+     shape = try field(#"'shape'\s*:\s*\(([^)]*)\)"#).split(separator: ",").map {
+       guard let dim = Int($0.trimmingCharacters(in: .whitespaces)), dim > 0 else {
+@@ -178,13 +181,16 @@
+       }
+       return dim
+     }
+-    var size = dtype == "<f2" ? 2 : 4
++    var size = lexicon ? 1 : (dtype == "<f2" ? 2 : 4)
+     for dim in shape {
+       guard dim <= npy.count / size else { throw BenchError("NPY shape exceeds payload") }
+       size *= dim
+     }
+     guard size == npy.count - start - length else { throw BenchError("NPY size mismatch") }
+-    bytes = npy.subdata(in: start + length..<npy.count)
++    let extent = base + start + length..<npy.endIndex
++    // ZIP payloads may be unaligned. Only the position table is accessed
++    // with loadUnaligned. Other callers receive aligned, owned data.
++    bytes = mappedPositions ? npy[extent] : npy.subdata(in: extent)
+   }
+ }
+
+@@ -192,7 +198,7 @@
+   fileprivate func little(_ offset: Int, _ width: Int) throws -> Int {
+     guard offset >= 0, offset <= count - width else { throw BenchError("Truncated NumPy archive") }
+     var n = 0
+-    for i in 0..<width { n |= Int(self[offset + i]) << (8 * i) }
++    for i in 0..<width { n |= Int(self[startIndex + offset + i]) << (8 * i) }
+     return n
+   }
+ }
+@@ -233,14 +239,15 @@
+     guard start + size <= at, result[key] == nil else {
+       throw BenchError("Invalid ZIP member bounds or duplicate name")
+     }
+-    let member = data.subdata(in: start..<start + size)
++    let member = data[start..<start + size]
+     let crc = member.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+       ~raw.reduce(UInt32.max) { ($0 >> 8) ^ numpyCRC[Int(UInt8(truncatingIfNeeded: $0) ^ $1)] }
+     }
+     guard Int(crc) == (try data.little(at + 16, 4)) else {
+       throw BenchError("Damaged NumPy member " + name)
+     }
+-    result[key] = try NumpyTensor(npy: member)
++    result[key] = try NumpyTensor(npy: member, mappedPositions: key == "enc_embed_positions",
++                                  lexicon: key == "byte_decoder")
+     at += 46 + names + extra + comment
+   }
+   guard at == end else { throw BenchError("Invalid ZIP directory length") }
+@@ -252,22 +259,26 @@
+   private let days: [Int]
+   private let data: Data
+
+-  init(days: [Int], channels: Int, data: Data) throws {
+-    guard channels > 0, channels <= 512, channels % 128 == 0,
+-      data.count % (258 * channels) == 0, data.count / (258 * channels) == days.count
++  private let itemBytes: Int
++  init(days: [Int], channels: Int, data: Data, dtype: String = "<f2") throws {
++    itemBytes = dtype == "<f4" ? 4 : 2
++    let bytes = 129 * itemBytes
++    guard channels > 0, channels <= 512, channels % 128 == 0, ["<f2", "<f4"].contains(dtype),
++      data.count % (bytes * channels) == 0, data.count / (bytes * channels) == days.count
+     else { throw BenchError("Invalid day_affines.bin size") }
+     self.days = days
+     self.channels = channels
+     self.data = data
+   }
+
+-  func fill(day: Int, blocks: UnsafeMutablePointer<Float16>, bias: UnsafeMutablePointer<Float16>) {
++  func fill<T: BinaryFloatingPoint>(day: Int, blocks: UnsafeMutablePointer<T>, bias: UnsafeMutablePointer<T>) {
++    precondition(MemoryLayout<T>.stride == itemBytes)
+     let n = channels * 128
+     if let i = days.firstIndex(of: day) {
+       data.withUnsafeBytes { raw in
+-        let start = raw.baseAddress!.advanced(by: 2 * i * (n + channels))
+-        memcpy(blocks, start, 2 * n)
+-        memcpy(bias, start.advanced(by: 2 * n), 2 * channels)
++        let start = raw.baseAddress!.advanced(by: itemBytes * i * (n + channels))
++        memcpy(blocks, start, itemBytes * n)
++        memcpy(bias, start.advanced(by: itemBytes * n), itemBytes * channels)
+       }
+     } else {
+       blocks.update(repeating: 0, count: n)
+@@ -330,6 +341,8 @@
+   let version, nEncLayers, nDecLayers, ffnDim, decoderFfnDim: Int
+   let quantMode, encoderQuant, unetCausalMode, ctcTap: String
+   let neuralEntryMode: String?
++  let kvCache: String?
++  let quantOverrides: [String: Int]?
+   let widths: [Int]
+   let ctcClasses, blankId, lookaheadBins, weightBytes: Int
+   let centerTau: Float
+@@ -366,8 +379,8 @@
+     func digest(_ hash: String) -> Bool {
+       hash.utf8.count == 64 && hash.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+     }
+-    guard let bits = ["fp16":16, "w8":8, "w6":6, "w4":4][quantMode],
+-      quantMode == m.quant, version == 1, nEncLayers == m.nLayers, (1...64).contains(nDecLayers),
++    guard validPrecisionProfile,
++      quantMode == m.quant, nEncLayers == m.nLayers, (1...64).contains(nDecLayers),
+       (1...16384).contains(ffnDim), (1...16384).contains(decoderFfnDim),
+       (1...4).contains(widths.count), widths.allSatisfy({ (1...4096).contains($0) }),
+       d / m.nHeads <= 256, d / m.nHeads > 0,
+@@ -384,12 +397,13 @@
+     else { throw invalid }
+     var names = Set<String>()
+     func tensor(_ name: String, _ r: Int, _ c: Int, raw: Bool = false, fp16: Bool = false) throws {
++      let bits = (name == "smooth" && m.dayAffines.dtype == "<f4") ? 32 : expectedBits(name, protected: raw || fp16)
+       guard let t = tensors[name], t.rows == r, t.cols == c, t.raw == raw,
+-        t.bits == (raw || fp16 ? 16 : bits), t.offset >= 0, t.offset % 256 == 0,
+-        t.group == (t.bits == 16 ? 0 : (t.bits == 8 ? t.stride : 32))
++        t.bits == bits, t.offset >= 0, t.offset % 256 == 0,
++        t.group == (bits >= 16 ? 0 : (bits == 8 ? t.stride : 32))
+       else { throw BenchError("Invalid Metal tensor " + name) }
+       let groups = t.group > 0 ? t.stride / t.group : 0
+-      let size = raw ? r*c*2 : r*(t.stride*t.bits/8 + 4*groups + 2)
++      let size = raw ? r*c*bits/8 : r*(t.stride*t.bits/8 + 4*groups + 2)
+       guard t.bytes == size, t.offset <= weightBytes - size else { throw invalid }
+       names.insert(name)
+     }
+--- a/V2dRuntime.swift
++++ b/V2dRuntime.swift
+@@ -4,13 +4,15 @@
+ // Owned, page-aligned, row-major storage. The model and Swift see the same allocation.
+ final class V2dBuffer {
+   let array: MLMultiArray
++  let itemBytes: Int
+   let raw: UnsafeMutableRawPointer
+   var halves: UnsafeMutablePointer<Float16> { raw.assumingMemoryBound(to: Float16.self) }
++  var floats: UnsafeMutablePointer<Float> { raw.assumingMemoryBound(to: Float.self) }
+   var ints: UnsafeMutablePointer<Int32> { raw.assumingMemoryBound(to: Int32.self) }
+
+   init(_ spec: V2dManifest.Tensor) throws {
+     guard !spec.shape.isEmpty, spec.shape.allSatisfy({ $0 > 0 }),
+-      ["int32", "float16"].contains(spec.dtype)
++      ["int32", "float16", "float32"].contains(spec.dtype)
+     else { throw BenchError("Invalid function tensor") }
+     var strides = Array(repeating: 1, count: spec.shape.count)
+     var count = 1
+@@ -19,8 +21,9 @@
+       guard spec.shape[axis] <= 268_435_456 / count else { throw BenchError("Tensor too large") }
+       count *= spec.shape[axis]
+     }
+-    let type: MLMultiArrayDataType = spec.dtype == "int32" ? .int32 : .float16
+-    let size = count * (type == .int32 ? 4 : 2)
++    let type: MLMultiArrayDataType = spec.dtype == "int32" ? .int32 : (spec.dtype == "float32" ? .float32 : .float16)
++    itemBytes = type == .float16 ? 2 : 4
++    let size = count * itemBytes
+     let page = Int(getpagesize())
+     let length = ((size + page - 1) / page) * page
+     #if targetEnvironment(simulator)
+@@ -307,6 +310,7 @@
+     private let sinks: [String: NumpyTensor]
+     private let affines: DayAffines
+     private let encPositions, decPositions: [Float16]
++    private let mappedPositionBytes: Data?
+     private let inverseFrequency, mode: [Float]
+     private var encState, liveState, revisionState: MLState?
+     private var daySelected = false, revisionOnly = false
+@@ -326,27 +330,41 @@
+     let searchSpace: V2dSearchSpace
+
+     public convenience init(
+-      bundleDirectory: URL, computeUnits: MLComputeUnits = .cpuAndNeuralEngine
++      bundleDirectory: URL, computeUnits: MLComputeUnits = .cpuAndNeuralEngine,
++      metalConfiguration: SirloinMetalConfiguration? = nil
+     ) throws {
+       guard let compute = Compute.allCases.first(where: { $0.units == computeUnits }) else {
+         throw BenchError("Unknown Core ML compute units")
+       }
+-      try self.init(bundle: V2dCompiledBundle(directory: bundleDirectory), compute: compute)
+-    }
+-
+-    init(bundle: V2dCompiledBundle, compute: Compute, cleanup: Bool = true) throws {
++      try self.init(bundle: V2dCompiledBundle(directory: bundleDirectory), compute: compute,
++                    metalConfiguration: metalConfiguration)
++    }
++
++    init(bundle: V2dCompiledBundle, compute: Compute, cleanup: Bool = true,
++         metalConfiguration: SirloinMetalConfiguration? = nil) throws {
++      guard metalConfiguration == nil || bundle.manifest.metal != nil else {
++        throw BenchError("This configuration requires a Metal pack")
++      }
+       self.bundle = bundle
+       units = compute.units
+       let m = bundle.manifest, directory = bundle.directory
+       manifest = m
+       try m.metal?.verifySidecars(directory)
+-      meta = try v2dJSON(V2dTokens.self, directory.appendingPathComponent("tokenizer_meta.json"))
+-      guard meta.prefixTokens.count < m.cacheSize else { throw BenchError("No decoder token slots") }
+-      tokenizer = try meta.byteDecoder(vocabSize: m.vocabSize, cleanup: cleanup)
+-      searchSpace = V2dSearchSpace(meta: meta, vocabulary: m.vocabSize, cache: m.cacheSize)
+       let archive = try readNPZ(
+         Data(
+           contentsOf: directory.appendingPathComponent("sink_states.npz"), options: .mappedIfSafe))
++      if let table = archive["byte_decoder"] {
++        (tokenizer, meta) = try MetalLexicon.load(table, m, cleanup: cleanup)
++      } else {
++        let tokens = try v2dJSON(V2dTokens.self, directory.appendingPathComponent("tokenizer_meta.json"))
++        guard tokens.prefixTokens.count < m.cacheSize else { throw BenchError("No decoder token slots") }
++        tokenizer = try tokens.byteDecoder(vocabSize: m.vocabSize, cleanup: cleanup)
++        // The byte table above is the only tokenizer needed by the decoder.
++        meta = V2dTokens(prefixTokens: tokens.prefixTokens, eosId: tokens.eosId, waitId: tokens.waitId,
++                         suppressTokens: tokens.suppressTokens, beginSuppressTokens: tokens.beginSuppressTokens,
++                         tokenizer: .init(model: .init(vocab: [:]), decoder: tokens.tokenizer.decoder))
++      }
++      searchSpace = V2dSearchSpace(meta: meta, vocabulary: m.vocabSize, cache: m.cacheSize)
+       for key in ["enc_k_cache", "enc_v_cache", "cross_k_cache", "cross_v_cache"] {
+         let shape = [key.hasPrefix("enc_") ? m.nLayers : m.decoderLayers,
+                      m.nHeads, m.prefixSinkBins, m.dModel / m.nHeads]
+@@ -364,14 +382,30 @@
+       if m.fifo {
+         let modes = try table("mode_embedding", minimum: 2)
+         mode = Array(modes.prefix(m.dModel))
+-        let positions = try table("enc_embed_positions", minimum: m.maxSourcePositions)
+-        encPositions = positions.enumerated().map {
+-          Float16($0.element + modes[$0.offset % m.dModel])
+-        }
+-        decPositions = try table("dec_embed_positions", minimum: m.cacheSize).map(Float16.init)
++        guard let positions = archive["enc_embed_positions"], positions.dtype == "<f4",
++          positions.shape.count == 2, positions.shape[0] >= m.maxSourcePositions, positions.shape[1] == m.dModel
++        else { throw BenchError("Invalid encoder position table") }
++        // Preserve the mapped FP32 position table. Convert only the current
++        // arrived rows to FP16. Avoid a persistent half copy of all 2560 rows.
++        let mapped = m.pureMetal && m.dModel % 8 == 0
++        mappedPositionBytes = mapped ? positions.bytes : nil
++        encPositions = try positions.bytes.withUnsafeBytes { bytes in
++          var rows = [Float16]()
++          if !mapped { rows.reserveCapacity(m.maxSourcePositions * m.dModel) }
++          for i in 0..<(m.maxSourcePositions * m.dModel) {
++            let value = bytes.loadUnaligned(fromByteOffset: i * 4, as: Float.self)
++            let position = Float16(value + modes[i % m.dModel])
++            guard position.isFinite else { throw BenchError("Invalid live position") }
++            if !mapped { rows.append(position) }
++          }
++          return rows
++        }
++        decPositions = try table("dec_embed_positions", minimum: m.cacheSize)
++          .prefix(m.cacheSize * m.dModel).map(Float16.init)
+       } else {
+         mode = []
+         encPositions = []
++        mappedPositionBytes = nil
+         decPositions = []
+       }
+       let half = m.dModel / 2
+@@ -380,18 +414,21 @@
+       affines = try DayAffines(
+         days: m.dayAffines.dayIds, channels: m.inChannels,
+         data: Data(
+-          contentsOf: directory.appendingPathComponent("day_affines.bin"), options: .mappedIfSafe))
++          contentsOf: directory.appendingPathComponent("day_affines.bin"), options: .mappedIfSafe),
++        dtype: m.dayAffines.dtype)
+       let c = m.inChannels
++      let dayType = m.dayAffines.dtype == "<f4" ? "float32" : "float16"
+       dayInputs = try [
+-        "day_blocks": V2dBuffer(.init(shape: [c/128,128,128], dtype: "float16")),
+-        "day_bias": V2dBuffer(.init(shape: [1,c,1,1], dtype: "float16")),
++        "day_blocks": V2dBuffer(.init(shape: [c/128,128,128], dtype: dayType)),
++        "day_bias": V2dBuffer(.init(shape: [1,c,1,1], dtype: dayType)),
+       ]
+       metalPositions = m.pureMetal ? try V2dBuffer(.init(shape: [16,m.dModel], dtype: "float16")) : nil
+       if m.metal != nil {
+         prompt = nil
+         #if SIRLOIN_METAL
+           kernels = try MetalSession(m, directory: directory, meta: meta, positions: decPositions,
+-                                      day: dayInputs, encoderPositions: metalPositions)
++                                      day: dayInputs, encoderPositions: metalPositions,
++                                      archive: archive, configuration: metalConfiguration)
+         #else
+           throw BenchError("This pack requires the SIRLOIN Metal build.")
+         #endif
+@@ -439,7 +476,7 @@
+         pass2 = nil
+       }
+       if kernels == nil { _ = try stepFunction(mode == .beam3 ? 3 : 1) }
+-      if mode == .pass2 { _ = try revisionFunction() } else { try loadStream() }
++      if mode == .pass2 && !manifest.pureMetal { _ = try revisionFunction() } else { try loadStream() }
+     }
+
+     func reserveSamples(frames: Int, flush: Int, maxTokens: Int) {
+@@ -460,6 +497,21 @@
+       let steps = arrivals * 3 * (maxTokens + meta.prefixTokens.count)
+       reserve(&step1Ms, steps)
+       reserve(&step3Ms, steps)
++    }
++
++    /// Discard the current native Metal turn between calls, for example
++    /// when going idle. This invalidates the turn and any pending revision.
++    /// Reset the day before appending or decoding again.
++    public func discardMetalTurn() throws {
++      guard manifest.pureMetal, let session = kernels as? MetalSession else {
++        throw BenchError("Discarding a Metal turn requires a native pack")
++      }
++      daySelected = false
++      ctcBlankCount = 0
++      endRevision()
++      try session.reset(sinks: sinks, revisionOnly: true)
++      session.releaseFinishedTurn()
++      revisionOnly = true
+     }
+
+     public func reset(day: Int, revisionOnly: Bool = false) throws {
+@@ -486,9 +538,12 @@
+       nextPosition = nil
+       neuralSlots = offset..<offset
+       ctcBlankCount = 0
+-      affines.fill(
+-        day: day, blocks: dayInputs["day_blocks"]!.halves,
+-        bias: dayInputs["day_bias"]!.halves)
++      let blocks = dayInputs["day_blocks"]!, bias = dayInputs["day_bias"]!
++      if manifest.dayAffines.dtype == "<f4" {
++        affines.fill(day: day, blocks: blocks.floats, bias: bias.floats)
++      } else {
++        affines.fill(day: day, blocks: blocks.halves, bias: bias.halves)
++      }
+       crossMask()
+     }
+
+@@ -528,11 +583,13 @@
+         throw BenchError("Day affine must have native geometry and be set before the first chunk")
+       }
+
+-      blocks.withUnsafeBufferPointer {
+-        dayInputs["day_blocks"]!.halves.update(from: $0.baseAddress!, count: $0.count)
+-      }
+-      bias.withUnsafeBufferPointer {
+-        dayInputs["day_bias"]!.halves.update(from: $0.baseAddress!, count: $0.count)
++      for (name, values) in [("day_blocks", blocks), ("day_bias", bias)] {
++        let dst = dayInputs[name]!
++        if manifest.dayAffines.dtype == "<f4" {
++          for (i, value) in values.enumerated() { dst.floats[i] = Float(value) }
++        } else {
++          values.withUnsafeBufferPointer { dst.halves.update(from: $0.baseAddress!, count: $0.count) }
++        }
+       }
+     }
+
+@@ -568,6 +625,19 @@
+       let first = width - n
+       if first > 0 { buf.halves.update(repeating: 0, count: width * d) }
+       let rows = encoder ? encPositions : decPositions
++      if encoder, let mappedPositionBytes, !manifest.bc, start + n <= manifest.maxSourcePositions {
++        mappedPositionBytes.withUnsafeBytes { source in
++          mode.withUnsafeBytes { shift in
++            let dst = buf.raw.advanced(by: first * d * 2)
++            for i in stride(from: 0, to: n * d, by: 8) {
++              let a = source.loadUnaligned(fromByteOffset: (start * d + i) * 4, as: SIMD8<Float>.self)
++              let b = shift.loadUnaligned(fromByteOffset: (i % d) * 4, as: SIMD8<Float>.self)
++              dst.storeBytes(of: SIMD8<Float16>(a + b), toByteOffset: i * 2, as: SIMD8<Float16>.self)
++            }
++          }
++        }
++        return
++      }
+       if !manifest.bc && start + n <= rows.count / d {
+         rows.withUnsafeBufferPointer { values in
+           buf.halves.advanced(by: first*d).update(from: values.baseAddress!.advanced(by: start*d), count: n*d)
+@@ -578,7 +648,11 @@
+         let pos = start + t
+         for j in 0..<d {
+           let value: Float16
+-          if pos < rows.count / d {
++          if encoder, let mappedPositionBytes, pos < manifest.maxSourcePositions {
++            value = mappedPositionBytes.withUnsafeBytes { bytes in
++              Float16(bytes.loadUnaligned(fromByteOffset: (pos * d + j) * 4, as: Float.self) + mode[j])
++            }
++          } else if pos < rows.count / d {
+             value = rows[pos * d + j]
+           } else {
+             let angle = Float(pos) * inverseFrequency[j % (d / 2)]
+@@ -590,6 +664,27 @@
+     }
+
+     public func append(_ recording: V2dRecording, start: Int, count: Int) throws {
++      _ = try append(recording, start: start, count: count, request: nil)
++    }
++
++    public func appendAndDecode(_ recording: V2dRecording, start: Int, count: Int,
++                                committed: [Int] = [], beam: Int = 1, final: Bool, maxTokens: Int = 48)
++      throws -> V2dHypothesis
++    {
++      if let metal = kernels as? MetalSession, metal.options.gpuSearch, metal.canJoinArrival,
++        manifest.pureMetal, committed.count < maxTokens {
++        let request = MetalSession.Request(committed: committed, beam: beam, final: final, maxTokens: maxTokens)
++        guard let result = try append(recording, start: start, count: count, request: request)
++        else { throw BenchError("Missing combined search result") }
++        return result
++      }
++      try append(recording, start: start, count: count)
++      return try search(committed: committed, beam: beam, final: final, maxTokens: maxTokens)
++    }
++
++    private func append(_ recording: V2dRecording, start: Int, count: Int, request: MetalSession.Request?)
++      throws -> V2dHypothesis?
++    {
+       let m = manifest
+       guard daySelected, !revisionOnly, !partial, (1...16).contains(count), offset <= Int(UInt32.max)-16,
+         recording.channels == m.inChannels,
+@@ -601,18 +696,24 @@
+       let t = clockMs()
+       if let kernels, let metalPositions {
+         positions(metalPositions, width: 16, start: offset, n: 16, encoder: true)
++        let result: V2dHypothesis?
+         do {
+-          try kernels.append(recording, start: start, count: count)
++          if let request, let metal = kernels as? MetalSession {
++            result = try metal.appendAndSearch(recording, start: start, count: count, request: request)
++          } else {
++            try kernels.append(recording, start: start, count: count)
++            result = nil
++          }
+         } catch {
+           daySelected = false
+           ctcBlankCount = 0
+           throw error
+         }
+-        if count == 16 && kernels.metrics.enabled { encoderMs.append(clockMs() - t) }
++        if result == nil && count == 16 && kernels.metrics.enabled { encoderMs.append(clockMs() - t) }
+         offset += count
+         partial = count < 16
+         ctcBlankCount = count
+-        return
++        return result
+       }
+       guard let stream, let encState else { throw BenchError("Missing streaming state") }
+       let encoder = stream.encoder
+@@ -653,13 +754,65 @@
+       nextPosition = nil
+       ctcBlankCount = count
+       crossMask()
++      return nil
++    }
++
++    // Consume a finished turn. Preserve its selected affine, including an
++    // override, but free both live source banks before allocating revision KV.
++    // The next call must reset the day, even if revision failed after release.
++    public func reviseFinalTurn(_ recording: V2dRecording, beam: Int = 1, maxTokens: Int = 48,
++                                liveDraft: [Int]? = nil)
++      throws -> V2dHypothesis
++    {
++      try finishTurn(recording, frames: recording.frames, beam: beam, maxTokens: maxTokens, liveDraft: liveDraft)
++    }
++
++    // Use only frames already processed by this session. No external raw
++    // data, future bins or a second day transform enter the cached path.
++    public func reviseArrivedTurn(frames: Int, beam: Int = 1, maxTokens: Int = 48, liveDraft: [Int]? = nil)
++      throws -> V2dHypothesis
++    {
++      try finishTurn(nil, frames: frames, beam: beam, maxTokens: maxTokens, liveDraft: liveDraft)
++    }
++
++    private func finishTurn(_ recording: V2dRecording?, frames: Int, beam: Int, maxTokens: Int, liveDraft: [Int]?)
++      throws -> V2dHypothesis
++    {
++      guard manifest.pureMetal, let session = kernels as? MetalSession,
++        daySelected, !inMetalRevision, !revisionOnly, liveDraft == nil || beam == 1,
++        recording.map({ $0.channels == manifest.inChannels }) ?? session.options.reuseFrontend,
++        frames > 0, frames <= manifest.revisionLimit, frames <= offset - manifest.prefixSinkBins,
++        (1...8).contains(beam), maxTokens > 0, maxTokens <= manifest.cacheSize - meta.prefixTokens.count
++      else { throw BenchError("Ineligible final revision") }
++      revisionOnly = true
++      ctcBlankCount = 0
++      defer {
++        endRevision()
++        session.releaseFinishedTurn()
++        daySelected = false
++      }
++      if let recording {
++        try session.reset(sinks: sinks, revisionOnly: true)
++        try beginRevision(recording)
++      } else {
++        try session.consumeEntries(frames, sinks: sinks)
++        inMetalRevision = true
++      }
++      if let liveDraft, let result = try session.verifyDraft(liveDraft, maxTokens: maxTokens) { return result }
++      return try decode(beam: beam, final: true, maxTokens: maxTokens)
+     }
+
+     public func beginRevision(_ recording: V2dRecording) throws {
+       let m = manifest
+       let count = recording.frames
+-      guard daySelected, recording.channels == m.inChannels, count <= min(1500, m.pass2MaxBins)
++      guard daySelected, recording.channels == m.inChannels, count <= m.revisionLimit
+       else { throw BenchError("Ineligible Pass-2 window") }
++      if m.pureMetal, let session = kernels as? MetalSession {
++        endRevision()
++        try session.beginRevision(recording)
++        inMetalRevision = true
++        return
++      }
+       let pass2 = try revisionFunction()
+       let inputs = pass2.inputs
+       recording.fill(
+--- a/V2dBenchmark.swift
++++ b/V2dBenchmark.swift
+@@ -23,8 +23,8 @@
+   static func launchSteps(_ arguments: [String]) throws -> Int {
+     guard arguments.contains("--autorun-v2d"), let index = arguments.firstIndex(of:"--steps-per-submission")
+     else { return 1 }
+-    guard index + 1 < arguments.count, let steps = Int(arguments[index+1]), (1...8).contains(steps)
+-    else { throw BenchError("Expected 1 to 8 decoder steps per submission") }
++    guard index + 1 < arguments.count, let steps = Int(arguments[index+1]), (1...(arguments.contains("--gpu-search") ? 16 : 8)).contains(steps)
++    else { throw BenchError("Expected 1 to 8 decoder steps per submission or up to 16 with GPU search") }
+     return steps
+   }
+
+@@ -34,16 +34,16 @@
+     }
+     stepsPerSubmission = try Self.launchSteps(arguments)
+     var args = arguments.dropFirst(start + 1).makeIterator()
+-    let usage = BenchError("Expected --autorun-v2d FOLDER --val-only [--skip-plans] [--steps-per-submission 1..8] --compute CPU_AND_NE|ALL --paced 0|1 --modes greedy,beam3,beam8,pass2 --out FILENAME")
++    let usage = BenchError("Expected --autorun-v2d FOLDER --val-only [--skip-plans] [--steps-per-submission 1..8 or up to 16 with --gpu-search] [--revision-beam 1|3] [--revision-draft] [--revision-reuse] [--gpu-search [--beam-draft]] [--ctc-gated|--ctc-shadow] [--ctc-min-frames 1..32] [--ctc-threshold P] --compute CPU_AND_NE|ALL --paced 0|1 --modes greedy,beam3,beam8,pass2 --out FILENAME")
+     guard let folder = args.next(), !folder.hasPrefix("--") else { throw usage }
+     var options = [String: String]()
+     var flags = Set<String>()
+     while let key = args.next() {
+-      if ["--val-only", "--skip-plans"].contains(key) {
++      if ["--val-only", "--skip-plans", "--ctc-gated", "--ctc-shadow", "--gpu-search", "--beam-draft", "--revision-draft", "--revision-reuse"].contains(key) {
+         guard flags.insert(key).inserted else { throw usage }
+         continue
+       }
+-      guard ["--compute", "--paced", "--modes", "--out", "--steps-per-submission"].contains(key),
++      guard ["--compute", "--paced", "--modes", "--out", "--steps-per-submission", "--kv-cache", "--ctc-threshold", "--ctc-min-frames", "--revision-beam"].contains(key),
+         options[key] == nil, let value = args.next(), !value.hasPrefix("--")
+       else { throw usage }
+       options[key] = value
+@@ -67,7 +67,22 @@
+       guard let mode = V2dMode(rawValue: $0) else { throw usage }
+       return mode
+     }
+-    guard Set(modes).count == modes.count else { throw usage }
++    let gated = flags.contains("--ctc-gated"), shadow = flags.contains("--ctc-shadow")
++    guard Set(modes).count == modes.count, !(gated && shadow),
++      !flags.contains("--beam-draft") || (flags.contains("--gpu-search")
++        && modes.contains(.beam3)),
++      !flags.contains("--revision-reuse") || Set(modes) == [.beam3, .pass2],
++      !flags.contains("--revision-draft") || (flags.contains("--gpu-search") && modes.contains(.beam3)
++        && modes.contains(.pass2) && options["--revision-beam"] != "3"),
++      options["--revision-beam"].map({ modes.contains(.pass2) && ["1", "3"].contains($0) }) ?? true,
++      !(gated || shadow) || modes.contains(where: { $0 != .pass2 }),
++      options["--ctc-min-frames"].map({ (gated || shadow) && (1...32).contains(Int($0) ?? 0) }) ?? true,
++      options["--ctc-threshold"].map({ raw in
++        guard gated || shadow, let value = Float(raw) else { return false }
++        return value > 0 && value <= 1
++      }) ?? true,
++      options["--kv-cache"].map({ MetalKVMode(rawValue: $0) != nil }) ?? true
++    else { throw usage }
+   }
+ }
+
+@@ -134,7 +149,7 @@
+     let clock = ContinuousClock()
+     let deadline = Self.arrival(chunkIndex, from: origin)
+     guard clock.now < deadline else { return }  // Already busy at arrival. There is no wakeup to time.
+-    try await clock.sleep(until: deadline, tolerance: .zero)
++    try await MetalArrival.wait(until: deadline)
+     let lag = deadline.duration(to: clock.now).components
+     let ms = Double(lag.seconds) * 1000 + Double(lag.attoseconds) / 1e15
+     maxWakeupJitterMs = max(maxWakeupJitterMs ?? 0, ms)
+@@ -155,6 +170,7 @@
+   let weightBytes, decoderLayers, stepsPerSubmission, searchSubmissions, autoregressiveSteps: Int
+   let metalAllocatedBytes, selfKvBytes: Int
+   let gpuMs: [String: Percentiles]
++  let v2: MetalMeasurements?
+ }
+
+ struct V2dReport: Encodable {
+@@ -223,11 +239,11 @@
+     try manifest.validate()
+     try corpus.validate(for: manifest)
+     let modes = modes == V2dMode.allCases ? modes.filter {
+-      !($0 == .beam8 && manifest.metal == nil || $0 == .pass2 && manifest.pureMetal)
++      !($0 == .beam8 && manifest.metal == nil || $0 == .pass2 && manifest.revisionLimit == 0)
+     } : modes
+-    guard !modes.isEmpty, Set(modes).count == modes.count, (1...8).contains(stepsPerSubmission),
++    guard !modes.isEmpty, Set(modes).count == modes.count, (1...16).contains(stepsPerSubmission),
+       (manifest.metal != nil || (stepsPerSubmission == 1 && !modes.contains(.beam8))),
+-      !(manifest.pureMetal && modes.contains(.pass2)) else {
++      !(manifest.revisionLimit == 0 && modes.contains(.pass2)) else {
+       throw BenchError("Invalid replay modes")
+     }
+     let bundle = try V2dCompiledBundle(directory: directory, validatedManifest: manifest)
+@@ -265,6 +281,29 @@
+       try V2d(bundle: bundle, compute: compute, cleanup: corpus.config.cleanUpTokenizationSpaces)
+     }
+     runtime.kernels?.stepsPerSubmission = stepsPerSubmission
++    let metalSession = runtime.kernels as? MetalSession
++    let revisionBeam = metalSession?.options.revisionBeam ?? 1
++    if stepsPerSubmission > 8 && metalSession?.options.gpuSearch != true {
++      throw BenchError("More than eight steps per submission requires GPU search")
++    }
++    if metalSession?.options.beamDraft == true && !modes.contains(.beam3) {
++      throw BenchError("Live draft verification requires beam three")
++    }
++    let verifyLive = metalSession?.options.revisionDraft == true
++    let reuse = metalSession?.options.reuseFrontend == true
++    if reuse && Set(modes) != [.beam3, .pass2] { throw BenchError("Frontend reuse needs beam3 and pass2") }
++    if verifyLive && !modes.contains(.beam3) { throw BenchError("Revision drafts require live beam three") }
++    // A gate decision belongs to a live arrival only. A revision with an
++    // over-capacity greedy fallback would otherwise add a second live run.
++    let gatedRevision = metalSession?.options.gate != nil && modes.contains(.pass2)
++    if revisionBeam == 3 || verifyLive || reuse || gatedRevision {
++      guard modes.contains(.pass2), corpus.trials.allSatisfy({ $0.bins <= m.revisionLimit })
++      else { throw BenchError("This revision needs a native window for every recording") }
++    }
++    let telemetry = metalSession?.telemetry
++    let accounting = metalSession?.gpu.accounting
++    accounting?.enabled = true
++    if let session = metalSession { accounting?.sampleMemory(session.allocatedBytes) }
+     guard maxTokens >= 1, maxTokens <= m.cacheSize - runtime.meta.prefixTokens.count else {
+       throw BenchError("Invalid replay token budget")
+     }
+@@ -298,7 +337,7 @@
+           searchSubmissions: stats?.submissions ?? 0, autoregressiveSteps: stats?.steps ?? 0,
+           metalAllocatedBytes: runtime.kernels?.allocatedBytes ?? 0,
+           selfKvBytes: runtime.kernels?.selfKVBytes ?? 0,
+-          gpuMs: stats?.gpuMs.mapValues { Percentiles($0) } ?? [:])
++          gpuMs: stats?.gpuMs.mapValues { Percentiles($0) } ?? [:], v2: metalSession?.measurements(complete: complete))
+       }
+       let report = V2dReport(
+         bundleSchemaVersion: m.schemaVersion, dModel: m.dModel, nLayers: m.nLayers,
+@@ -333,13 +372,20 @@
+       return report
+     }
+     _ = try await snapshot(false)
+-    for mode in V2dMode.allCases {
++    // A cached revision consumes the just-finished live turn. Otherwise
++    // keep the original mode-major execution and memory measurements.
++    for phase in reuse ? [V2dMode.beam3] : V2dMode.allCases {
+       var prepared = false
+-      for (index, trial) in corpus.trials.enumerated() {
++      var arrivedTurn: V2dRecording?
++      let order: [V2dMode] = reuse ? [.beam3, .pass2] : [phase]
++      for visit in 0..<(corpus.trials.count * order.count) {
++        let mode = order[visit % order.count], index = visit / order.count
++        let trial = corpus.trials[index]
+         try Task.checkCancellation()
+         // A long Pass-2 turn uses the same greedy decode, even for a Pass-2-only request.
+         let outputs = modes.indices.filter {
+-          modes[$0].executionMode(bins: trial.bins, pass2MaxBins: m.pass2MaxBins) == mode
++          let requested = modes[$0]
++          return (requested == .pass2 && trial.bins > m.revisionLimit ? .greedy : requested) == mode
+         }
+         guard !outputs.isEmpty else { continue }
+         if !prepared {
+@@ -348,24 +394,53 @@
+           prepared = true
+         }
+         await progress("\(index + 1)/\(corpus.trials.count) · Trial \(trial.trialId) · \(mode.rawValue)")
+-        let url = corpusURL.deletingLastPathComponent().appendingPathComponent(trial.spikesFile)
+-        let recording = try V2dRecording(
+-          Data(contentsOf: url, options: .mappedIfSafe), frames: trial.bins,
+-          channels: m.inChannels, dtype: corpus.dtype ?? .fp16)
++        let recording: V2dRecording
++        if reuse && mode == .pass2 {
++          guard let arrivedTurn, arrivedTurn.frames == trial.bins else { throw BenchError("Missing live turn") }
++          recording = arrivedTurn
++        } else {
++          let url = corpusURL.deletingLastPathComponent().appendingPathComponent(trial.spikesFile)
++          recording = try V2dRecording(
++            Data(contentsOf: url, options: .mappedIfSafe), frames: trial.bins,
++            channels: m.inChannels, dtype: corpus.dtype ?? .fp16)
++          if reuse { arrivedTurn = recording }
++        }
+         runtime.reserveSamples(frames: recording.frames, flush: corpus.flushBins, maxTokens: maxTokens)
+-        try autoreleasepool { try runtime.reset(day: trial.day, revisionOnly: mode == .pass2) }
++        if !(reuse && mode == .pass2) {
++          try autoreleasepool { try runtime.reset(day: trial.day, revisionOnly: mode == .pass2) }
++        }
+         // Sample outside the timed operations. Each physical replay is
+         // charged once, even when Pass 2 reuses a long trial's greedy result.
+         let startEnergy = V2dTaskWork.cpuEnergyNj()
+         let startWork = clockMs()
+         let ids: [Int]
+         if mode == .pass2 {
++          accounting?.startArrival()
+           let t = clockMs()
+-          try runtime.beginRevision(recording)
+-          ids = try runtime.search(committed: [], beam: 1, final: true, maxTokens: maxTokens).ids
++          // Execution order guarantees that the draft was decoded by
++          // this same session. The corpus cannot supply a draft.
++          var liveDraft: [Int]?
++          if verifyLive {
++            guard let live = modes.firstIndex(of: .beam3),
++              let prior = slots[index * modes.count + live], prior.trial == trial.trialId
++            else { throw BenchError("Missing same-trial live hypothesis") }
++            liveDraft = prior.ids
++          }
++          if reuse {
++            ids = try runtime.reviseArrivedTurn(frames: trial.bins, beam: revisionBeam,
++                                                maxTokens: maxTokens, liveDraft: liveDraft).ids
++          } else {
++            try runtime.beginRevision(recording)
++            var verified: V2dHypothesis?
++            if let liveDraft { verified = try metalSession?.verifyDraft(liveDraft, maxTokens: maxTokens) }
++            if let verified { ids = verified.ids }
++            else { ids = try runtime.search(committed: [], beam: revisionBeam, final: true, maxTokens: maxTokens).ids }
++          }
+           revisions.append(clockMs() - t)
++          accounting?.endRevision()
+           peak = max(peak, footprint().current)
+-          runtime.endRevision()
++          if let session = metalSession { accounting?.sampleMemory(session.allocatedBytes) }
++          if !reuse { runtime.endRevision() }
+         } else {
+           let beam = mode.beamWidth
+           var display = V2dDisplay(policy)
+@@ -374,6 +449,8 @@
+           for start in stride(from: 0, to: trial.bins, by: 16) {
+             try Task.checkCancellation()
+             if paced { try await timing.waitForArrival(start / 16, from: origin) }
++            accounting?.startArrival()
++            telemetry?.startArrival()
+             let t = clockMs()
+             let end = min(trial.bins, start + 16)
+             let final = end == trial.bins
+@@ -381,22 +458,35 @@
+             let observed = min(end, cap)
+             let finish = observed + (final ? min(corpus.flushBins, cap - observed) : 0)
+             let ingested = finish - cursor
+-            try autoreleasepool {
+-              while cursor < finish {
+-                let count = min(16, finish - cursor)
+-                try runtime.append(recording, start: cursor, count: count)
+-                cursor += count
++            let proposal = try autoreleasepool { () -> V2dHypothesis in
++              let prefix = display.committed
++              let hyp: V2dHypothesis
++              if (1...16).contains(ingested) {
++                hyp = try runtime.appendAndDecode(recording, start: cursor, count: ingested,
++                                                 committed: prefix, beam: beam, final: final, maxTokens: maxTokens)
++                cursor = finish
++              } else {
++                while cursor < finish {
++                  let count = min(16, finish - cursor)
++                  try runtime.append(recording, start: cursor, count: count)
++                  cursor += count
++                }
++                hyp = try runtime.search(committed: prefix, beam: beam, final: final, maxTokens: maxTokens)
+               }
+-              let prefix = display.committed
+-              let hyp = try runtime.search(
+-                committed: prefix, beam: beam, final: final, maxTokens: maxTokens)
+               try display.update(hyp, final: final, tokenizer: runtime.tokenizer) {
+                 try runtime.scoreTail(committed: prefix, tail: $0, beam: beam)
+               }
++              return hyp
+             }
+             let elapsed = clockMs() - t
++            telemetry?.endArrival(ms: elapsed, full: !final && ingested == 16)
++            accounting?.endArrival(fullChunk: !final && ingested == 16, closed: telemetry?.silentArrival ?? false, wallMs: elapsed)
++            if let session = metalSession { accounting?.sampleMemory(session.allocatedBytes) }
+             timing.record(computeMs: elapsed)
+             if !final && ingested == 16 {
++              if let telemetry, telemetry.enabled {
++                telemetry.audit.record(proposal, display, closed: telemetry.silentArrival)
++              }
+               if beam == 1 {
+                 chunks.append(elapsed)
+               } else {

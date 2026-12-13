@@ -33,13 +33,19 @@ SHAPES = {
     # T12 channel order, nonidentity day transform and 64-wide attention
     # heads exercise the transition from matrix tiles to a wrapped FIFO.
     "wrapped": (128, 2, 3, 2, 256, 384, 317, (64, 32, 16, 8), 96, 5),
+    # In a shallow U-Net the middle layer can outgrow both the transformer
+    # and the 1,024-channel stationary normalization fast path.
+    "wide_mid": (128, 1, 2, 2, 256, 384, 317, (528,), 96, 4),
+    # A Base-width decoder with short stacks exercises verified proposals
+    # in both the vector and the split matrix/vector projection grids.
+    "branch": (512, 2, 2, 8, 896, 768, 317, (128, 64, 32, 16), 256, 4),
     "base": (512, 6, 6, 8, 2048, 2048, 51864, (512, 256, 128, 64), 2560, 4),
     "small": (768, 12, 12, 12, 3072, 3072, 51864, (768, 384, 192, 96), 2560, 4),
     "medium": (1024, 24, 24, 16, 4096, 4096, 51864, (1024, 512, 256, 128), 2560, 4),
 }
 
 
-def make_model(arch, seed=42, mode="frame_ln_stationary"):
+def make_model(arch, seed=42, mode="frame_ln_stationary", entry="double_gelu", channels=None):
     torch.manual_seed(seed)
     d, e, l, heads, fe, fd, v, widths, length, sinks = SHAPES[arch]
     eos = 50256 if v == 51864 else v - 7
@@ -65,12 +71,13 @@ def make_model(arch, seed=42, mode="frame_ln_stationary"):
     model = cw.CausalFettuccineWhisper(
         WhisperForConditionalGeneration(cfg),
         widths=widths,
-        in_channels={"wrapped": 256, "asymmetric": 128}.get(arch, 512),
+        in_channels=channels or {"wrapped": 256, "asymmetric": 128, "wide_mid": 128}.get(arch, 512),
         ctc_tap="adapter" if arch == "asymmetric" else "encoder",
         prefix_sink_bins=sinks,
         dual_mask_bidir_prob=0.15,
         max_source_positions=length,
         unet_causal_mode=mode,
+        neural_entry_mode=entry,
         lora_rank=8,
         day_input_mode="shift_scale_ortho",
         day_ids=[0],
@@ -80,7 +87,12 @@ def make_model(arch, seed=42, mode="frame_ln_stationary"):
     )
     model.configure("zero_shot", "off")
     model.eval().requires_grad_(False)
-    if arch == "wrapped":
+    if arch == "branch":
+        # The random tied logits are nearly uniform. A stronger lexical
+        # signal keeps all three parents alive until the fourth proposal,
+        # without changing the production length bound or WAIT handling.
+        model.whisper.model.decoder.embed_tokens.weight.mul_(2.0)
+    if arch == "wrapped" or model.in_channels == 256:
         adapter = model.day_input.maps["0"]
         adapter.skew_raw.normal_(std=0.015)
         adapter.delta_gain.normal_(std=0.05)
@@ -109,7 +121,7 @@ def model_fingerprint(model):
 def create(args):
     if not args.val_only:
         raise ValueError("Only validation fixtures are supported")
-    model, tokens = make_model(args.arch, args.seed, args.frontend)
+    model, tokens = make_model(args.arch, args.seed, args.frontend, args.neural_entry_mode, args.channels)
     if args.out.exists() and any(args.out.iterdir()):
         raise FileExistsError(args.out)
     args.out.mkdir(exist_ok=True, parents=True)
@@ -128,7 +140,13 @@ def create(args):
         "config": {"clean_up_tokenization_spaces": False},
         "dtype": "fp32",
         "trials": [
-            {"trial_id": 0, "day": 0, "bins": len(x), "ref": "synthetic", "spikes_file": "Spikes/trial_0.bin"}
+            {
+                "trial_id": 0,
+                "day": 0,
+                "bins": len(x),
+                "ref": "synthetic",
+                "spikes_file": "Spikes/trial_0.bin",
+            }
         ],
     }
     (args.out / "iphone_benchmark_bundle.json").write_text(json.dumps(corpus))
@@ -142,10 +160,26 @@ def create(args):
     for mode in args.quant:
         out = args.out / mode
         if mode.startswith("coreml-"):
+            if args.fp32_preprocess:
+                raise ValueError("FP32 preprocessing requires standalone Metal")
             ane.export_bundle(model, out, tokens, provenance, quant=mode.removeprefix("coreml-"))
         else:
-            metal.export_pack(model, tokens, provenance, out, quant=mode, val_only=True)
-        print(out, sum(f.stat().st_size for f in out.rglob("*") if f.is_file()), flush=True)
+            metal.export_pack(
+                model,
+                tokens,
+                provenance,
+                out,
+                quant=mode,
+                val_only=True,
+                kv_cache=args.kv_cache,
+                fp32_preprocess=args.fp32_preprocess,
+                quant_profile=args.quant_profile,
+            )
+        print(
+            out,
+            sum(f.stat().st_size for f in out.rglob("*") if f.is_file()),
+            flush=True,
+        )
 
 
 if __name__ == "__main__":
@@ -153,13 +187,27 @@ if __name__ == "__main__":
     parser.add_argument("--val-only", action="store_true", required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--arch", choices=SHAPES, required=True)
+    parser.add_argument("--channels", type=int, choices=(128, 256, 512))
+    parser.add_argument("--fp32-preprocess", action="store_true")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument(
-        "--frontend", choices=["frame_ln", "frame_ln_stationary"], default="frame_ln_stationary"
+        "--frontend",
+        choices=["frame_ln", "frame_ln_stationary"],
+        default="frame_ln_stationary",
     )
     parser.add_argument(
-        "--quant", choices=[*metal.QUANTS, "coreml-w8", "coreml-w4_linear"], nargs="+", default=["w8", "w4"]
+        "--quant",
+        choices=[*metal.PACK_QUANTS, "coreml-w8", "coreml-w4_linear"],
+        nargs="+",
+        default=["w8", "w4"],
     )
+    parser.add_argument(
+        "--neural-entry-mode",
+        choices=("single_gelu", "double_gelu"),
+        default="double_gelu",
+    )
+    parser.add_argument("--kv-cache", choices=metal.KV_MODES, default="fp16")
+    parser.add_argument("--quant-profile", type=Path)
     parser.add_argument("--bins", type=int, default=1031)
     args = parser.parse_args()
     if args.bins < 32 or len(set(args.quant)) != len(args.quant):

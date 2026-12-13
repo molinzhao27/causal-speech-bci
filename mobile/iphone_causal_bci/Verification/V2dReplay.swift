@@ -79,7 +79,8 @@ enum V2dCLI {
     Replay --val-only --v2d EXPORT --corpus iphone_benchmark_bundle.json --probe-bins N [--probe-trials COUNT] [--profile-kernels SAMPLES] --out NEW_DIRECTORY
     Replay --val-only --v2d EXPORT --corpus iphone_benchmark_bundle.json --out report.json
            [--compute CPU_AND_NE|ALL|CPU_ONLY|CPU_AND_GPU] [--policy confla3_075_hyst015|la3|unconstrained]
-           [--modes greedy,beam3,beam8,pass2] [--steps-per-submission 1..8] [--max-tokens 48] [--skip-plans] [--paced] [--python-report report.json [--match-prefix]]
+           [--modes greedy,beam3,beam8,pass2] [--steps-per-submission 1..8 or up to 16 with --gpu-search] [--max-tokens 48] [--skip-plans] [--paced]
+           [--gpu-search [--beam-draft]] [--revision-beam 1|3] [--revision-draft] [--revision-reuse] [--kv-cache fp16|q8_0|q8_decoder|q8_source|q8_cross|q8_cross_blocks|q11_0] [--ctc-gated|--ctc-shadow [--ctc-threshold 0.35] [--ctc-min-frames 2]] [--trace-work] [--python-report report.json [--match-prefix]]
     """
 
   static func run(_ args: [String]) async throws {
@@ -90,13 +91,45 @@ enum V2dCLI {
     }
     var options = [String: String]()
     var iter = args.dropFirst().makeIterator()
-    var plans = true, paced = false
+    var plans = true, paced = false, gated = false, indirect = false, trace = false
     var matchPrefix = false
     let names = [
       "--v2d", "--corpus", "--out", "--compute", "--policy", "--max-tokens", "--modes",
       "--python-report", "--steps-per-submission", "--probe-bins", "--profile-kernels", "--probe-trials",
+      "--kv-cache", "--ctc-threshold", "--ctc-min-frames", "--revision-beam",
     ]
+    var verifyLive = false, beamDraft = false, reuse = false
     while let key = iter.next() {
+      if key == "--beam-draft" {
+        guard !beamDraft else { throw BenchError(usage) }
+        beamDraft = true
+        continue
+      }
+      if key == "--revision-reuse" {
+        guard !reuse else { throw BenchError(usage) }
+        reuse = true
+        continue
+      }
+      if key == "--revision-draft" {
+        guard !verifyLive else { throw BenchError(usage) }
+        verifyLive = true
+        continue
+      }
+      if key == "--trace-work" {
+        guard !trace else { throw BenchError(usage) }
+        trace = true
+        continue
+      }
+      if key == "--gpu-search" {
+        guard !indirect else { throw BenchError(usage) }
+        indirect = true
+        continue
+      }
+      if key == "--ctc-gated" || key == "--ctc-shadow" {
+        guard !gated else { throw BenchError(usage) }
+        gated = true
+        continue
+      }
       if key == "--match-prefix" {
         matchPrefix = true
         continue
@@ -132,9 +165,21 @@ enum V2dCLI {
         guard let mode = V2dMode(rawValue: String($0)) else { throw BenchError(usage) }
         return mode
       }
-    guard !modes.isEmpty, Set(modes).count == modes.count, (1...8).contains(steps),
+    guard !modes.isEmpty, Set(modes).count == modes.count, (1...(indirect ? 16 : 8)).contains(steps),
+      !beamDraft || (indirect && pack.pureMetal && modes.contains(.beam3)),
+      !reuse || (pack.pureMetal && options["--profile-kernels"] == nil
+        && (options["--probe-bins"] != nil || Set(modes) == [.beam3, .pass2])),
+      !verifyLive || (indirect && pack.pureMetal && options["--revision-beam"] != "3"
+        && (options["--probe-bins"] != nil || (modes.contains(.pass2) && modes.contains(.beam3)))),
+      !trace || (pack.pureMetal && modes.count == 1 && !modes.contains(.pass2) && options["--probe-bins"] == nil),
       pack.metal != nil || (steps == 1 && !modes.contains(.beam8)),
-      !pack.pureMetal || !modes.contains(.pass2) else { throw BenchError("Unsupported search settings") }
+      pack.revisionLimit > 0 || !modes.contains(.pass2),
+      options["--revision-beam"] == nil || (pack.pureMetal && pack.revisionLimit > 0 &&
+        (modes.contains(.pass2) || options["--probe-bins"] != nil)),
+      pack.metal != nil || (!indirect && options["--kv-cache"] == nil),
+      gated || (options["--ctc-threshold"] == nil && options["--ctc-min-frames"] == nil),
+      !gated || (pack.pureMetal && options["--probe-bins"] == nil && modes.contains(where: { $0 != .pass2 }))
+    else { throw BenchError("Unsupported search settings") }
     let destination = URL(fileURLWithPath: output).standardizedFileURL
     let protected = [corpus, options["--python-report"]].compactMap { $0 }.map {
       URL(fileURLWithPath: $0).standardizedFileURL
