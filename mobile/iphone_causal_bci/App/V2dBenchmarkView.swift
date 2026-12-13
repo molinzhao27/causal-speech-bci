@@ -43,19 +43,38 @@ struct V2dBenchmarkView: View {
 
   var body: some View {
     List {
-      Section {
-        Button(directory?.lastPathComponent ?? "Choose exported bundle…") { picking = true }
+      Section("Configuration") {
+        Button {
+          picking = true
+        } label: {
+          LabeledContent("Model bundle", value: directory?.lastPathComponent ?? "Choose folder…")
+        }
         Picker("Compute units", selection: $units) {
           ForEach(Compute.allCases) { Text($0.rawValue).tag($0) }
         }
         Picker("Live policy", selection: $policy) {
           ForEach(V2dPolicy.allCases, id: \.self) { Text($0.rawValue).tag($0) }
         }
-        Toggle("Real-Time Paced (320 ms)", isOn: $paced)
-        Button("Run validation", action: start).disabled(directory == nil)
-      }.disabled(task != nil)
-      if !session.message.isEmpty { Text(session.message) }
-      if let task { Button("Stop replay", role: .cancel) { task.cancel() } }
+        Toggle("Real-time paced (320 ms)", isOn: $paced)
+        Button("Run validation", systemImage: "play.fill", action: start)
+          .disabled(directory == nil)
+      }
+      .disabled(task != nil)
+
+      if !session.message.isEmpty || task != nil {
+        Section("Status") {
+          if !session.message.isEmpty {
+            HStack(spacing: 10) {
+              if task != nil { ProgressView().controlSize(.small) }
+              Text(session.message).font(.subheadline)
+            }
+          }
+          if let task {
+            Button("Stop replay", role: .destructive) { task.cancel() }
+          }
+        }
+      }
+
       if let result = session.result {
         Section("Validation WER") {
           ForEach(result.modes.keys.sorted(), id: \.self) { key in
@@ -78,12 +97,19 @@ struct V2dBenchmarkView: View {
           }
           ForEach(result.planErrors.keys.sorted(), id: \.self) { key in
             Text(key + " · " + result.planErrors[key]!)
+              .font(.caption)
+              .foregroundStyle(.secondary)
           }
         }
-        ShareLink("Share validation report", item: output)
+        Section {
+          ShareLink("Share validation report", item: output)
+        }
       }
     }
+    .monospacedDigit()
     .navigationTitle("Causal-v2d")
+    .navigationBarTitleDisplayMode(.inline)
+    .tint(StudioInk.speech)
     .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) {
       switch $0 {
       case .success(let url): directory = url
@@ -92,6 +118,7 @@ struct V2dBenchmarkView: View {
     }
     .onDisappear { task?.cancel() }
   }
+
   private func pct(_ v: Double?) -> String { v.map { String(format: "%.1f%%", $0) } ?? "—" }
 
   private func start() {

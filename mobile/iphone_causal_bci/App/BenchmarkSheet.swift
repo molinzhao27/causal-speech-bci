@@ -64,6 +64,7 @@ final class BenchmarkSession: ObservableObject {
 struct BenchmarkSheet: View {
     @ObservedObject var session: BenchmarkSession
     @Binding var compute: Compute
+    @Binding var benchmarkEncoder: EncoderMode
     let trialCount: Int
     let prepare: @MainActor () async -> Void
     @Environment(\.dismiss) private var dismiss
@@ -71,10 +72,18 @@ struct BenchmarkSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                NavigationLink("Causal-v2d validation replay") {
-                    V2dBenchmarkView().task { await prepare() }
-                }.disabled(session.run != nil)
+                Section("Causal-v2d") {
+                    NavigationLink("Causal-v2d validation replay") {
+                        V2dBenchmarkView().task { await prepare() }
+                    }
+                    .disabled(session.run != nil)
+                }
+
                 Section {
+                    Picker("Encoder", selection: $benchmarkEncoder) {
+                        Text("Prefix replay").tag(EncoderMode.prefixReencode)
+                        Text("Incremental").tag(EncoderMode.incrementalO1)
+                    }
                     Picker("Compute units", selection: $compute) {
                         ForEach(Compute.allCases) { Text($0.rawValue).tag($0) }
                     }
@@ -84,39 +93,67 @@ struct BenchmarkSheet: View {
                     Button("Unpaced Compute Sweep", systemImage: "stopwatch") {
                         session.start(.sweep, compute: compute, prepare: prepare)
                     }
+                } header: {
+                    Text("Single-trial latency suite")
                 } footer: {
                     Text(
-                        "Run Live Benchmark plays \(trialCount) historical T15 validation trials at recording speed through both live policies and the whole-sentence decoder. Unpaced Compute Sweep skips playback and display waits."
+                        "Live Benchmark plays \(trialCount) historical T15 validation trials at recording speed through both live policies and the whole-sentence decoder. Unpaced Compute Sweep skips playback and display waits."
                     )
-                }.disabled(session.run != nil)
-                if let pacing = session.pacing { Text("Pacing · " + pacing.rawValue) }
-                if !session.message.isEmpty { Text(session.message).font(.subheadline).accessibilityIdentifier("status") }
+                }
+                .disabled(session.run != nil)
+
+                if !session.message.isEmpty || session.pacing != nil || session.run != nil {
+                    Section("Status") {
+                        if let pacing = session.pacing {
+                            LabeledContent("Pacing", value: pacing.rawValue)
+                        }
+                        if !session.message.isEmpty {
+                            HStack(spacing: 10) {
+                                if session.run != nil {
+                                    ProgressView().controlSize(.small)
+                                }
+                                Text(session.message)
+                                    .font(.subheadline)
+                                    .accessibilityIdentifier("status")
+                            }
+                        }
+                        if let run = session.run {
+                            Button("Stop run", role: .destructive) { run.cancel() }
+                        }
+                    }
+                }
+
                 if let update = session.update, session.pacing == .live {
                     Section(update.title) {
                         TimelineView(.periodic(from: .now, by: 0.05)) { context in
                             let t = min(
                                 Double(update.durationMs),
                                 max(0, context.date.timeIntervalSince(update.start) * 1000))
-                            ProgressView(value: t, total: Double(update.durationMs))
-                            Text(String(format: "%.2f / %.2f s", t / 1000, Double(update.durationMs) / 1000))
-                                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 6) {
+                                ProgressView(value: t, total: Double(update.durationMs))
+                                Text(String(format: "%.2f / %.2f s", t / 1000, Double(update.durationMs) / 1000))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
                         }
-                        Text(update.text.isEmpty ? "Waiting for words…" : update.text).font(.title2)
+                        Text(update.text.isEmpty ? "Waiting for words…" : update.text)
+                            .font(.title3)
                         if let lag = update.lagMs {
-                            Text("Latest aligned word  \(Int(lag.rounded())) ms from word end").font(
-                                .caption.monospacedDigit())
+                            LabeledContent("Latest word lag", value: "\(Int(lag.rounded())) ms")
                         }
                     }
                 }
-                if let run = session.run { Button("Stop run", role: .cancel) { run.cancel() } }
+
                 if !session.summaries.isEmpty {
                     Section("On-device results") {
                         ScrollView(.horizontal) {
                             Grid(alignment: .trailing, horizontalSpacing: 18, verticalSpacing: 10) {
                                 GridRow {
-                                    Text("Metric")
+                                    Text("Metric").gridColumnAlignment(.leading)
                                     ForEach(session.summaries) { Text($0.mode.title) }
-                                }.bold()
+                                }
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
                                 values("First aligned draft · p50 ms") { ms($0.firstDisplayAnyLatencyMs.p50) }
                                 values("First exact word · p50 ms") { ms($0.firstCorrectDisplayLatencyMs.p50) }
                                 values("Offline, all words · p50 ms") { ms($0.offlineAllWordsLatencyMs.p50) }
@@ -130,18 +167,29 @@ struct BenchmarkSheet: View {
                                 values("Exact chunk tokens") { "\($0.exactTokenChunks)/\($0.chunkCount)" }
                                 values("Exact chunk text") { "\($0.exactTextChunks)/\($0.chunkCount)" }
                                 values("Exact final tokens") { "\($0.exactFinalTrials)/\($0.trialCount)" }
-                            }.font(.caption.monospacedDigit())
+                            }
+                            .font(.caption.monospacedDigit())
+                            .padding(.vertical, 4)
                         }
                     }
                 }
-                if let reportURL = session.reportURL { ShareLink("Share saved JSON", item: reportURL) }
-            }.navigationTitle("Benchmark")
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { dismiss() }.disabled(session.run != nil)
+
+                if let reportURL = session.reportURL {
+                    Section {
+                        ShareLink("Share saved JSON", item: reportURL)
                     }
                 }
+            }
+            .monospacedDigit()
+            .navigationTitle("Benchmarks")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }.disabled(session.run != nil)
+                }
+            }
         }
+        .tint(StudioInk.speech)
         .interactiveDismissDisabled(session.run != nil)
     }
 
@@ -152,7 +200,6 @@ struct BenchmarkSheet: View {
             ForEach(session.summaries) { Text(value($0)) }
         }
     }
-
 }
 
 // Sample the next display refresh following the SwiftUI state update. Display scan-out itself

@@ -53,11 +53,12 @@ actor TrialRasters {
     }
 
     private static func color(_ z: Float) -> (UInt8, UInt8, UInt8) {
-        // The lower knee preserves contrast after averaging adjacent bins and electrodes.
+        // Restrained diverging ramp on true obsidian; lower knee preserves contrast
+        // after averaging adjacent bins and electrodes.
         typealias RGB = SIMD3<Float>
-        let zero = RGB(6, 7, 10)
-        let middle = z < 0 ? RGB(46, 77, 123) : RGB(184, 109, 72)
-        let end = z < 0 ? RGB(78, 116, 166) : RGB(243, 188, 156)
+        let zero = RGB(9, 10, 13)
+        let middle = z < 0 ? RGB(36, 56, 86) : RGB(114, 152, 206)
+        let end = z < 0 ? RGB(66, 98, 142) : RGB(226, 238, 252)
         let level = min(abs(z), 2.5)
         let rgb = level <= 0.85
             ? zero + (middle - zero) * (level / 0.85)
@@ -76,8 +77,8 @@ struct NeuralRasterView: View {
             let width = geometry.size.width
             let edge = width * progress
             ZStack(alignment: .leading) {
-                Color.black
-                VStack(spacing: 4) {
+                Color(red: 0.035, green: 0.039, blue: 0.051)
+                VStack(spacing: 2) {
                     ForEach(bands.indices, id: \.self) { i in
                         Image(decorative: bands[i], scale: 1, orientation: .up)
                             .interpolation(.none)
@@ -87,11 +88,15 @@ struct NeuralRasterView: View {
                 }
                 .mask(alignment: .leading) { Rectangle().frame(width: edge) }
                 if showCursor {
-                    Rectangle().fill(.white).frame(width: 2)
-                        .offset(x: min(max(0, edge - 1), max(0, width - 2)))
+                    Rectangle().fill(Color.white.opacity(0.9)).frame(width: 1.5)
+                        .offset(x: min(max(0, edge - 0.75), max(0, width - 1.5)))
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5)
+            }
         }
         .accessibilityLabel("Neural activity from four Utah arrays")
     }
@@ -124,11 +129,13 @@ struct LiveRaster {
             for t in 0..<count {
                 for ch in 0..<256 {
                     let z = Float(samples[t * 512 + ch])
-                    let brightness = min(1, max(0, (z + 0.45) / 2.8))
+                    let level = min(1, max(0, (z + 0.45) / 2.8))
+                    let eased = level * level
                     let index = (ch * width + width - count + t) * 4
-                    pixels[index] = 7 + UInt8(151 * brightness * brightness)
-                    pixels[index + 1] = 16 + UInt8(239 * brightness)
-                    pixels[index + 2] = 20 + UInt8(191 * brightness)
+                    // Quiet clinical slate-to-ice-white ramp on obsidian.
+                    pixels[index] = 9 + UInt8(204 * eased)
+                    pixels[index + 1] = 11 + UInt8(120 * level + 104 * eased)
+                    pixels[index + 2] = 15 + UInt8(168 * level + 68 * eased)
                 }
             }
         }
@@ -157,21 +164,23 @@ struct LiveNeuralRaster: View {
     private let names = ["i6v", "M1", "55b", "s6v"]
 
     var body: some View {
-        HStack(spacing: 8) {
-            VStack(spacing: 3) {
+        HStack(spacing: 7) {
+            VStack(spacing: 2) {
                 ForEach(names, id: \.self) { name in
                     Text(name).frame(maxHeight: .infinity)
                 }
             }
-            .font(.system(size: 11, weight: .medium, design: .monospaced))
-            .foregroundStyle(.secondary)
+            .font(.system(size: 10, weight: .regular, design: .monospaced))
+            .foregroundStyle(Color.white.opacity(0.36))
+            .frame(width: 22, alignment: .trailing)
+
             GeometryReader { geo in
                 let scale = geo.size.width / CGFloat(LiveRaster.visible)
                 ZStack(alignment: .trailing) {
-                    VStack(spacing: 3) {
+                    VStack(spacing: 2) {
                         ForEach(0..<4, id: \.self) { i in
                             ZStack(alignment: .trailing) {
-                                Color.white.opacity(0.035)
+                                Color(red: 0.038, green: 0.043, blue: 0.055)
                                 if raster.bands.indices.contains(i) {
                                     let band = raster.bands[i]
                                     Image(decorative: band, scale: 1)
@@ -185,13 +194,17 @@ struct LiveNeuralRaster: View {
                         }
                     }
                     ForEach(1...5, id: \.self) { j in
-                        Rectangle().fill(.white.opacity(0.11)).frame(width: 0.5)
+                        Rectangle().fill(Color.white.opacity(0.06)).frame(width: 0.5)
                             .offset(x: -geo.size.width * CGFloat(j) / 6)
                     }
-                    Rectangle().fill(.mint).frame(width: 1.5).shadow(color: .mint.opacity(0.9), radius: 4)
+                    Rectangle().fill(Color.white.opacity(0.88)).frame(width: 1)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 5))
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5)
+            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Last three seconds of recorded TX activity, 64 electrodes in each of four physical arrays")

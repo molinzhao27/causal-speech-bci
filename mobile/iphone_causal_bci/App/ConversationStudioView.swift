@@ -20,8 +20,11 @@ struct ConversationStudioView: View {
                 }
             } else {
                 ProgressView("Opening T15 validation clips…")
+                    .tint(StudioInk.subtle)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(StudioInk.canvas.ignoresSafeArea())
         .task {
             guard library == nil, let url = Bundle.main.resourceURL else { return }
             do {
@@ -41,7 +44,9 @@ private struct StudioSession: View {
     @StateObject private var playback: StudioPlayback
     @State private var hidden = true
     @State private var showInfo = false
+    @State private var showResults = false
     @State private var showLegacy = false
+    @State private var showV2dBench = false
     @State private var picking = false
     @State private var pendingPlay = false
     @State private var pendingStep = false
@@ -65,33 +70,54 @@ private struct StudioSession: View {
     }
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 0) {
+            header
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 8)
+
             GeometryReader { geo in
-                let minimum: CGFloat = typeSize.isAccessibilitySize ? 1100 : typeSize >= .xxLarge ? 760 : 514
-                let compact = geo.size.height < 625 && typeSize < .xxLarge
-                ScrollView {
-                    VStack(spacing: compact ? 8 : 14) {
-                        header
-                        if editing {
-                            ConversationComposerView(timeline: $timeline, hideTargets: hidden, compact: compact)
-                        } else {
-                            CausalProofOverlay(playback: playback, blocks: timeline.blocks, total: timeline.bins, hidden: hidden)
-                        }
+                let compact = geo.size.height < 560 && typeSize < .xxLarge
+                if typeSize.isAccessibilitySize {
+                    ScrollView {
+                        stage(compact: compact)
+                            .frame(minHeight: max(geo.size.height, 960), alignment: .top)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 6)
                     }
-                    .frame(height: max(geo.size.height, minimum), alignment: .top)
+                    .scrollIndicators(.hidden)
+                } else {
+                    stage(compact: compact)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 4)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 }
-                .scrollBounceBehavior(.basedOnSize)
-                .scrollIndicators(.hidden)
             }
-            transport.dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+
+            transport
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         }
-        .padding(.horizontal, 17).padding(.top, 4).padding(.bottom, 6)
-        .foregroundStyle(.white)
+        .foregroundStyle(StudioInk.primary)
         .buttonStyle(.plain)
         .background(StudioInk.canvas.ignoresSafeArea())
         .onChange(of: scene) { _, phase in if phase != .active { playback.pause() } }
         .onDisappear { Task { await playback.close() } }
         .sheet(isPresented: $showLegacy) { DemoView().presentationDragIndicator(.visible) }
+        .sheet(isPresented: $showV2dBench) {
+            NavigationStack {
+                V2dBenchmarkView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showV2dBench = false }
+                        }
+                    }
+            }
+            .tint(StudioInk.speech)
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showResults) {
+            ReplayResults(playback: playback).presentationDragIndicator(.visible)
+        }
         .sheet(isPresented: $showInfo) {
             StudioGuide(playback: playback, library: timeline.library).presentationDragIndicator(.visible)
         }
@@ -112,37 +138,87 @@ private struct StudioSession: View {
         } message: { Text(playback.error ?? "") }
     }
 
+    @ViewBuilder
+    private func stage(compact: Bool) -> some View {
+        if editing {
+            ConversationComposerView(timeline: $timeline, hideTargets: hidden, compact: compact)
+        } else {
+            CausalProofOverlay(
+                playback: playback,
+                blocks: timeline.blocks,
+                total: timeline.bins,
+                hidden: hidden,
+                showResults: $showResults
+            )
+        }
+    }
+
     private var header: some View {
-        HStack(spacing: 8) {
-            if !editing {
-                Button { playback.reset() } label: {
-                    Image(systemName: "chevron.backward").font(.headline)
-                        .frame(width: 30, height: 44).contentShape(Rectangle())
-                }.accessibilityLabel("Back to composer")
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 5) {
-                    Image(systemName: "waveform")
-                    Text("SIRLOIN").tracking(1.6)
-                    Text("·  T15").foregroundStyle(StudioInk.subtle)
+        HStack(spacing: 10) {
+            if editing {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("SIRLOIN")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(StudioInk.primary)
+                    Text("T15 validation · 0 ms lookahead")
+                        .font(.caption)
+                        .foregroundStyle(StudioInk.tertiary)
                 }
-                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                .foregroundStyle(StudioInk.speech)
-                Text(editing ? "Conversation studio" : "Live replay")
-                    .font(.system(size: editing ? 26 : 24, weight: .bold, design: .rounded))
-                    .lineLimit(1).minimumScaleFactor(0.75)
+                .lineLimit(1)
+            } else {
+                Button { playback.reset() } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.backward")
+                            .font(.system(size: 15, weight: .semibold))
+                        Text("Studio")
+                            .font(.subheadline.weight(.medium))
+                    }
+                    .foregroundStyle(StudioInk.speech)
+                    .frame(minHeight: 40)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Back to composer")
+
+                Spacer(minLength: 4)
+
+                Text(playback.modelName.isEmpty ? "Live Replay" : playback.modelName)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(StudioInk.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
-            Spacer(minLength: 0)
+
+            Spacer(minLength: 4)
+
             Button { hidden.toggle() } label: {
                 Image(systemName: hidden ? "eye.slash" : "eye")
-                    .foregroundStyle(hidden ? .white : StudioInk.speech)
-                    .frame(width: 40, height: 44).contentShape(Rectangle())
+                    .font(.system(size: 16, weight: .regular))
+                    .foregroundStyle(hidden ? StudioInk.subtle : StudioInk.speech)
+                    .frame(width: 36, height: 40)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel(hidden ? "Reveal attempted cues" : "Hide attempted cues")
+
+            if !editing {
+                Button { showResults = true } label: {
+                    Image(systemName: "chart.bar")
+                        .font(.system(size: 15, weight: .regular))
+                        .foregroundStyle(StudioInk.subtle)
+                        .frame(width: 36, height: 40)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Replay diagnostics")
+            }
+
             Menu {
-                Button("How to read the demo", systemImage: "info.circle") {
+                Button("Studio guide", systemImage: "info.circle") {
                     playback.pause()
                     showInfo = true
+                }
+                if !editing {
+                    Button("Replay diagnostics", systemImage: "chart.bar") {
+                        showResults = true
+                    }
                 }
                 if editing {
                     Section("Decoder") {
@@ -150,75 +226,114 @@ private struct StudioSession: View {
                         Toggle("Fixed 0.35 wake threshold", isOn: $playback.configuration.useFixedGate)
                         Toggle("Long pause hold (3.84 s)", isOn: $playback.configuration.extendedHold)
                     }
-                    Button("Single trials & benchmarks", systemImage: "gauge.with.dots.needle.67percent") {
-                        Task {
-                            await playback.close()
-                            showLegacy = true
+                    Section("Tools") {
+                        Button("Causal-v2d validation", systemImage: "gauge.with.dots.needle.67percent") {
+                            Task {
+                                await playback.close()
+                                showV2dBench = true
+                            }
+                        }
+                        Button("Single-trial replay", systemImage: "waveform") {
+                            Task {
+                                await playback.close()
+                                showLegacy = true
+                            }
                         }
                     }
                 }
             } label: {
-                Image(systemName: "ellipsis").font(.headline)
-                    .frame(width: 36, height: 36)
-                    .background(StudioInk.panel, in: Circle()).frame(height: 44)
-            }.accessibilityLabel("Studio settings and benchmarks")
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(StudioInk.subtle)
+                    .frame(width: 34, height: 34)
+                    .background(StudioInk.panel, in: Circle())
+                    .overlay { Circle().strokeBorder(StudioInk.line, lineWidth: 0.5) }
+                    .frame(height: 40)
+            }
+            .accessibilityLabel("Studio settings and benchmarks")
         }
-        .font(.system(size: 18, weight: .medium))
     }
 
     private var transport: some View {
         VStack(spacing: 8) {
+            Rectangle().fill(StudioInk.line).frame(height: 0.5)
+
             HStack(spacing: 12) {
                 Button {
                     playback.speed = playback.speed == 1 ? 1.5 : 1
                 } label: {
                     Text(playback.speed == 1 ? "1×" : "1.5×")
-                        .font(.subheadline.bold().monospacedDigit())
-                        .lineLimit(1).minimumScaleFactor(0.6)
-                        .frame(width: 48, height: 48)
+                        .font(.footnote.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(StudioInk.primary)
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .frame(width: 44, height: 44)
                         .background(StudioInk.panel, in: Circle())
+                        .overlay { Circle().strokeBorder(StudioInk.line, lineWidth: 0.5) }
                 }
                 .accessibilityLabel("Speed \(playback.speed == 1 ? "1" : "1.5") times")
+
                 Button {
                     if playing { playback.pause() } else { play(step: false) }
                 } label: {
-                    HStack(spacing: 9) {
+                    HStack(spacing: 8) {
                         if playback.phase == .loading {
-                            ProgressView().tint(StudioInk.canvas)
+                            ProgressView().tint(.white).controlSize(.small)
                         } else {
                             Image(systemName: playing ? "pause.fill" : playback.phase == .finished ? "arrow.counterclockwise" : "play.fill")
+                                .font(.system(size: 14, weight: .semibold))
                         }
-                        Text(typeSize.isAccessibilitySize && actionTitle == "Play conversation" ? "Play" : actionTitle)
-                            .font(.headline).lineLimit(1).minimumScaleFactor(0.65)
+                        Text(actionTitle)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 52)
-                    .foregroundStyle(StudioInk.canvas)
-                    .background(StudioInk.speech, in: Capsule())
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .foregroundStyle(.white)
+                    .background(playing ? StudioInk.elevated : StudioInk.speech, in: Capsule())
+                    .overlay {
+                        if playing {
+                            Capsule().strokeBorder(StudioInk.lineStrong, lineWidth: 0.5)
+                        }
+                    }
                 }
                 .disabled(timeline.blocks.isEmpty || playback.phase == .loading)
-                .opacity(timeline.blocks.isEmpty ? 0.4 : 1)
+                .opacity(timeline.blocks.isEmpty ? 0.35 : 1)
                 .accessibilityLabel(actionTitle)
                 .accessibilityIdentifier("studio.play")
+
                 Button { play(step: true) } label: {
                     Image(systemName: "forward.frame.fill")
-                        .font(.headline)
-                        .frame(width: 48, height: 48)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(StudioInk.primary)
+                        .frame(width: 44, height: 44)
                         .background(StudioInk.panel, in: Circle())
+                        .overlay { Circle().strokeBorder(StudioInk.line, lineWidth: 0.5) }
                 }
                 .disabled(playing || playback.phase == .loading || timeline.blocks.isEmpty)
-                .opacity(playing || playback.phase == .loading || timeline.blocks.isEmpty ? 0.45 : 1)
+                .opacity(playing || playback.phase == .loading || timeline.blocks.isEmpty ? 0.35 : 1)
                 .accessibilityLabel("Step one neural chunk")
             }
-            Text(editing ? "Simulated conversation  ·  T15 validation" :
-                    (playback.modelName.isEmpty ? "Preparing Core ML…" : "\(playback.modelName)  ·  \(executionHost)  ·  320 ms chunks"))
-                .font(.caption2).foregroundStyle(StudioInk.subtle).lineLimit(1).minimumScaleFactor(0.75)
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+
+            if !editing {
+                Text(playback.modelName.isEmpty
+                     ? "Preparing Core ML…"
+                     : "\(playback.modelName) · \(executionHost) · 320 ms chunks")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(StudioInk.tertiary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
         }
+        .padding(.bottom, 6)
+        .background(StudioInk.canvas)
     }
 
     private var actionTitle: String {
         switch playback.phase {
-        case .editing: playback.configuration.directory == nil ? "Choose model" : "Play conversation"
-        case .loading: "Loading decoder"
+        case .editing: playback.configuration.directory == nil ? "Choose model" : "Play"
+        case .loading: "Loading…"
         case .playing: "Pause"
         case .paused: "Resume"
         case .finished: "Play again"
@@ -279,7 +394,7 @@ private struct StudioGuide: View {
                     Text("Choose a trained T15 V2d export in settings, or place it in Documents/CausalV2d. The app checks the validation index and rejects architecture stubs.")
                 }
             }
-            .navigationTitle("Studio guide").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Studio Guide").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
         }
         .tint(StudioInk.speech)
