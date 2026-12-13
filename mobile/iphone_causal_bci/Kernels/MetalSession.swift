@@ -718,6 +718,31 @@ final class MetalSession: V2dKernelSession {
     return sum / Double(count)
   }
 
+  func stopPrefersWait(committed: [Int]) throws -> Bool {
+    let t0 = telemetry.enabled ? clockMs() : 0
+    defer { if telemetry.enabled { telemetry.decoderMs += clockMs() - t0 } }
+    let ids = meta.prefixTokens + committed
+    try begin(ids)
+    targets.u32[0] = UInt32(meta.waitId)
+    targets.u32[1] = UInt32(meta.eosId)
+    let duration = try gpu.submit("Compare WAIT vs EOS stop") { e in
+      decode(e, n: ids.count, position: 0, step: 0, all: false)
+      let waitArgs = [
+        m.vocabSize, meta.eosId, meta.waitId, 1, 0, 0, tileCount, 0, 0, 0, m.cacheSize, 1, 0, 0,
+      ]
+      let eosArgs = [
+        m.vocabSize, meta.eosId, meta.waitId, 1, 0, 0, tileCount, 0, 0, 0, m.cacheSize, 2, 0, 0,
+      ]
+      project(e, rows: 1, args: waitArgs, start: 0)
+      combine(e, input: logits, rows: 1, args: eosArgs)
+    }
+    metrics.record("stop_choice", gpu: duration)
+    let waitLP = Double(scores.fp32[0])
+    let eosLP = Double(scores.fp32[1])
+    guard waitLP.isFinite, eosLP.isFinite else { throw BenchError("Nonfinite Metal stop score") }
+    return waitLP > eosLP
+  }
+
   // Indirect commands are valid only while their bound buffers and geometry
   // remain unchanged. A new source page, beam width or self slab rebuilds
   // the recording. Short/irregular heads, FIFO rollover and long token

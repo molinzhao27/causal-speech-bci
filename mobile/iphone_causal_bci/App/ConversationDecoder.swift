@@ -206,8 +206,17 @@ final class ConversationDecoder {
         var stop: ConversationGate.Stop?
         if !words.isEmpty, display.display == hyp.ids, hyp.ids.count < budget {
             let meta = runtime.meta
+            #if SIRLOIN_METAL
+            if let metal = runtime.kernels as? MetalSession {
+                stop = try metal.stopPrefersWait(committed: hyp.ids) ? .wait : .eos
+            } else {
+                let scores = try runtime.prefill(meta.prefixTokens + hyp.ids, beam: 1)
+                stop = scores[meta.waitId] > scores[meta.eosId] ? .wait : .eos
+            }
+            #else
             let scores = try runtime.prefill(meta.prefixTokens + hyp.ids, beam: 1)
             stop = scores[meta.waitId] > scores[meta.eosId] ? .wait : .eos
+            #endif
         }
         return (words, stable, stop)
     }
