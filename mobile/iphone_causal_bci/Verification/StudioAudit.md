@@ -136,13 +136,68 @@ The seven isolated April 7 attempts are a separate task. With recorded rest, six
 
 The editor chooses from 703 multiword validation recordings without consulting recognition results. It samples different prompts and different partner source trials. It avoids the previous take's prompts and partner source trials when alternatives exist. A thinking pause can split a natural gap with at least two words on each side. The next turn reserves space for the quiet hold using the existing lead-in, listening and recorded rest.
 
-In a pacing comparison on 100 identical speech pairs, median time from a sentence's aligned end to a partner cue fell from 7.21 to 2.76 s. The median gap to the next attempted sentence fell from 12.55 to 10.76 s. Both searches preserved all 200 releases and zero quiet or listening wakes. Greedy stayed at 58 errors in 1,339 words and Beam-3 improved from 56 to 55. One late word appeared during listening. These draws preceded the rule against consecutive repeats.
+### Final generator
 
-Before the additional spacing adjustment, the first 100 seeded takes covered 179 distinct sentences over 40 days, with 27 inserted hesitations and 1,338 reference words. The median wait to a partner cue was 2.94 s (range 2.00–3.42). With the fixed long setting both widths delivered all 200 turns after the corresponding final reference word and before the next attempted sentence. Median delay from that aligned word end was 7.84 s (p95 8.18). Neither width woke on a pause or partner recording. Both added one word to an existing turn during listening on `random-66`, which finished with zero edits. Greedy had 14 additions during pauses (11 late matches, two early matches, one retracted). Beam-3 had 13 (10 late, two early, one retracted).
+With seed 42, 100 takes used 179 distinct recordings from 40 days, 25 inserted hesitations, 135 partner cues and 1,338 attempted words. With the fixed gate and long hold, both widths delivered **200 of 200 turns** after the aligned final word and before any following sentence. There were no early releases, unfinished drafts, new listening or pause wakes, or additions while listening. Greedy made 55 edits (4.11%), Beam-3 made 54 (4.04%). Both made one retraction and two early word matches during pauses. Greedy also added 10 late matches and Beam-3 added nine.
+
+The median delay from the aligned word end to release was 7.85 s (p95 8.18). The median delay to a partner cue was 3.00 s (range 2.00–3.42). The revised gap to the next attempted sentence grew from 10.75 to 12.92 s. A median take now lasts 52.51 s versus 47.89 s before the final spacing change. These are recorded times. At 1.5×, a 52.51 s sequence plays in about 35 s.
+
+The calibrated long hold saved one edit per width on these conversations but woke six times in five takes, twice on draw 51. The fixed gate with a short hold released early on 18 Greedy and 17 Beam-3 takes.
+
+The table pairs identical timelines across all eight configurations. Wake counts list quiet first, then listening. The four presets have 25 words, the 100 random conversations 1,338, and the 29 joined streams 953. Each early count gives the number of takes with a release inside a sentence. The short-hold sweeps used the final generator. After the spacing edit, both long-hold settings replayed the same 100 changed conversations at both widths. Unchanged recordings retain their original measurements.
+
+| Setting | Preset released edits | Preset wakes | Random displayed | Random released edits | Turns | Random early | Random wakes | Joined displayed | Joined early |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Greedy · 0.35 · long | 0 | 0 / 0 | 55 (4.11%) | 55 | 200 | 0 | 0 / 0 | 28 (2.94%) | 0 |
+| Beam-3 · 0.35 · long | 0 | 0 / 0 | 54 (4.04%) | 54 | 200 | 0 | 0 / 0 | 29 (3.04%) | 0 |
+| Greedy · 0.35 · short | 0 | 0 / 0 | 58 (4.33%) | 71 | 212 | 18 | 0 / 0 | 30 (3.15%) | 9 |
+| Beam-3 · 0.35 · short | 0 | 0 / 0 | 57 (4.26%) | 62 | 213 | 17 | 0 / 0 | 27 (2.83%) | 9 |
+| Greedy · Cal. · long | 5 | 0 / 0 | 54 (4.04%) | 54 | 200 | 0 | 6 / 0 | 27 (2.83%) | 0 |
+| Beam-3 · Cal. · long | 5 | 0 / 0 | 53 (3.96%) | 53 | 200 | 0 | 6 / 0 | 27 (2.83%) | 0 |
+| Greedy · Cal. · short | 0 | 1 / 0 | 54 (4.04%) | 62 | 203 | 7 | 8 / 10 | 27 (2.83%) | 5 |
+| Beam-3 · Cal. · short | 0 | 1 / 0 | 53 (3.96%) | 53 | 205 | 7 | 8 / 11 | 25 (2.62%) | 5 |
+
+<details>
+
+<summary>Word additions, context changes and p50 / p95 compute time in ms</summary>
+
+The first four counts describe random conversations. A listening addition names a word from a turn opened on that listening clip. A carryover addition came from an earlier turn. The last four counts describe joined recordings.
+
+| Setting | Pause additions | Listening additions | Carryover | Random pending | Rollovers | Refreshes | Released edits | Joined pending |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Greedy · 0.35 · long | 13 | 0 | 0 | 0 | 0 | 63 | 922 | 29 |
+| Beam-3 · 0.35 · long | 12 | 0 | 0 | 0 | 0 | 63 | 922 | 29 |
+| Greedy · 0.35 · short | 13 | 0 | 0 | 2 | 0 | 4 | 206 | 27 |
+| Beam-3 · 0.35 · short | 12 | 0 | 0 | 1 | 0 | 3 | 204 | 27 |
+| Greedy · Cal. · long | 12 | 0 | 0 | 0 | 1 | 58 | 922 | 29 |
+| Beam-3 · Cal. · long | 11 | 0 | 0 | 0 | 1 | 58 | 922 | 29 |
+| Greedy · Cal. · short | 12 | 0 | 0 | 1 | 0 | 3 | 236 | 29 |
+| Beam-3 · Cal. · short | 11 | 0 | 0 | 0 | 0 | 3 | 233 | 29 |
+
+| Setting | Sentences | Long | Presets | Random | Joined |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Greedy · 0.35 · long | 5.035 / 17.048 | 5.966 / 17.679 | 5.051 / 17.568 | 5.176 / 17.497 | 5.325 / 13.324 |
+| Beam-3 · 0.35 · long | 5.153 / 17.133 | 6.117 / 17.717 | 5.294 / 17.745 | 5.300 / 17.501 | 5.446 / 14.316 |
+| Greedy · 0.35 · short | 5.034 / 17.456 | 6.222 / 17.642 | 5.251 / 17.643 | 5.301 / 17.613 | 5.064 / 16.884 |
+| Beam-3 · 0.35 · short | 5.138 / 17.469 | 6.399 / 17.604 | 5.588 / 17.663 | 5.447 / 17.602 | 5.187 / 16.902 |
+| Greedy · Cal. · long | 5.031 / 16.946 | 5.984 / 17.689 | 5.077 / 17.573 | 5.156 / 17.472 | 5.327 / 13.158 |
+| Beam-3 · Cal. · long | 5.145 / 16.979 | 6.061 / 17.797 | 5.196 / 17.591 | 5.281 / 17.463 | 5.447 / 14.045 |
+| Greedy · Cal. · short | 4.997 / 17.360 | 6.199 / 17.588 | 5.499 / 17.584 | 5.290 / 17.614 | 5.060 / 13.304 |
+| Beam-3 · Cal. · short | 5.108 / 17.406 | 6.306 / 17.798 | 5.432 / 17.638 | 5.426 / 17.607 | 5.173 / 14.388 |
+
+</details>
+
+### Pacing checks
+
+An earlier pacing comparison on 100 identical speech pairs shortened the median wait for a partner cue from 7.21 to 2.76 s. Both searches preserved all 200 releases and zero quiet or listening wakes. Greedy stayed at 58 errors in 1,339 words and Beam-3 improved from 56 to 55. These draws preceded the rule against consecutive repeats.
 
 The broader generator check used seed 20261214. It retained the first draw covering any previously unseen recording, for 524 conversations containing all 703 eligible recordings and 1,048 attempted sentences. Both searches released after the corresponding final word on 1,046 of those sentences, with no new listening or pause wake. Greedy had 438 displayed and 442 released edits. Beam-3 had 422 and 426 in the same 6,868 words. In both cases, `val-358` ran into the following sentence in draw 70 and ended pending in draw 86. Draw 1087 inserted a thinking pause near a natural pause on `val-215`, producing an extra release at bin 784 despite a correct transcript.
 
 These three cases motivated the final spacing adjustment. The generator aims for 34 quanta of separation, allowing 24 quiet arrivals, two for the CTC statistic and eight for late words. It credits at most 96 bins from the following lead-in. A single added pause tops out at 500 bins. A sentence that already includes a 1.5-second or longer inter-word gap receives no extra hesitation. No recording is filtered by recognition results. The extension button now also supports a pending attempt followed by a partner or a short closing pause.
+
+The three exceptional draws were replayed directly after the spacing change at both widths. All six replays released two turns, with no quiet or listening wake and no pending text. Release bins were 1,040 and 1,776 for draw 70, 1,088 and 2,112 for draw 86, and 1,328 and 2,400 for draw 1087. The edits remained 3, 4 and 0 in 12 words each. Extending only the final pauses of the old draw 1087 left its extra release intact. Avoiding the additional hesitation corrected it. The 524-draw coverage figures above describe the initial pacing. The full 524 were not rerun after this change.
+
+### Streams without extra rest
 
 The deliberately tight set grouped 18 same-day and 10 mixed-day runs of four sentences, plus a 14-sentence run of 15,367 bins. The fixed long setting made 63 context refreshes per width and no capacity rollovers. Most adjacent recordings lacked enough quiet for a release. There were two releases and 29 pending final turns across the 29 takes. Displayed edits were 28 Greedy and 29 Beam-3 in 953 words. Released edits were 922 each. The 14-sentence example had 3 displayed edits in 109 words, no release and nine refreshes at either width.
 
@@ -211,11 +266,13 @@ A separate dense-input test packed ten repeating and seven mixed same-day fragme
 
 ## Verification
 
-- After the final pacing edit, 2,234 composer checks passed on the local resources. The editor replayed 5,000 edits, checked 88,592 source bounds and exercised 180 arrivals spanning multiple source ranges. The trained-model check also tests prefix parity through 460 frames.
-- The 1,822 Metal checks included 248 independent stop checks per width on the presets (228 WAIT and 20 EOS each). Perturbing future input preserved all 28 arrivals through bin 448. A simulated interruption and memory warning across a rollover reproduced 195 Beam-3 arrivals. At both widths `val-292` released exactly once, after speech, at each of the 16 alignments.
-- The 1,822-check run also passed with the CLI CTC-gate flag present. Studio still owns wake decisions. The replay binary passed 141 model-free checks. The public API scan passed for all three Mac executables.
-- All 266 tests passed across the conversation-pack, Metal verification and Core ML / Metal suites. In a separate CPU stress check using a synthetic transcript of 4,675 reference words, each new word took 0.022 ms at p50 and 0.054 ms at p95. The final 21,691,964-cell alignment took 70.5 ms. Peak process footprint was 27.6 MB for that CPU fixture.
-- The signed arm64 Release before the last pacing edit passed the embedded verifier for 9 model resources and 12 benchmark recordings, the public API scan and strict deep signature verification. Both Studio conversation files matched the originals byte for byte. The embedded pack passed all 2,192 composer checks. Device installation and the follow-up application listing confirmed Speech BCI 1.0 (1) on iPhone19,3. Physical-device latency and thermal performance have yet to be measured.
+- After the final pacing edit, 2,234 composer checks passed on the local resources. The editor replayed 5,000 edits, checked 88,592 source bounds and exercised 180 arrivals spanning multiple source ranges. The trained-model run passed 2,235 checks including prefix parity through 460 frames.
+- The 1,832 Metal checks included 248 independent stop checks per width on the presets (228 WAIT and 20 EOS each). Perturbing future input preserved all 28 arrivals through bin 448. A simulated interruption and memory warning across a rollover reproduced 195 Beam-3 arrivals. At both widths `val-292` released exactly once, after speech, at each of the 16 alignments.
+- An earlier 1,822-check run also passed with the CLI CTC-gate flag present. Studio still owns wake decisions. The replay binary passed 141 model-free checks. The public API scan passed for all three Mac executables.
+- All 8 Release UI tests passed on an iPhone 17 Pro Max simulator running iOS 26.4. They covered blind search, date filters, solo and random selection, drag alternatives, step, speed, resume, diagnostics, setting changes, background cancellation of both benchmarks, auto-scroll and landscape playback. The final result bundle reported zero test failures and zero runtime warnings.
+- All 266 tests passed across the conversation-pack, Metal verification and Core ML / Metal suites. In a separate CPU stress check using a synthetic transcript of 4,675 reference words, each new word took 0.016 ms at p50 and 0.052 ms at p95. The final 21,691,964-cell alignment took 70.2 ms. Peak process footprint was 27.0 MB for that CPU fixture.
+- The signed arm64 Release at `9a70bca` passed the embedded verifier for 9 model resources and 12 benchmark recordings, the public API scan and strict deep signature verification. Both Studio conversation files matched the originals byte for byte. The embedded pack passed all 2,234 composer checks. The executable SHA-256 was `a30bcc704d90b692a5a2c5328350add6fe7116d720544f53c3b6c7252c031253`.
+- Installation and the application listing confirmed Speech BCI 1.0 (1) on iPhone19,3 before the last pacing edit. The paired phone was unavailable at the next installation check. The signed build at `9a70bca` still needs installation and physical-device latency and thermal measurements.
 
 ## Reproduce the audit
 
