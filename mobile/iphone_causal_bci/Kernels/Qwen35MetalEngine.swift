@@ -247,12 +247,21 @@ private extension MTLComputeCommandEncoder {
 
 private func checkedCompletion(_ command: MTLCommandBuffer) throws {
   command.commit()
-  command.waitUntilCompleted()
-  guard command.status == .completed else {
-    if MetalBackgroundError.matches(command.error) { throw MetalBackgroundError() }
-    if let error = command.error { throw error }
-    throw Qwen35Error("Qwen GPU command failed")
+  _ = try checkedCompletions([command])
+}
+
+private func checkedCompletions(_ commands: [MTLCommandBuffer]) throws -> Double {
+  commands.last?.waitUntilCompleted()
+  var gpuMs = 0.0
+  for command in commands {
+    guard command.status == .completed else {
+      if MetalBackgroundError.matches(command.error) { throw MetalBackgroundError() }
+      if let error = command.error { throw error }
+      throw Qwen35Error("Qwen GPU command failed")
+    }
+    gpuMs += (command.gpuEndTime - command.gpuStartTime) * 1000
   }
+  return gpuMs
 }
 
 // Raw values select the matching Metal epilogue in q35Gemm.
@@ -450,16 +459,35 @@ public final class Qwen35MetalEngine {
           throw Qwen35Error("Cannot allocate Qwen verification buffers")
         }
       #endif
-      guard let cmd = queue.makeCommandBuffer(), let e = cmd.makeComputeCommandEncoder(dispatchType: .serial) else {
+      var submitted = [MTLCommandBuffer]()
+      submitted.reserveCapacity(32)
+      guard var cmd = queue.makeCommandBuffer(),
+            var e = cmd.makeComputeCommandEncoder(dispatchType: .serial) else {
         throw Qwen35Error("Unable to allocate a Qwen command buffer")
       }
       cmd.label = "Qwen turn scores"
+      // Split across short command buffers on the same serial queue so CoreAnimation
+      // can preempt between layers and vocabulary shards without changing results.
+      func flush() throws {
+        e.endEncoding()
+        cmd.commit()
+        submitted.append(cmd)
+        guard let next = queue.makeCommandBuffer(),
+              let encoder = next.makeComputeCommandEncoder(dispatchType: .serial) else {
+          submitted.last?.waitUntilCompleted()
+          throw Qwen35Error("Unable to allocate a Qwen command buffer")
+        }
+        next.label = "Qwen turn scores"
+        cmd = next
+        e = encoder
+      }
       func kernel(_ name: String) { e.setComputePipelineState(programs.kernels[name]!) }
       // The split count is fixed per model so adding an unrelated branch
       // never changes the order of arithmetic for an existing score.
       // The wider model already has sufficient output parallelism.
       // Keep its reference accumulation order through the full dot product.
       let splits = hidden == 1024 ? 8 : 1
+      let layersPerSlice = hidden == 1024 ? 2 : 1
       var pending = 0
       func norm(_ key: String, final: Bool = false) {
         kernel("q35Norm")
@@ -473,10 +501,10 @@ public final class Qwen35MetalEngine {
         e.qlaunch(final ? rows : count, threads: 128)
       }
       func gemm(_ key: String, _ x: MTLBuffer, _ y: MTLBuffer,
-                start: Int = 0, chunk: Int = 0, piece: Int = 0) {
+                start: Int = 0, chunk: Int = 0, piece: Int = 0, weight: QwenWeight? = nil) {
         let projection = QwenProjection(key)
         let head = projection == .vocabulary
-        let w = head ? vocabulary[piece] : weights[key]!, a = w.spec
+        let w = weight ?? (head ? vocabulary[piece] : weights[key]!), a = w.spec
         let tokens = head ? rows : count
         let m = projection.tileRows(tokens), z = projection == .residual ? splits : 1
         let width = chunk == 0 ? a.rows : chunk
@@ -561,6 +589,7 @@ public final class Qwen35MetalEngine {
         #if QWEN35_VERIFY
           record(i + 1)
         #endif
+        if (i + 1) % layersPerSlice == 0 { try flush() }
       }
       norm("norm", final: true)
       firstToken = 0
@@ -584,7 +613,18 @@ public final class Qwen35MetalEngine {
             continue
           }
         #endif
-        gemm("vocab", b.normalized, b.work, start: firstToken, piece: piece)
+        let strideBytes = table.spec.bytes / table.spec.rows
+        for rowStart in stride(from: 0, to: table.spec.rows, by: 32768) {
+          let width = min(32768, table.spec.rows - rowStart)
+          let slice = QwenWeight(
+            buffer: table.buffer,
+            offset: table.offset + rowStart * strideBytes,
+            spec: QwenManifest.Tensor(offset: table.spec.offset + rowStart * strideBytes,
+                                      bytes: width * strideBytes, rows: width,
+                                      cols: table.spec.cols, bits: table.spec.bits))
+          gemm("vocab", b.normalized, b.work, start: firstToken + rowStart, weight: slice)
+          if rowStart + width < table.spec.rows || piece + 1 < vocabulary.count { try flush() }
+        }
         firstToken += table.spec.rows
       }
       kernel("q35Finish")
@@ -594,7 +634,9 @@ public final class Qwen35MetalEngine {
       e.qargs(3, fused ? 248320 / 16 : 248320 / 32)
       e.qlaunch(rows, threads: 256)
       e.endEncoding()
-      try checkedCompletion(cmd)
+      cmd.commit()
+      submitted.append(cmd)
+      let gpuMs = try checkedCompletions(submitted)
       let values = b.logp.contents().assumingMemoryBound(to: Float.self)
       let terms = trie.paths.map { path in path.map { values[$0] } }
       let scores = terms.map { lp in lp.isEmpty ? -50.0 : lp.reduce(0.0) { $0 + Double($1) } }
@@ -607,7 +649,7 @@ public final class Qwen35MetalEngine {
         }
       #endif
       return Run(scores: scores, tokens: terms, nodes: count, rows: rows,
-                 gpuMs: (cmd.gpuEndTime - cmd.gpuStartTime) * 1000, trace: layers)
+                 gpuMs: gpuMs, trace: layers)
     }
   }
 }

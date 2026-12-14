@@ -336,6 +336,42 @@ final class MetalContext {
     }
   }
 
+  @discardableResult
+  func submitSliced(_ label: String, slices: Int, _ encode: (Int, MetalDispatch) -> Void) throws -> Double {
+    try autoreleasepool {
+      var buffers = [MTLCommandBuffer]()
+      buffers.reserveCapacity(slices)
+      var dispatches = [MetalDispatch]()
+      dispatches.reserveCapacity(slices)
+      for slice in 0..<slices {
+        guard let cmd = queue.makeCommandBuffer(), let e = cmd.makeComputeCommandEncoder(dispatchType: .serial) else {
+          buffers.last?.waitUntilCompleted()
+          throw BenchError("Metal command allocation failed")
+        }
+        cmd.label = label
+        e.setBuffer(control, offset: 0, index: 7)
+        let encoded = MetalDispatch(e)
+        encode(slice, encoded)
+        e.endEncoding()
+        cmd.commit()
+        buffers.append(cmd)
+        dispatches.append(encoded)
+      }
+      buffers.last?.waitUntilCompleted()
+      var gpuMs = 0.0
+      for (cmd, encoded) in zip(buffers, dispatches) {
+        guard cmd.status == .completed else {
+          if MetalBackgroundError.matches(cmd.error) { throw MetalBackgroundError() }
+          throw BenchError(label + " failed. " + (cmd.error?.localizedDescription ?? "GPU error"))
+        }
+        let sliceMs = (cmd.gpuEndTime - cmd.gpuStartTime) * 1000
+        gpuMs += sliceMs
+        accounting.submit(encoded, gpuMs: sliceMs, control: control)
+      }
+      return gpuMs
+    }
+  }
+
   typealias Window = (halo: MTLBuffer, columns: MTLBuffer, dilation: Int, keep: Bool)
 
   @inline(__always) func linear(

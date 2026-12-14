@@ -252,12 +252,26 @@ final class MetalTurnSearch {
 
   func finishedPaths(beam: Int) throws -> [Path] {
     let indirect = try begin(beam)
-    let duration = try gpu.submit("Turn-end Whisper beam") { e in
-      encode(e, step: 0, beam: beam)
-      if let indirect {
-        indirect.execute(e, steps: budget - 1, first: 1)
+    // Slice across short command buffers on the same serial queue so CoreAnimation
+    // can preempt during a long Beam-8/16 search without changing any result.
+    let chunk = 4
+    let slices = (budget + chunk - 1) / chunk
+    let duration = try gpu.submitSliced("Turn-end Whisper beam", slices: slices) { slice, e in
+      let first = slice * chunk
+      let end = min(budget, first + chunk)
+      if slice == 0 {
+        encode(e, step: 0, beam: beam)
+        if end > 1 {
+          if let indirect {
+            indirect.execute(e, steps: end - 1, first: 1)
+          } else {
+            for step in 1..<end { encode(e, step: step, beam: beam) }
+          }
+        }
+      } else if let indirect {
+        indirect.execute(e, steps: end - first, first: first)
       } else {
-        for step in 1..<budget { encode(e, step: step, beam: beam) }
+        for step in first..<end { encode(e, step: step, beam: beam) }
       }
     }
     #if os(macOS)
