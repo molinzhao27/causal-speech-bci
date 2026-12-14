@@ -1,0 +1,100 @@
+# Qwen3.5 on-device turn scores
+
+The same Swift and Metal code runs the 0.8B and 2B **Base** checkpoints. It scores completed speech hypotheses, with no generation or network request. The caller supplies normalized strings and owns acoustic combination, ILME, minimum Bayes risk (MBR), UI and cancellation.
+
+## Integration
+
+The Metal XcodeGen target already takes `Kernels/*.swift` and `Kernels/*.metal`. The new files are [Qwen35Tokenizer.swift](Qwen35Tokenizer.swift), [Qwen35MetalEngine.swift](Qwen35MetalEngine.swift) and [Qwen35.metal](Qwen35.metal). The engine uses the existing app's `MetalBackgroundError` and its classifier in [MetalContext.swift](MetalContext.swift). The ordinary Core ML target does not load the scorer. Stage just the selected model's **three** files in one directory accessible to the app. Do not add both models to the same directory.
+
+```swift
+// Keep the engine alive across turns. Load and score off the main thread.
+let engine = try Qwen35MetalEngine(directory: url)
+let scores = try engine.score(candidates: ["i can", "i can't"], format: .spokenPrompt)
+```
+
+Scores are sums of natural log probabilities in input order. Duplicates stay in the output. Calls on an instance serialize access to its scratch buffers. A denied submission throws `MetalBackgroundError`. Discard this turn's incomplete scores and retry in the foreground. Other command errors propagate. The engine bounds a call to 64 candidates, 4,096 UTF-8 bytes per candidate, 256 predicted positions per sequence including prompt tokens after BOS, and 4,096 evaluated nodes.
+
+The tokenizer uses NFC, the snapshot's Unicode splitting expression, byte IDs, added tokens and ranked pair merges. The special start ID is 248044 (EOS because the base tokenizer has no BOS). Encode the prefix, body and suffix separately. The score excludes the prefix and includes the suffix. There is no additional EOS score.
+
+| Format | Prefix | Body | Suffix |
+|---|---|---|---|
+| `rawLower` | empty | supplied normalized text | empty |
+| `sentPeriod` | newline | sentence case | `.` |
+| `spokenPrompt` | `The person said: "` | sentence case | `."` |
+
+Sentence case capitalizes standalone “I” and the initial character. An empty raw string follows the validation script's −50 sentinel. An empty list returns an empty list.
+
+## Computation
+
+The engine stores each unique input prefix once. A sentence's final token only needs a probability, unless it is also an input to a longer sequence. The last RMS normalization gathers just those nodes that predict scored tokens. Each layer works on the whole trie before the next layer reuses its scratch buffers.
+
+Full attention reads only self and ancestor keys and values. It uses eight queries, two KV heads, per-head zero-centered RMS norms, 64 rotary dimensions out of 256, positions along the branch and the per-query sigmoid gate.
+
+For each DeltaNet head, store the four-tap causal convolution inputs and normalized key, value, decay and update weight at each node. With parent state `S_p`, decay `d` and update weight `b`, the recurrent state and its query read are
+
+```text
+S = d (I - b k kᵀ) S_p + b k vᵀ
+qᵀ S = c vᵀ + [d (q - c k)]ᵀ S_p,    c = b qᵀ k
+```
+
+The second identity lets one SIMD group walk the parent chain with a query and accumulator in registers. Each ancestor supplies the same stored factors to every child. No dense 128 × 128 state is copied on a fork. This is suitable for short turns. Work per node grows with depth. Each branch uses the same update order in independent and shared-prefix evaluation. The final DeltaNet RMS weight multiplies directly, then SiLU of the Z projection gates the result.
+
+The exporter packs 8 outputs × 32 input channels in SIMD operand order. W4 and W6 have FP16 affine scales and offsets with data-free least-squares refinement. W8 has signed codes and an FP16 symmetric scale. The equal group length makes these 5, 7 and 8.5 bits per matrix element including metadata. FP16 is also available for a control. The engine qualifies the GPU's 32-lane matrix layout at load. SHA-256 covers the complete padded weight file and the tokenizer. The loader checks shapes, offsets and all expected tensors before giving the GPU pointers. It can split a single tied vocabulary across page-aligned buffers.
+
+The matrix kernels dequantize directly into Metal 3 SIMD-group matrix operands and accumulate in FP32. Gate/up pairs feed a fused SwiGLU. The tied output projection retains a maximum and exponential sum per 32 vocabulary entries, plus selected logits for outgoing edges. A second reduction combines the tile statistics and writes target log probabilities. Scratch space for the reduction is 62,080 bytes per scored row, versus 993,280 bytes for a full FP32 vocabulary. The app submits one serial compute encoder and waits at the end of the turn.
+
+## Reproduction
+
+Run from the repository root. Use the cached snapshots and a Python environment with PyTorch, Transformers 5.20.1, NumPy, SciPy, safetensors, huggingface_hub and editdistance. No calibration corpus is required. Keep exports, probes and per-candidate files outside version control. Set `DATA` to the directory containing the original paired `soup3_nbest_b16_val.json` and `soup3_bg_logp.json`. The reference and metrics tools check the exact cache hashes and require `--val-only`.
+
+On the shared Mac, run every export, GPU job and validation sweep through its GPU queue. The following Bash helper keeps jobs in this checkout and accepts the queue's descriptive submission output.
+
+```bash
+PY=/Users/molin/Documents/BIT-Experiments/.venv/bin/python
+V="$PWD/mobile/iphone_causal_bci/Verification"
+CLI="$V/build/Qwen35RescoreTests"
+OUT="$(mktemp -d)"
+run_qwen() {
+  local name="$1" job message result=0
+  shift
+  message=$(gq submit --on mac --project bit --name "$name" --gpu --cwd "$PWD" -- "$@") || return
+  job=$(grep -Eo 'mac:[0-9]+' <<< "$message" | head -1)
+  [[ -n "$job" ]] || return 1
+  gq wait "$job" || result=$?
+  gq log "$job"
+  return "$result"
+}
+"$V/build_qwen35.sh" --val-only
+"$V/build_metal_ios.sh" --replay-only
+run_qwen q35-unit "$PY" -m pytest -q tests/test_qwen35_metal.py
+```
+
+W8 is the default because it met both validation thresholds. Choose the first line below for 0.8B and the second for 2B. To reproduce the secondary arms, use `sentPeriod` and Beam-16 for 0.8B or `sentPeriod` and Beam-8 for 2B.
+
+```bash
+MODEL=Qwen/Qwen3.5-0.8B-Base BITS=8 FMT=spokenPrompt BEAM=8
+# MODEL=Qwen/Qwen3.5-2B-Base BITS=8 FMT=sentPeriod BEAM=16
+```
+Use a fresh export path each time. Optional `--embedding-bits` and `--attention-bits` override `--bits` for the tied vocabulary and attention matrices.
+
+```bash
+PACK="$OUT/${MODEL##*/}-w$BITS"
+REF="$OUT/${MODEL##*/}-reference"
+TAG="$PACK-$FMT-b$BEAM"
+run_qwen q35-export "$PY" scripts/export_qwen35_metal.py --val-only \
+  --model "$MODEL" --bits "$BITS" --out "$PACK"
+run_qwen q35-ref "$PY" "$V/qwen35_reference.py" --val-only --data "$DATA" \
+  --model "$MODEL" --formats "$FMT" --out "$REF"
+run_qwen q35-check "$CLI" --val-only --pack "$PACK" --corpus "$REF/candidates.json" \
+  --format "$FMT" --check --out "$TAG-probe.json"
+run_qwen q35-layers "$PY" "$V/qwen35_parity.py" --val-only --pack "$PACK" \
+  --probe "$TAG-probe.json" --out "$TAG-layers.json"
+run_qwen q35-metal "$CLI" --val-only --pack "$PACK" --corpus "$REF/candidates.json" \
+  --format "$FMT" --beam "$BEAM" --out "$TAG.json"
+run_qwen q35-report "$PY" "$V/qwen35_metrics.py" --val-only --data "$DATA" \
+  --reference "$REF/$FMT.json" --beam "$BEAM" --run "$TAG.json" --out "$TAG-metrics.json"
+```
+
+Omit `--run` for the BF16 reference. The Swift harness accepts `--flat` to disable prefix sharing and `--unfused` to reduce separate 16,384-token vocabulary shards. Pass the resulting file as `--compare` to the metrics tool. A short `--limit N` run samples evenly spaced trials and reports timings and probability error only.
+
+Each timing includes formatting, tokenization, trie construction, CPU encoding, Metal execution, completion and score gathering. Model loading, five warmup turns, JSON I/O and CPU ILME/MBR are excluded. The metrics tool combines duplicate normalized texts by acoustic log-sum-exp and takes background scores from the strongest acoustic path. It searches the original 343 MAP and 1,029 MBR settings in order, training on A and scoring B, then reversing roles. Only the first minimum wins a tie. The same parity grid applies to each precision. Choosing a precision after reviewing validation WER is exploratory model selection.
