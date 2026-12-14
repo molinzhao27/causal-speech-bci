@@ -47,6 +47,43 @@ The tied output projection retains a maximum and exponential sum per 16 vocabula
 
 The reusable buffer capacity is the larger of the node count and target edge count, rounded up to 64. At capacity 64 the engine requests 10.21 MiB of scratch for 0.8B and 10.59 MiB for 2B. At capacity 128 these grow to 20.43 and 21.18 MiB. These are sums of requested Metal buffer lengths. They exclude weights, tokenizer, pipeline objects, allocator overhead and verification-only buffers.
 
+## T15 validation on the M5 Pro
+
+The validation set contains 713 turns and 4,675 reference words. The top acoustic candidates made 262 edits (5.60% WER). All rows use parity cross-validation with silence-conditioned ILME. The errors in the last column compare natural log probabilities with the BF16 PyTorch reference. Timings cover a single turn after five warmups. These are Mac results. The generic iOS build checks compilation only.
+
+| Base | Format | Beam | Rule | BF16 edits | W8 edits (WER) | W8 ms p50 / p95 / p99 | RMSE token / sentence |
+|---|---|---:|---|---:|---:|---:|---:|
+| 0.8B | `spokenPrompt` | 8 | MAP | 199 | 202 (4.32%) | 7.82 / 14.44 / 16.25 | 0.0517 / 0.1456 |
+| 0.8B | `sentPeriod` | 16 | MBR | 206 | 208 (4.45%) | 11.76 / 22.03 / 28.49 | 0.1208 / 0.3232 |
+| 2B | `sentPeriod` | 16 | MAP | 185 | 192 (4.11%) | 26.93 / 52.18 / 68.59 | 0.0648 / 0.1675 |
+| 2B | `sentPeriod` | 8 | MBR | 195 | 194 (4.15%) | 17.96 / 32.77 / 37.59 | 0.0646 / 0.1670 |
+
+The following controls score the same candidate lists. The initial implementation is commit `6568f21`. The split implementation is commit `8b7c5fc`. Its two models use eight and four partial sums, respectively. The flat control still batches hypotheses. The separate head writes shards of 16,384 logits per scored row.
+
+| W8 wall time in ms, p50 / p95 / p99 | 0.8B Beam-8 | 2B Beam-16 |
+|---|---:|---:|
+| Initial flat, separate head | 23.15 / 34.93 / 37.62 | 76.54 / 124.69 / 130.96 |
+| Initial trie, fused head | 11.57 / 17.04 / 23.66 | 38.57 / 56.95 / 74.29 |
+| Split flat, fused head | 18.88 / 27.94 / 30.57 | 63.74 / 107.62 / 118.76 |
+| Split trie, separate head | 7.96 / 14.52 / 16.30 | 26.73 / 51.35 / 67.60 |
+| Split trie, fused head | 7.82 / 14.44 / 16.25 | 26.93 / 52.18 / 68.59 |
+
+The split flat and trie runs have identical ordered probability hashes across 4,796 Beam-8 candidates and 9,543 Beam-16 candidates. Sharing prefixes reduced median time by 2.41× and 2.37×. The fused head avoids a logits buffer. Its median speed difference versus a sharded head was under 2% in either direction. W4 reduced storage without a consistent speed advantage on this Mac.
+
+The precision comparison uses the split implementation throughout. The byte count includes weight padding. W4E8 uses W4 transformer projections and a W8 tied vocabulary table. The dash indicates a combination measured only with the initial implementation.
+
+| Precision | 0.8B bytes | MAP edits | p50 ms | 2B bytes | MAP edits | p50 ms |
+|---|---:|---:|---:|---:|---:|---:|
+| W4 | 473,923,584 | 222 | 7.84 | 1,181,990,912 | 195 | 27.11 |
+| W4E8 | — | — | — | 1,404,485,632 | 185 | 27.05 |
+| W6 | 661,749,760 | 211 | 8.18 | 1,652,015,104 | 186 | 28.37 |
+| W8 | 802,619,392 | 202 | 7.82 | 2,004,533,248 | 192 | 26.93 |
+| FP16 | 1,506,967,552 | 206 | 8.44 | 3,767,123,968 | 187 | 28.84 |
+
+In the split build, using BF16 calibration on the opposite fold gave 199 and 187 W8 MAP edits. Repeating calibration on the W8 scores gave 202 and 192. The latter 2B result exceeded the 189-edit target. The 2B W4E8 model made 185 edits after fold-specific calibration (γ = 0.30, λ = 0.60, β = 0.0 or 0.5) and 194 under the BF16 settings. Its token RMSE was 0.409 nats. Do not transfer the W8 settings to W4E8 without checking them.
+
+The [benchmark archive](qwen35_benchmarks.json) includes the W8 fold settings, raw and frozen edit counts, mixed precision controls, revision and weight hashes, GPU timing percentiles and layer errors. The probe uses one synthetic sentence. Its first hidden-state entry is the embedding and the following 24 are decoder layer outputs.
+
 ## Reproduction
 
 Run from the repository root. Use the cached snapshots and a Python environment with PyTorch, Transformers 5.20.1, NumPy, SciPy, safetensors, huggingface_hub and editdistance. No calibration corpus is required. Keep exports, probes and per-candidate files outside version control. Set `DATA` to the directory containing the original paired `soup3_nbest_b16_val.json` and `soup3_bg_logp.json`. The reference and metrics tools check the exact cache hashes and require `--val-only`.
