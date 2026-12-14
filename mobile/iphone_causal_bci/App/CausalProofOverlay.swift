@@ -385,7 +385,7 @@ struct CausalProofOverlay: View {
             }
             .lineLimit(1)
 
-            TimelineView(.animation(minimumInterval: 1.0 / 50, paused: !running)) { tick in
+            TimelineView(.animation(paused: !running)) { tick in
                 LiveNeuralRaster(
                     raster: playback.raster,
                     withheld: running ? playback.raster.withheld(at: tick.date) : 0

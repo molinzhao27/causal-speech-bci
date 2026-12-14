@@ -506,10 +506,25 @@ final class StudioPlayback: ObservableObject {
                     try Task.checkCancellation()
                     // Advance the cursor only after a successful GPU return.
                     guard var next = cursor, let packet = try next.next() else { throw BenchError("Recording ended early") }
+                    // Display arrived sensor samples on the arrival grid so turn-end
+                    // rescoring never stalls the scrolling raster; roll back on denial.
+                    let priorRaster = raster
+                    raster.append(packet.samples, interval: step ? 0 : Double(packet.count) * 0.02 / replaySpeed)
                     predicting = true
-                    let (result, ms, quiet) = try await worker.consume(packet.samples, day: packet.arrival.clip.day,
+                    let result: ConversationPrediction
+                    let ms: Double
+                    let quiet: ConversationDecoder.QuietContext?
+                    do {
+                        (result, ms, quiet) = try await worker.consume(packet.samples, day: packet.arrival.clip.day,
                                                                        dayStart: packet.dayStart)
-                    try Task.checkCancellation()
+                    } catch {
+                        raster = priorRaster
+                        throw error
+                    }
+                    if Task.isCancelled {
+                        raster = priorRaster
+                        throw CancellationError()
+                    }
                     predicting = false
                     cursor = next
                     if result.turnOutcome == .unavailable { configuration.useTurnRescore = false }
@@ -528,7 +543,6 @@ final class StudioPlayback: ObservableObject {
                     consumedInBlock = packet.slices.last?.local.upperBound ?? 0
                     prediction = result
                     transcript.observe(packet, result, computeMs: ms)
-                    raster.append(packet.samples, interval: step ? 0 : Double(packet.count) * 0.02 / replaySpeed)
                     position = packet.endBin
                     heldFrames = 0
                     arrivalStart = nil
