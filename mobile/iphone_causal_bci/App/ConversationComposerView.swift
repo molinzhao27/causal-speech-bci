@@ -97,6 +97,7 @@ struct ConversationComposerView: View {
     @State private var splitBlock: ConversationBlock?
     @State private var lastAdded: UUID?
     @State private var confirmClear = false
+    @State private var browsingAll = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     private var enlarged: Bool { typeSize >= .xxLarge }
@@ -112,6 +113,24 @@ struct ConversationComposerView: View {
                 timeline.split(block.id, after: count, pause: duration)
             }
             .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $browsingAll) {
+            TrialBrowserSheet(
+                clips: timeline.library.t15Speech,
+                hidden: hideTargets,
+                onAdd: { clip in
+                    _ = drop(["studio.add.\(clip.id)"], gap: insertBefore.flatMap(timeline.index) ?? timeline.blocks.count)
+                },
+                onSolo: { clip in
+                    timeline.clear()
+                    insertBefore = nil
+                    timeline.insert(clip, at: 0)
+                    lastAdded = timeline.blocks.first?.id
+                    browsingAll = false
+                }
+            )
+            .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         }
         .confirmationDialog("Clear all clips?", isPresented: $confirmClear) {
@@ -363,9 +382,54 @@ struct ConversationComposerView: View {
                     }
                     .accessibilityLabel("Cancel insert before clip \(i + 1)")
                 } else {
-                    Text("Add clip")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(StudioInk.primary)
+                    HStack(spacing: 6) {
+                        Text(tray == .speech && timeline.library.t15Speech.count > 10 ? "Clips" : "Add clip")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(StudioInk.primary)
+                            .fixedSize(horizontal: true, vertical: false)
+                        if tray == .speech && timeline.library.t15Speech.count > 10 {
+                            Button {
+                                browsingAll = true
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "magnifyingglass")
+                                    Text("\(timeline.library.t15Speech.count)")
+                                        .monospacedDigit()
+                                }
+                                .font(.caption.weight(.medium))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(StudioInk.panel, in: Capsule())
+                                .overlay { Capsule().strokeBorder(StudioInk.line, lineWidth: 0.5) }
+                                .foregroundStyle(StudioInk.primary)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .accessibilityLabel("Browse all \(timeline.library.t15Speech.count) validation trials")
+
+                            Button {
+                                let pool = timeline.library.t15Speech
+                                let existing = Set(timeline.blocks.map(\.clip.id))
+                                let fresh = pool.filter { !existing.contains($0.id) }
+                                if let pick = (fresh.isEmpty ? pool : fresh).randomElement() {
+                                    _ = drop(["studio.add.\(pick.id)"], gap: insertBefore.flatMap(timeline.index) ?? timeline.blocks.count)
+                                }
+                            } label: {
+                                Image(systemName: "dice")
+                                    .font(.caption.weight(.medium))
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 6)
+                                    .background(StudioInk.panel, in: Capsule())
+                                    .overlay { Capsule().strokeBorder(StudioInk.line, lineWidth: 0.5) }
+                                    .foregroundStyle(StudioInk.speech)
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .accessibilityLabel("Add random validation trial")
+                        }
+                    }
                 }
 
                 Spacer()
@@ -405,7 +469,7 @@ struct ConversationComposerView: View {
                     .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
             } else {
                 ScrollView(.horizontal) {
-                    HStack(spacing: 8) {
+                    LazyHStack(spacing: 8) {
                         if tray == .silence {
                             ForEach(ConversationTimelineModel.pauseBins, id: \.self) { bins in
                                 let seconds = String(format: "%.1f s", Double(bins) / 50)
@@ -425,6 +489,7 @@ struct ConversationComposerView: View {
                     }
                 }
                 .scrollIndicators(.hidden)
+                .fixedSize(horizontal: false, vertical: true)
                 .id(tray)
             }
         }
@@ -558,5 +623,149 @@ private struct SplitEditor: View {
             .onAppear { after = (block.words.count + 1) / 2 }
         }
         .tint(StudioInk.speech)
+    }
+}
+
+private struct TrialBrowserSheet: View {
+    let clips: [DemoClip]
+    let hidden: Bool
+    let onAdd: (DemoClip) -> Void
+    let onSolo: (DemoClip) -> Void
+    @State private var query = ""
+    @State private var selectedDate: String?
+    @Environment(\.dismiss) private var dismiss
+
+    private var ordered: [DemoClip] {
+        clips.sorted {
+            let a = $0.segments.first?.trial ?? Int.max
+            let b = $1.segments.first?.trial ?? Int.max
+            return a != b ? a < b : $0.id < $1.id
+        }
+    }
+
+    private var dates: [String] {
+        Array(Set(clips.compactMap(\.date))).sorted()
+    }
+
+    private var filtered: [DemoClip] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return ordered.filter { clip in
+            if let selectedDate, clip.date != selectedDate { return false }
+            guard !trimmed.isEmpty else { return true }
+            let trialText = clip.segments.first.map { "trial \($0.trial) \($0.trial)" } ?? ""
+            if trialText.contains(trimmed) { return true }
+            if let d = clip.date, d.lowercased().contains(trimmed) { return true }
+            if !hidden && clip.cue.lowercased().contains(trimmed) { return true }
+            return false
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                if dates.count > 1 {
+                    ScrollView(.horizontal) {
+                        LazyHStack(spacing: 6) {
+                            dateChip(label: "All (\(clips.count))", value: nil)
+                            ForEach(dates, id: \.self) { d in
+                                dateChip(label: d, value: d)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                    }
+                    .scrollIndicators(.hidden)
+                }
+
+                List(filtered) { clip in
+                    let trialNum = clip.segments.first?.trial ?? 0
+                    let seconds = String(format: "%.1f s", Double(clip.bins) / 50)
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text("Trial \(trialNum)")
+                                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                                    .foregroundStyle(StudioInk.primary)
+                                Text("\(clip.source) · \(seconds) · \(clip.words.count) words")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(StudioInk.subtle)
+                                    .lineLimit(1)
+                            }
+                            if !hidden {
+                                Text(clip.cue)
+                                    .font(.caption)
+                                    .foregroundStyle(StudioInk.subtle)
+                                    .lineLimit(2)
+                            }
+                        }
+                        Spacer(minLength: 8)
+                        Button("Solo") {
+                            onSolo(clip)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .tint(StudioInk.speech)
+
+                        Button {
+                            onAdd(clip)
+                            dismiss()
+                        } label: {
+                            Image(systemName: "plus.circle.fill")
+                                .font(.title3)
+                                .foregroundStyle(StudioInk.speech)
+                        }
+                        .buttonStyle(.plain)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .accessibilityLabel("Add Trial \(trialNum)")
+                    }
+                    .listRowBackground(StudioInk.panel)
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+            }
+            .background(StudioInk.canvas.ignoresSafeArea())
+            .navigationTitle("Validation Trials (\(filtered.count))")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(
+                text: $query,
+                placement: .navigationBarDrawer(displayMode: .always),
+                prompt: hidden ? "Trial # or session date" : "Trial #, date, or words"
+            )
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        if let pick = filtered.randomElement() {
+                            onSolo(pick)
+                        }
+                    } label: {
+                        Label("Random", systemImage: "dice")
+                    }
+                    .disabled(filtered.isEmpty)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .tint(StudioInk.speech)
+        .preferredColorScheme(.dark)
+    }
+
+    private func dateChip(label: String, value: String?) -> some View {
+        let active = selectedDate == value
+        return Button {
+            selectedDate = value
+        } label: {
+            Text(label)
+                .font(.caption.weight(active ? .semibold : .medium).monospacedDigit())
+                .padding(.horizontal, 11)
+                .padding(.vertical, 7)
+                .background(active ? StudioInk.elevated : StudioInk.panel, in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(active ? StudioInk.lineStrong : StudioInk.line, lineWidth: 0.5)
+                }
+                .foregroundStyle(active ? StudioInk.primary : StudioInk.subtle)
+        }
+        .buttonStyle(.plain)
     }
 }

@@ -37,6 +37,7 @@ from datetime import date
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 import tempfile
 
@@ -51,16 +52,23 @@ KIT = ROOT / "mobile/iphone_causal_bci"
 RESOURCES = KIT / "Resources"
 DATE = "2024.04.07"
 LIMIT = 15_000_000
+ALL_VAL_LIMIT = 900_000_000
 # Curated validation examples. Trial 530 supplies a continuous 15 s pre-onset control.
 SHOWCASE = (303, 430, 33, 537, 9, 4, 530)
 BINARY = "conversation_pack.bin"
 MANIFEST = "conversation_pack.json"
 
 
+def norm_words(sentence: str) -> list[str]:
+    return [w for w in re.sub(r"[^a-z0-9'\s]", " ", sentence.lower()).split() if w]
+
+
 def parser():
     p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--val-only", required=True, action="store_true")
+    p.add_argument("--all-val", action="store_true",
+                   help="Export all 713 T15 validation trials across all 41 sessions (requires cache + all-45 alignments)")
     p.add_argument("--data-root", type=Path, default=ROOT / "data")
     p.add_argument("--cache", type=Path)
     p.add_argument("--resources", type=Path, default=RESOURCES, help="Historical phone corpus and Spikes/")
@@ -84,9 +92,12 @@ def word(text, start, end):
 
 
 class Pack:
-    def __init__(self, signature):
+    def __init__(self, signature, *, limit=LIMIT):
+        self.limit = limit
         self.payload = bytearray()
         self.clips = []
+        self._seen_ids = set()
+        self._silence_days = set()
         self.index = dict(schema_version=1, split="val", participant="T15", val_index_sha256=signature,
                           dtype="<f2", channels=512, bin_ms=20, chunk_bins=16, file=BINARY, clips=self.clips)
 
@@ -95,12 +106,15 @@ class Pack:
         if (not len(x) or x.shape != (len(x), 512) or not np.isfinite(x).all()
                 or np.any((x == -100).all(axis=1)) or not x.any()):
             raise ValueError(f"Invalid neural recording for {key}")
-        if any(c["id"] == key for c in self.clips) or sum(s["bins"] for s in segments) != len(x):
+        if key in self._seen_ids or sum(s["bins"] for s in segments) != len(x):
             raise ValueError(f"Duplicate ID or bad source range for {key}")
         if (bool(words) != (kind != "silence") or
                 any(not w["text"] or not 0 <= w["start_bin"] < w["end_bin"] <= len(x) for w in words)
                 or any(a["end_bin"] > b["start_bin"] for a, b in zip(words, words[1:]))):
             raise ValueError(f"Invalid cue timing for {key}")
+        self._seen_ids.add(key)
+        if kind == "silence":
+            self._silence_days.add(int(day))
         self.clips.append(dict(id=key, kind=kind, day=int(day), date=recorded,
                                normalization="past_block12" if day == -1 else "released_t15",
                                offset_bins=len(self.payload) // 1024, bins=len(x),
@@ -110,8 +124,8 @@ class Pack:
     def write(self, folder):
         self.index.update(sha256=hashlib.sha256(self.payload).hexdigest())
         encoded = (json.dumps(self.index, indent=2, allow_nan=False) + "\n").encode()
-        if len(encoded) + len(self.payload) >= LIMIT:
-            raise ValueError("Conversation pack exceeds the 15 MB budget")
+        if len(encoded) + len(self.payload) >= self.limit:
+            raise ValueError(f"Conversation pack exceeds the {self.limit // 1_000_000} MB budget")
         folder.mkdir(exist_ok=True, parents=True)
         # Publish the index last. Swift checks its digest before any inference.
         with tempfile.TemporaryDirectory(dir=folder) as td:
@@ -143,22 +157,25 @@ def corpus(resources):
     return signature, selected
 
 
-def validated_leads(path, signature, group):
-    """Read only the val member of the historical, scratch alignment archive."""
+def validated_alignments(path, signature, group, *, allow_all_days=False):
+    """Read only the val member of the scratch GRU alignment archive."""
     meta = json.loads(path.with_suffix(".json").read_text())
     m = meta["manifest"]
+    max_day = meta.get("pretrain_max_day")
+    allowed_days = (33, 44) if allow_all_days else (33,)
     if (meta.get("scope") != "past_only_from_scratch" or meta.get("init") != "none"
-            or meta.get("backbone") != "gru_phoneme_ctc" or meta.get("pretrain_max_day") != 33
-            or m.get("val_index_sha256") != signature or m.get("past") != list(range(34))
+            or meta.get("backbone") != "gru_phoneme_ctc" or max_day not in allowed_days
+            or m.get("val_index_sha256") != signature or m.get("past") != list(range(max_day + 1))
             or sha(path) != meta.get("npz_sha256")):
-        raise ValueError("Expected verified historical T15 validation alignments")
+        raise ValueError("Expected verified T15 validation alignments")
     offsets, days, blocks = (group[k][:] for k in ("offsets", "day_idx", "block"))
     leads = {}
+    intervals = {}
     with np.load(path, allow_pickle=False) as z:
         ids, recorded, sizes, valid, iv, starts = (z["val/" + key] for key in (
             "trial_ids", "days", "n_bins", "word_intervals_valid", "word_intervals_ms", "word_intervals_offsets"))
         if (ids.ndim != 1 or not np.issubdtype(ids.dtype, np.integer)
-                or not np.array_equal(np.sort(ids), np.flatnonzero(days <= 33))
+                or not np.array_equal(np.sort(ids), np.flatnonzero(days <= max_day))
                 or not np.array_equal(days[ids], recorded) or not np.array_equal(np.diff(offsets)[ids], sizes)
                 or valid.shape != ids.shape or iv.ndim != 2 or iv.shape[1] != 2
                 or starts.shape != (len(ids) + 1,) or not np.issubdtype(starts.dtype, np.integer)
@@ -166,16 +183,33 @@ def validated_leads(path, signature, group):
             raise ValueError("Validation alignments and recording index differ")
         for j, i in enumerate(ids):
             if valid[j] and starts[j] < starts[j + 1]:
+                span = iv[starts[j]:starts[j + 1]]
+                intervals[int(i)] = span.tolist()
                 # Same 200 ms guard as conversational_streaming.silence_donor_ranges.
-                n = int(iv[starts[j], 0]) // 20 - 10
+                n = int(span[0, 0]) // 20 - 10
                 if 16 <= n < sizes[j]:
                     leads.setdefault(int(days[i]), []).append(segment(i, blocks[i], 0, n))
-    return leads
+    return leads, intervals
 
 
-def historical(pack, trials, resources, cache=None, alignments=None):
+def build_words(tokens, raw_intervals_ms, n_bins):
+    words = []
+    prev = 0
+    count = len(tokens)
+    for idx, (text, (a_ms, b_ms)) in enumerate(zip(tokens, raw_intervals_ms, strict=True)):
+        remaining = count - idx - 1
+        max_end = n_bins - remaining
+        s = max(prev, min(int(a_ms) // 20, max_end - 1))
+        e = max(s + 1, min(int(b_ms) // 20, max_end))
+        words.append(word(text, s, e))
+        prev = e
+    return words
+
+
+def historical(pack, trials, resources, cache=None, alignments=None, *, all_val=False):
     group = None
     leads = {}
+    intervals = {}
     if cache is not None:
         if cache.attrs.get("dataset") != "brandman_2024_text" or cache.attrs.get("split", "val") != "val":
             raise ValueError("Expected a T15 cache with a validation split")
@@ -189,9 +223,53 @@ def historical(pack, trials, resources, cache=None, alignments=None):
                 or group["spikes"].shape[1:] != (512,) or group["offsets"][-1] != len(group["spikes"])):
             raise ValueError("T15 validation index or channel count differs from the phone bundle")
         if alignments:
-            leads = validated_leads(alignments, signature.hexdigest(), group)
+            leads, intervals = validated_alignments(alignments, signature.hexdigest(), group, allow_all_days=all_val)
             pack.index["alignment_sha256"] = sha(alignments)
+    elif all_val:
+        raise ValueError("--all-val requires a validation cache")
     pack.index["speech_source"] = "val_cache" if group is not None else "bundled_spikes"
+    if all_val:
+        if not intervals:
+            raise ValueError("--all-val requires verified all-45 validation alignments")
+        offsets = group["offsets"][:]
+        days_arr = group["day_idx"][:]
+        blocks_arr = group["block"][:]
+        day_strs = group["day"].asstr()[:]
+        sents = group["sentence"].asstr()[:]
+        spikes_ds = group["spikes"]
+        n_total = len(days_arr)
+        order = [i for i in SHOWCASE if 0 <= i < n_total] + [i for i in range(n_total) if i not in SHOWCASE]
+        for i in order:
+            lo, hi = int(offsets[i]), int(offsets[i + 1])
+            n = hi - lo
+            d = int(days_arr[i])
+            block = int(blocks_arr[i])
+            recorded = date(*map(int, json.loads(day_strs[i]))).strftime("%Y.%m.%d")
+            x = spikes_ds[lo:hi]
+            tokens = norm_words(sents[i])
+            words = build_words(tokens, intervals[i], n)
+            pack.add(f"val-{i}", "speech", d, recorded, x, [segment(i, block, 0, n)], words)
+            if d in pack._silence_days:
+                continue
+            donors = sorted(leads.get(d, []), key=lambda s: -s["bins"])
+            if not donors and words[0]["start_bin"] >= 26:
+                donors = [segment(i, block, 0, words[0]["start_bin"] - 10)]
+            if not donors:
+                continue
+            remaining = 750 if donors[0]["bins"] >= 750 else 500
+            spans, pieces = [], []
+            for donor in donors:
+                count = min(remaining, donor["bins"])
+                if count < 1:
+                    break
+                j = donor["trial"]
+                d_lo = int(offsets[j])
+                pieces.append(spikes_ds[d_lo:d_lo + count])
+                spans.append(dict(donor, bins=count))
+                remaining -= count
+            if pieces:
+                pack.add(f"pause-{d}", "silence", d, recorded, np.concatenate(pieces), spans)
+        return
     for t in trials:
         i, d, n = t["trial_id"], t["day"], t["bins"]
         recorded, block = None, -1
@@ -211,7 +289,7 @@ def historical(pack, trials, resources, cache=None, alignments=None):
         words = [word(text, a // 20, b // 20) for text, (a, b) in
                  zip(t["ref"].split(), t["word_intervals_ms"], strict=True)]
         pack.add(f"val-{i}", "speech", d, recorded, x, [segment(i, block, 0, n)], words)
-        if any(c["kind"] == "silence" and c["day"] == d for c in pack.clips):
+        if d in pack._silence_days:
             continue
         donors = sorted(leads.get(d, []), key=lambda s: -s["bins"])
         if not donors:
@@ -291,18 +369,22 @@ def isolated(pack, listening_mat, attempted_mat):
 def export(args):
     if not args.val_only or getattr(args, "split", "val") != "val":
         raise ValueError("Only --val-only is supported")
+    all_val = bool(getattr(args, "all_val", False))
     signature, trials = corpus(args.resources)
     cache = args.cache or next((p / "t15_b2t25_cache.h5" for p in (args.data_root, args.data_root / "processed")
                                 if (p / "t15_b2t25_cache.h5").is_file()), None)
-    pack = Pack(signature)
+    pack = Pack(signature, limit=ALL_VAL_LIMIT if all_val else LIMIT)
     if cache:
-        default = args.resources.parent / ".inputs/t15_past33_gru_align.npz"
+        default_name = "t15_all45_gru_align.npz" if all_val else "t15_past33_gru_align.npz"
+        default = args.resources.parent / ".inputs" / default_name
         with h5py.File(cache, "r") as f:
-            historical(pack, trials, args.resources, f, args.alignments or (default if default.is_file() else None))
+            historical(pack, trials, args.resources, f,
+                       args.alignments or (default if default.is_file() else None),
+                       all_val=all_val)
     else:
         if args.alignments:
             raise ValueError("--alignments requires a validation cache")
-        historical(pack, trials, args.resources)
+        historical(pack, trials, args.resources, all_val=all_val)
     if bool(args.listening_mat) != bool(args.attempted_mat):
         raise ValueError("Pass both --listening-mat and --attempted-mat")
     folder = args.data_root / "raw/isolatedVerbalBehaviors"

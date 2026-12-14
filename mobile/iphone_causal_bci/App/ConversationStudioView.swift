@@ -166,7 +166,7 @@ private struct StudioSession: View {
             if editing {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline, spacing: 7) {
-                        Text("SIRLOIN")
+                        Text("Speech BCI")
                             .font(.title3.weight(.semibold))
                             .foregroundStyle(StudioInk.primary)
                         Text(playback.configuration.model == nil ? "T15 validation" : "T15 validation · \(playback.lookahead) lookahead")

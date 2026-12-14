@@ -69,9 +69,9 @@ def make_fig1_ane() -> None:
     # Panel A: Architectural Package Footprint (MB, Hardware-Independent; Base -> Small)
     labels_a = [
         "FETTUCCINE Base\n(offline, staged reload)",
-        "SIRLOIN Base W8\n(co-resident + 0 MB P2)",
+        "Causal-Whisper Base W8\n(co-resident + 0 MB P2)",
         "FETTUCCINE Small\n(offline, staged reload)",
-        "SIRLOIN Small W8\n(co-resident + 0 MB P2)",
+        "Causal-Whisper Small W8\n(co-resident + 0 MB P2)",
     ]
     vals_a = [157.0, b_mb, 555.0, s_mb]
     cols_a = [C_LIGHT, C_BLUE, C_LIGHT, C_BLUE]
@@ -93,10 +93,10 @@ def make_fig1_ane() -> None:
     labels_b = [
         "FETTUCCINE Base\n(iPh15 / A17, offline utt.)",
         "FETTUCCINE Small\n(iPh15 / A17, offline utt.)",
-        "SIRLOIN Base W8 Pass-2\n(iPh18 / A19, paced)",
-        "SIRLOIN Small W8 Pass-2\n(iPh18 / A19, paced)",
-        "SIRLOIN Base W8 Chunk\n(iPh18 / A19, paced)",
-        "SIRLOIN Small W8 Chunk\n(iPh18 / A19, paced)",
+        "Causal-Whisper Base W8 Pass-2\n(iPh18 / A19, paced)",
+        "Causal-Whisper Small W8 Pass-2\n(iPh18 / A19, paced)",
+        "Causal-Whisper Base W8 Chunk\n(iPh18 / A19, paced)",
+        "Causal-Whisper Small W8 Chunk\n(iPh18 / A19, paced)",
     ]
     vals_b = [
         93.0,

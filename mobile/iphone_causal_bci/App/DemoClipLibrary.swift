@@ -31,7 +31,7 @@ struct DemoClip: Decodable, Identifiable, Equatable {
     func validate(at offset: Int, available: Int) throws {
         let isolated = day == -1
         guard !id.isEmpty, offsetBins == offset, bins > 0, bins <= available,
-            isolated ? date == "2024.04.07" : (0...33).contains(day),
+            isolated ? date == "2024.04.07" : (0...44).contains(day),
             normalization == (isolated ? "past_block12" : "released_t15"),
             kind != .listening || isolated, words.isEmpty == (kind == .silence),
             !segments.isEmpty
@@ -70,8 +70,10 @@ struct DemoClipLibrary {
     let clips: [DemoClip]
     let valIndexSha256: String
     private let data: Data
+    private let clipIDs: Set<String>
 
     var hasPartner: Bool { clips.contains { $0.kind == .listening } }
+    var t15Speech: [DemoClip] { clips.filter { $0.kind == .speech && $0.day >= 0 } }
 
     func donor(day: Int) -> DemoClip? {
         clips.first { $0.kind == .silence && $0.day == day }
@@ -99,14 +101,25 @@ struct DemoClipLibrary {
                 (index.isolated?.statsBehavior == "attempted" && index.isolated?.statsBlocks == [12])
         else { throw BenchError("Expected a T15 validation-only conversation pack") }
         let payload = try Data(contentsOf: directory.appendingPathComponent(Self.binary), options: .mappedIfSafe)
-        guard payload.count < 15_000_000,
-            SHA256.hash(data: payload).map({ String(format: "%02x", $0) }).joined() == index.sha256
+        guard payload.count < 900_000_000 else {
+            throw BenchError("Conversation recording exceeds size limit")
+        }
+        var hasher = SHA256()
+        let chunk = 4 * 1024 * 1024
+        var cursor = payload.startIndex
+        while cursor < payload.endIndex {
+            let next = payload.index(cursor, offsetBy: min(chunk, payload.distance(from: cursor, to: payload.endIndex)))
+            hasher.update(data: payload[cursor..<next])
+            cursor = next
+        }
+        guard hasher.finalize().map({ String(format: "%02x", $0) }).joined() == index.sha256
         else { throw BenchError("Conversation recording checksum mismatch") }
         try self.init(clips: index.clips, data: payload, valIndexSha256: index.valIndexSha256)
     }
 
     private init(clips: [DemoClip], data: Data, valIndexSha256: String) throws {
-        guard !clips.isEmpty, Set(clips.map(\.id)).count == clips.count,
+        let ids = Set(clips.map(\.id))
+        guard !clips.isEmpty, ids.count == clips.count,
             clips.contains(where: { $0.kind == .speech && $0.day >= 0 })
         else { throw BenchError("Duplicate or missing T15 trials") }
         var offset = 0
@@ -117,6 +130,7 @@ struct DemoClipLibrary {
         guard offset * Self.frameBytes == data.count else { throw BenchError("Unexpected recording length") }
         self.clips = clips
         self.data = data
+        self.clipIDs = ids
         self.valIndexSha256 = valIndexSha256
     }
 
@@ -170,7 +184,7 @@ struct DemoClipLibrary {
 
     func read(_ clip: DemoClip, from start: Int, count: Int) throws -> Data {
         guard (1...16).contains(count), start >= 0, start <= clip.bins - count,
-            clips.contains(clip)
+            clipIDs.contains(clip.id)
         else { throw BenchError("Invalid frame request") }
         let first = (clip.offsetBins + start) * Self.frameBytes
         let bytes = data.subdata(in: first..<(first + count * Self.frameBytes))
