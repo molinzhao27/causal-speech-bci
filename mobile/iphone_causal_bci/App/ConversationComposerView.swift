@@ -410,11 +410,9 @@ struct ConversationComposerView: View {
                             .accessibilityLabel("Browse all \(timeline.library.t15Speech.count) validation trials")
 
                             Button {
-                                let pool = timeline.library.t15Speech
-                                let existing = Set(timeline.blocks.map(\.clip.id))
-                                let fresh = pool.filter { !existing.contains($0.id) }
-                                if let pick = (fresh.isEmpty ? pool : fresh).randomElement() {
-                                    _ = drop(["studio.add.\(pick.id)"], gap: insertBefore.flatMap(timeline.index) ?? timeline.blocks.count)
+                                if timeline.loadRandomConversation() {
+                                    insertBefore = nil
+                                    lastAdded = timeline.blocks.first?.id
                                 }
                             } label: {
                                 Image(systemName: "dice")
@@ -427,7 +425,7 @@ struct ConversationComposerView: View {
                                     .frame(minWidth: 44, minHeight: 44)
                                     .contentShape(Rectangle())
                             }
-                            .accessibilityLabel("Add random validation trial")
+                            .accessibilityLabel("Generate random conversation")
                         }
                     }
                 }

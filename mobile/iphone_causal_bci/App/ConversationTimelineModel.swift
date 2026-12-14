@@ -97,6 +97,70 @@ struct ConversationTimelineModel {
         return true
     }
 
+    @discardableResult
+    mutating func loadRandomConversation() -> Bool {
+        let allSpeech = library.t15Speech
+        guard !allSpeech.isEmpty else { return false }
+        let previous = Set(blocks.filter { $0.clip.kind == .speech }.map(\.clip.id))
+        let preferred = allSpeech.filter { (3...12).contains($0.words.count) && !previous.contains($0.id) }
+        let pool = (preferred.count >= 2 ? preferred : allSpeech).shuffled()
+        let first = pool[0]
+        let second = pool.count > 1 ? pool[1] : pool[0]
+        let listening = library.clips.filter { $0.kind == .listening }.shuffled()
+        func rest(for day: Int) -> DemoClip? {
+            library.donor(day: day) ?? library.clips.first { $0.kind == .silence }
+        }
+
+        var result = [ConversationBlock]()
+        let style = Int.random(in: 0..<3)
+        switch style {
+        case 0:
+            // Back-and-forth with partner listening turns and thinking pause.
+            result.append(.init(first))
+            if let p1 = listening.first { result.append(.init(p1)) }
+            if let r = rest(for: second.day) {
+                result.append(.init(r, bins: [75, 150].randomElement()!))
+            }
+            result.append(.init(second))
+            if listening.count >= 2 {
+                result.append(.init(listening[1]))
+            } else if let r = rest(for: second.day) {
+                result.append(.init(r, bins: 150))
+            }
+        case 1:
+            // Mid-sentence hesitation split + partner listening + second turn.
+            if first.words.count >= 4, let mid = rest(for: first.day) {
+                let cut = ConversationBlock(first).boundary(after: (first.words.count + 1) / 2)
+                if cut > 0 && cut < first.bins {
+                    result.append(.init(first, bins: cut))
+                    result.append(.init(mid, bins: 75))
+                    result.append(.init(first, from: cut))
+                } else {
+                    result.append(.init(first))
+                }
+            } else {
+                result.append(.init(first))
+            }
+            if let p1 = listening.first { result.append(.init(p1)) }
+            result.append(.init(second))
+            if let tail = rest(for: second.day) { result.append(.init(tail, bins: 150)) }
+        default:
+            // Quiet lead-in -> user turn -> partner listening -> thinking pause -> user reply.
+            if let lead = rest(for: first.day) {
+                result.append(.init(lead, bins: [150, 250].randomElement()!))
+            }
+            result.append(.init(first))
+            if let p1 = listening.first { result.append(.init(p1)) }
+            if let mid = rest(for: second.day) { result.append(.init(mid, bins: 75)) }
+            result.append(.init(second))
+        }
+
+        guard !result.isEmpty else { return false }
+        preset = nil
+        blocks = result
+        return true
+    }
+
     func index(_ id: UUID) -> Int? { blocks.firstIndex { $0.id == id } }
 
     mutating func clear() {
