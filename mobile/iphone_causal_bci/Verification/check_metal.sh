@@ -21,7 +21,8 @@ cleanup_sirloin_fixture() {
 trap cleanup_sirloin_fixture EXIT
 
 Verification/build.sh
-Verification/check_public_apis.sh "$cli" Verification/build/{ConversationComposerTests,ConversationMetalTests}
+Verification/check_public_apis.sh "$cli" Verification/build/{ConversationComposerTests,ConversationMetalTests,TurnRescoreTests}
+Verification/build/TurnRescoreTests --val-only
 if [[ ${2:-} == --studio ]]; then
   Verification/build/ConversationComposerTests --val-only Resources .inputs/CausalV2d
   # An unrelated process option must never install a second gate in Studio.

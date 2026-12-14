@@ -12,4 +12,4 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.bitexperiments.SirloinValidation
-        INFOPLIST_KEY_CFBundleDisplayName: SIRLOIN Validation
+        INFOPLIST_KEY_CFBundleDisplayName: Speech BCI Validation

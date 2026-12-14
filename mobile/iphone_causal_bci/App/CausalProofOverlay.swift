@@ -307,8 +307,20 @@ struct CausalProofOverlay: View {
             if !incoming {
                 HStack(spacing: 5) {
                     if live { Circle().fill(StudioInk.speech).frame(width: 5, height: 5) }
-                    Text(message.status(finished: finished, prediction: playback.prediction))
+                    let released = Text(message.status(finished: finished, prediction: playback.prediction))
                         .monospacedDigit()
+                    if let score = message.rescore {
+                        let badge = rescoreBadge(score)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 5) { released; badge }.fixedSize()
+                            VStack(alignment: .trailing, spacing: 4) { released; badge }
+                        }
+                    } else if message.turnOutcome == .unavailable {
+                        VStack(alignment: .trailing, spacing: 4) {
+                            released
+                            Text("LM unavailable · Kept live words")
+                        }
+                    } else { released }
                 }
                 .font(.caption2)
                 .foregroundStyle(StudioInk.subtle)
@@ -318,6 +330,18 @@ struct CausalProofOverlay: View {
         .padding(incoming ? .trailing : .leading, 32)
         .frame(maxWidth: .infinity, alignment: incoming ? .leading : .trailing)
         .accessibilityElement(children: .combine)
+    }
+
+    private func rescoreBadge(_ score: TurnRescoreResult) -> some View {
+        let ms = Int(score.totalMs.rounded())
+        let detail = score.changed ? "Language model revised the message" : "Language model kept the message"
+        return Text((score.changed ? "LM revised" : "LM") + " · +\(ms) ms")
+            .monospacedDigit()
+            .foregroundStyle(StudioInk.subtle)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(StudioInk.panel, in: Capsule())
+            .accessibilityLabel("\(detail). Turn-end scoring added \(ms) milliseconds.")
     }
 
     private func neuralDock(compact: Bool) -> some View {
@@ -478,10 +502,39 @@ struct ReplayResults: View {
                     LabeledContent("Released turns", value: "\(feed.releases)")
                     LabeledContent(playback.phase == .finished ? "Unreleased at end" : "Pending draft",
                                    value: feed.pending ? "Yes" : "No")
-                    LabeledContent("Displayed WER", value: errors(feed.liveEdits, feed.referenceCount))
+                    LabeledContent("Displayed WER", value: errors(feed.displayedEdits, feed.referenceCount))
                     LabeledContent("Released WER", value: errors(feed.deliveredEdits, feed.referenceCount))
                 } header: { Text("Attempted speech · demo sample") } footer: {
                     Text("Displayed WER includes the last visible words. Released WER only counts autonomous endpoints. Any words still unreleased at the end count as missed. To allow more time for an endpoint, append a recorded pause in Studio.")
+                }
+
+                if let pack = playback.configuration.turnPack,
+                   playback.configuration.useTurnRescore || feed.messages.contains(where: { $0.turnOutcome != nil }) {
+                    let scores = feed.messages.compactMap(\.rescore)
+                    Section {
+                        LabeledContent("Model", value: pack.subtitle)
+                        LabeledContent("Live WER before LM", value: errors(feed.liveEdits, feed.referenceCount))
+                        if feed.messages.contains(where: { $0.turnOutcome == .unavailable }) {
+                            Text("Scoring stopped. The app kept the live words and turned off the language model.")
+                        }
+                        LabeledContent("Turns revised", value: "\(scores.filter(\.changed).count) / \(scores.count)")
+                        if let last = scores.last {
+                            LabeledContent("Last beam search", value: milliseconds(last.nBestMs))
+                            LabeledContent("Silence scoring", value: milliseconds(last.ilmeMs))
+                            LabeledContent("Language model", value: milliseconds(last.lmMs))
+                            LabeledContent("Total added time", value: milliseconds(last.totalMs))
+                            DisclosureGroup("Last scored turn") {
+                                LabeledContent("Candidates", value: "\(last.candidateCount)")
+                                LabeledContent("Live", value: last.liveText)
+                                if last.liveText != last.whisperTop1 {
+                                    LabeledContent("Beam top choice", value: last.whisperTop1)
+                                }
+                                LabeledContent("Released", value: last.winningText)
+                            }
+                        }
+                    } header: { Text("Turn-End LM Rescore") } footer: {
+                        Text("Live WER uses the original stream, including any draft. Released WER includes revisions. The added time covers beam search, silence scoring and the language model.")
+                    }
                 }
 
                 Section {

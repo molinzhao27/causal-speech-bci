@@ -450,11 +450,11 @@ final class MetalSession: V2dKernelSession {
 
   private func flash(
     _ e: MetalDispatch, _ kv: MetalCache, _ layer: Int, _ args: [Int],
-    _ n: Int, _ length: Int, _ bankOffset: Int = 0
+    _ n: Int, _ length: Int, _ bankOffset: Int = 0, wide: Bool = false
   ) {
     let queries = n * m.nHeads
     let matrix =
-      m.dModel / m.nHeads == 64 && n <= 16 && args[9] >= 2 && args[9] <= 3
+      m.dModel / m.nHeads == 64 && (n <= 16 || wide && length <= 128) && args[9] >= 2 && args[9] <= 3
       && m.maxSourcePositions <= 4096 && args[3] % 32 == 0 && args[10] <= args[3]
     let splits =
       matrix
@@ -465,7 +465,7 @@ final class MetalSession: V2dKernelSession {
     e.bind(ancestry, 2, offset: bankOffset)
     e.bind(splits == 1 ? normalized : parts, 3)
     e.args(args, 4)
-    if matrix && kv.packed && n > 8 {
+    if matrix && kv.packed && n > 8 && n <= 16 {
       e.groups(m.nHeads, 1, splits, threads: 64)
     } else if matrix {
       e.groups(m.nHeads, (n + 7) / 8, splits)
@@ -496,14 +496,17 @@ final class MetalSession: V2dKernelSession {
   // the absolute encoder stream or the next token slot of the current search.
   private func stack(
     _ e: MetalDispatch, encoder: Bool, kv: MetalCache,
-    n: Int, position: Int, valid: Int, step: Int = 0, draftDepth: Int = 0, asVectors: Bool = false
+    n: Int, position: Int, valid: Int, step: Int = 0, draftDepth: Int = 0, asVectors: Bool = false,
+    turn: MetalTurnSearch? = nil, tree: MetalTurnSearch.Tree? = nil
   ) {
     let d = m.dModel
     let h = m.nHeads
     let cache = m.cacheSize
     let capacity = kv.capacity
-    kv.use(e, write: true)
-    if !encoder { (revisionKV ?? liveKV).use(e) }
+    if tree == nil && turn == nil { kv.use(e, write: true) }
+    let endpoint = turn ?? tree?.owner
+    let source = tree?.silence ?? revisionKV ?? liveKV
+    if !encoder { source.use(e) }
     let isStep = !encoder && step > 0
     let indirect = e.recording != nil
     let dynamic = Int(UInt32.max)
@@ -521,7 +524,7 @@ final class MetalSession: V2dKernelSession {
           stored = gpu.projectCache(e, name: name + "qkv", input: normalized, query: qkv,
                                     cache: kv, m: m, layer: layer, start: position, count: 16)
         }
-        if !stored { gpu.linear(e, name + "qkv", normalized, qkv, n, draftDepth: draftDepth, asVectors: asVectors) }
+        if !stored { gpu.linear(e, name + "qkv", normalized, qkv, n, draftDepth: draftDepth, asVectors: asVectors, turn: endpoint) }
       }
       let a = [
         d, h, kv.local(layer), capacity, kv.slots, indirect ? dynamic : position, n, encoder ? m.prefixSinkBins : 0,
@@ -529,49 +532,97 @@ final class MetalSession: V2dKernelSession {
       ]
       // For a short expansion, one threadgroup owns each (beam, head)
       // from the current K/V append through the reduction.
-      if !stored && (!isStep || (!indirect && position + valid > 64)) {
+      if tree == nil && turn == nil && !stored && (!isStep || (!indirect && position + valid > 64)) {
         e.setComputePipelineState(gpu.programs[kv.packed ? "appendKVPacked" : "appendKV"]!)
         e.bind(qkv, 0)
         e.bind(kv.buffer(layer), 1)
         e.args(a, 2)
         e.groups(((kv.packed ? 64 * h : d * 2) + 127) / 128, n, threads: 128)
       }
-      flash(e, kv, layer, a, n, indirect ? 64 : position + valid, bankOffset)
+      if let tree {
+        tree.attend(e, qkv: qkv, output: normalized, rows: n)
+      } else if let turn {
+        turn.attend(e, qkv: qkv, output: normalized, rows: n, layer: layer, prefill: !isStep)
+      } else {
+        flash(e, kv, layer, a, n, indirect ? 64 : position + valid, bankOffset)
+      }
       gpu.linear(e, name + "out", normalized, x, n, fusion: 1,
-                 next: (name + (encoder ? "ff_ln" : "cross_ln"), normalized), draftDepth: draftDepth, asVectors: asVectors)
+                 next: (name + (encoder ? "ff_ln" : "cross_ln"), normalized), draftDepth: draftDepth, asVectors: asVectors, turn: endpoint)
       if !encoder {
-        gpu.linear(e, name + "cross_q", normalized, qkv, n, draftDepth: draftDepth, asVectors: asVectors)
-        let cross = revisionKV ?? liveKV
-        if cross.page > 0 { e.recording?.markCross(layer: layer, rows: n) }
-        crossAttention(e, cross, layer: layer, rows: n)
+        gpu.linear(e, name + "cross_q", normalized, qkv, n, draftDepth: draftDepth, asVectors: asVectors, turn: endpoint)
+        if let tree {
+          let length = tree.visible
+          flash(e, source, layer, [d, h, source.local(layer), source.capacity, 1, 0, n,
+                m.prefixSinkBins, length, 3, length, cache, source.page], n, length, wide: true)
+        } else {
+          if source.page > 0 { e.recording?.markCross(layer: layer, rows: n) }
+          crossAttention(e, source, layer: layer, rows: n)
+        }
         gpu.linear(e, name + "cross_out", normalized, x, n, fusion: 1, next: (name + "ff_ln", normalized),
-                   draftDepth: draftDepth, asVectors: asVectors)
+                   draftDepth: draftDepth, asVectors: asVectors, turn: endpoint)
       }
       if compact, gpu.compactFFN(e, name, normalized, x, n) { continue }
-      gpu.linear(e, name + "fc1", normalized, ff, n, fusion: 2, draftDepth: draftDepth, asVectors: asVectors)
+      gpu.linear(e, name + "fc1", normalized, ff, n, fusion: 2, draftDepth: draftDepth, asVectors: asVectors, turn: endpoint)
       let next = (encoder ? "enc." : "dec.") + String(layer + 1) + ".self_ln"
       gpu.linear(e, name + "fc2", ff, x, n, fusion: 1,
-                 next: !compact && layer + 1 < layers ? (next, normalized) : nil, draftDepth: draftDepth, asVectors: asVectors)
+                 next: !compact && layer + 1 < layers ? (next, normalized) : nil, draftDepth: draftDepth, asVectors: asVectors, turn: endpoint)
     }
   }
 
   private func decode(_ e: MetalDispatch, n: Int, position: Int, step: Int, all: Bool = false,
-                      draftDepth: Int = 0, asVectors: Bool = false) {
+                      draftDepth: Int = 0, asVectors: Bool = false, turn: MetalTurnSearch? = nil) {
     let vocab = gpu.weights["vocab"]!
     let s = vocab.spec
     e.setComputePipelineState(gpu.programs["embed"]!)
     e.bind(vocab, 0)
-    e.bind(prompt, 1)
+    e.bind(turn?.prompt ?? prompt, 1)
     e.bind(positions, 2)
     e.bind(x, 3)
     e.args([s.cols, s.rows, s.stride, s.group, n, step == 0 ? (draftDepth > 0 ? 1 + draftDepth : 0) : 1,
             e.recording == nil ? position : Int(UInt32.max)], 4)
     e.groups((s.cols + 127) / 128, n)
     stack(e, encoder: false, kv: selfKV, n: n, position: position,
-          valid: step == 0 ? (n - 2 * draftDepth) : 1, step: step, draftDepth: draftDepth, asVectors: asVectors)
+          valid: step == 0 ? (n - 2 * draftDepth) : 1, step: step, draftDepth: draftDepth, asVectors: asVectors, turn: turn)
     let last = step == 0 && !all
     let normalizedRows = last ? (1 + 3 * draftDepth) : n
     gpu.norm(e, "dec.ln", x, normalized, normalizedRows, start: n - normalizedRows)
+  }
+
+  // The endpoint borrows projection scratch only between completed arrivals.
+  // Its independent self cache, ancestry and indirect commands all disappear
+  // with the optional scorer. Neither live KV bank is reordered or overwritten.
+  func turnSource() throws -> (cache: MetalCache, visible: Int, end: Int) {
+    guard !revisionOnly, revisionKV == nil, offset > m.prefixSinkBins, offset <= liveKV.capacity
+    else { throw BenchError("No complete live Metal source.") }
+    return (liveKV, offset, reservedEnd)
+  }
+
+  func turnResizeCross(_ e: MetalDispatch, layer: Int, rows: Int) {
+    crossAttention(e, liveKV, layer: layer, rows: rows)
+  }
+
+  func turnBeamStep(_ e: MetalDispatch, _ turn: MetalTurnSearch, step: Int, beam: Int) {
+    let prefix = meta.prefixTokens.count
+    decode(e, n: step == 0 ? prefix : beam, position: step == 0 ? 0 : prefix + step - 1,
+           step: step, turn: turn)
+    gpu.turnProjection(e, turn, input: normalized, output: turn.logits, rows: step == 0 ? 1 : beam)
+  }
+
+  func turnTeacher(_ e: MetalDispatch, _ turn: MetalTurnSearch, tree: MetalTurnSearch.Tree, rows: Int) {
+    tree.embed(e, positions: positions, output: x, rows: rows)
+    stack(e, encoder: false, kv: selfKV, n: rows, position: 0, valid: rows, tree: tree)
+    gpu.norm(e, "dec.ln", x, normalized, rows)
+    turn.projectTeacher(e, input: normalized, tree: tree)
+  }
+
+  var turnMask: MTLBuffer { allowed }
+  // Only the final decoder normalization is live during classification.
+  // Borrow the larger of the two already-resident projection planes.
+  var turnScratch: MTLBuffer { parts.length >= qkv.length ? parts : qkv }
+  var turnTreeCapacity: Int {
+    let splits = (MetalTurnSearch.silenceBins + m.prefixSinkBins + 31) / 32
+    let available = parts.length / (4 * m.nHeads * splits * 66)
+    return min(available, m.cacheSize, 128) / 16 * 16
   }
 
   private func project(_ e: MetalDispatch, rows: Int, args: [Int], start: Int = 0,

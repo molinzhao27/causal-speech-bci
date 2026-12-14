@@ -154,6 +154,32 @@ final class MetalCache {
     slots = width
   }
 
+  // The background is a short, immutable snapshot captured between GPU
+  // submissions. Copy only valid rows. The padding of a reused source page
+  // may still contain data from a previous recording.
+  func snapshot(_ m: V2dManifest, count: Int) throws -> MetalCache {
+    guard slots == 1, count > 0, count <= capacity else { throw BenchError("Invalid background KV") }
+    let copy = MetalCache(gpu, m, layers: layers, packed: packed, label: "Silence cross KV")
+    try copy.reserve(count)
+    for layer in 0..<layers {
+      for time in stride(from: 0, to: count, by: 32) {
+        let src = address(layer: layer, time: time)
+        let dst = copy.address(layer: layer, time: time)
+        let n = min(32, count - time)
+        if headTiles && n < 32 {
+          for head in 0..<(2 * heads) {
+            let at = offsets(head: head, time: time)
+            memcpy(dst + at.code, src + at.code, n * (wide ? 88 : 64))
+            memcpy(dst + at.scale, src + at.scale, n * scaleBytes)
+          }
+        } else {
+          memcpy(dst, src, n * rowBytes)
+        }
+      }
+    }
+    return copy
+  }
+
   // Each group of eight low bytes in Q11 has a 24-bit high plane.
   static func code(_ p: UnsafePointer<UInt8>, _ i: Int, wide: Bool) -> Int {
     if !wide { return Int(Int8(bitPattern: p[i])) }

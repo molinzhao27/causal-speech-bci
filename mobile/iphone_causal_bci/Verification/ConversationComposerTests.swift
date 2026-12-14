@@ -1,6 +1,6 @@
 // From mobile/iphone_causal_bci (same headless pattern as Verification/build.sh):
 // xcrun --sdk macosx swiftc -O -parse-as-library -target arm64-apple-macosx15.0 \
-//   App/{BenchmarkMetrics,RunConditions,CausalStreamingEngine,V2dBundle,V2dRuntime,V2dSearch,V2dBenchmark,DemoClipLibrary,ConversationTimelineModel,StudioModel,ConversationDecoder,ConversationTranscript}.swift \
+//   App/{BenchmarkMetrics,RunConditions,CausalStreamingEngine,V2dBundle,V2dRuntime,V2dSearch,V2dBenchmark,DemoClipLibrary,ConversationTimelineModel,StudioModel,ConversationDecoder,ConversationTranscript,TurnRescorer}.swift \
 //   Verification/{ConversationSeed,ConversationComposerTests}.swift -o /tmp/ConversationComposerTests
 // /tmp/ConversationComposerTests --val-only [Resources [TRAINED_V2D_DIRECTORY]]
 import CryptoKit
@@ -551,6 +551,47 @@ struct ConversationComposerTests {
         try check(transcript.headline(finished: true).label == "Released WER" &&
                   transcript.messages.last?.status(finished: true, prediction: held) == "Released · Quiet tail",
                   "an actual endpoint survives EOF")
+
+        cursor = ConversationFrameStream(t)
+        transcript = ConversationTranscript()
+        try send([])
+        try emit(["one"], 7)
+        try emit(["one", "too"], 9)
+        let bubble = transcript.messages.last?.id
+        let revised = TurnRescoreResult(liveText: "one too", whisperTop1: "one too", winningText: "one two",
+            candidateCount: 2, nBestMs: 10, ilmeMs: 2, lmMs: 7, totalMs: 20)
+        transcript.observe(try cursor.next()!, .init(score: 0, fired: false, awake: false,
+            words: ["one", "too"], endpoint: .quiet, turnOutcome: .scored(revised)), computeMs: 25)
+        try check(transcript.messages.last?.id == bubble && transcript.messages.last?.words == ["one", "two"] &&
+                  transcript.messages.last?.rescore == revised, "update one released bubble in place")
+        try check(transcript.correctWordLagsMs == [87, 305], "survivor keeps arrival, LM correction includes endpoint latency")
+        try check(transcript.liveEdits == 1 && transcript.deliveredEdits == 0 &&
+                  transcript.werAtLastRelease == 0, "separate live and revised edits")
+        try emit(["three"], 5, .eos)
+        try check(transcript.liveEdits == 1 && transcript.deliveredEdits == 0,
+                  "later release preserves the original live transcript")
+
+        cursor = ConversationFrameStream(t)
+        transcript = ConversationTranscript()
+        try send([])
+        try emit(["one", "too"], 8)
+        let draftID = transcript.messages.last?.id
+        transcript.observe(try cursor.next()!, .init(score: 0, fired: false, awake: false,
+            words: ["one", "too"], endpoint: .eos, turnOutcome: .unavailable), computeMs: 50)
+        try check(transcript.messages.last?.id == draftID && transcript.messages.last?.words == ["one", "too"] &&
+                  transcript.messages.last?.turnOutcome == .unavailable && transcript.messages.last?.rescore == nil &&
+                  transcript.releases == 1 && transcript.liveEdits == transcript.deliveredEdits,
+                  "LM failure preserves the live release without claiming a score")
+
+        for rolled in [false, true] {
+            cursor = ConversationFrameStream(t)
+            transcript = ConversationTranscript()
+            transcript.observe(try cursor.next()!, .init(score: 0, fired: false, awake: true,
+                words: ["one", "too"], rolled: rolled, turnOutcome: .scored(revised)))
+            try check(transcript.messages.last?.words == ["one", "too"] && transcript.messages.last?.rescore == nil,
+                      "draft and length-limit events cannot publish a revision")
+        }
+
         t.clear()
         t.insert(lib.donor(day: 2)!, pause: 75)
         t.insert(lib.clips[0])

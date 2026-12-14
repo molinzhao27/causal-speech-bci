@@ -1,0 +1,454 @@
+// Endpoint-only kernels, compiled with the same weight ABI as Sirloin.metal.
+// No extension of the live Beam layout. Only header words 0..2, 8..23 and
+// 24..27 are shared with embed, flash and the indirect execution range.
+struct TurnArgs {
+    uint vocab, eos, width, tiles, prefix, cache, budget;
+};
+struct TurnTile {
+    float peak, sum, allowedPeak, allowedSum, best;
+    uint token;
+};
+struct TurnRow {
+    float eos, rawEOS;
+    float lp[16], rawLP[16];
+    uint ids[16];
+};
+struct TurnLink {
+    float rank, rawEOS, rawLexical;
+    uint token, parent;
+};
+
+inline bool turnAllowed(uint token, constant TurnArgs &a, device const uchar *mask, bool first) {
+    // ProjectedDecoder filters suppress lists to IDs strictly less than EOS.
+    return token==a.eos || (token<a.eos && (mask[token] & (first ? 2 : 1)));
+}
+
+// Track two independent normalizers. The Python native beam ranks paths
+// after full softmax. ProjectedDecoder scores those same paths with a new
+// softmax over emittable lexical IDs plus EOS. Never subtract two near-equal
+// probabilities to remove WAIT or any other special token.
+kernel void turnStats(device const float *logits [[buffer(0)]], device const uchar *mask [[buffer(1)]],
+                      device TurnTile *tiles [[buffer(2)]], constant TurnArgs &a [[buffer(3)]],
+                      device const uint *control [[buffer(7)]], uint2 g [[threadgroup_position_in_grid]],
+                      uint lane [[thread_index_in_simdgroup]]) {
+    if (control[0]) return;
+    logits+=g.y*a.vocab;
+    bool first=control[2]==0;
+    uint base=g.x*128+lane;
+    float full=-INFINITY, allowed=-INFINITY, best=-INFINITY, values[4];
+    bool valid[4];
+    uint token=UINT_MAX;
+    for (ushort j=0;j<4;j++) {
+        uint id=base+32*j;
+        float v=id<a.vocab ? logits[id] : -INFINITY;
+        valid[j]=turnAllowed(id,a,mask,first);
+        values[j]=v;
+        full=max(full,v);
+        if (valid[j]) {
+            allowed=max(allowed,v);
+            if (id<a.eos && v>best) { best=v; token=id; }
+        }
+    }
+    full=simd_max(full);
+    allowed=simd_max(allowed);
+    float sum=0, allowedSum=0;
+    for (ushort j=0;j<4;j++) {
+        sum+=exp(values[j]-full);
+        if (valid[j]) allowedSum+=exp(values[j]-allowed);
+    }
+    sum=simd_sum(sum);
+    allowedSum=simd_sum(allowedSum);
+    float peak=simd_max(best);
+    token=simd_min(best==peak ? token : UINT_MAX);
+    if (!lane) tiles[g.y*a.tiles+g.x]=TurnTile{full,sum,allowed,allowedSum,peak,token};
+}
+
+inline float2 turnNormalizer(device const TurnTile *tiles, constant TurnArgs &a, uint lane, bool allowed) {
+    float peak=-INFINITY, sum=0;
+    for (uint i=lane;i<a.tiles;i+=32) peak=max(peak,allowed ? tiles[i].allowedPeak : tiles[i].peak);
+    peak=simd_max(peak);
+    for (uint i=lane;i<a.tiles;i+=32) {
+        float local=allowed ? tiles[i].allowedPeak : tiles[i].peak;
+        sum+=(allowed ? tiles[i].allowedSum : tiles[i].sum)*exp(local-peak);
+    }
+    return float2(peak,log(simd_sum(sum)));
+}
+
+// Exact top K. At most K-1 of the 128-token tiles need to be visited again.
+// A cursor within a winning tile advances by (decreasing logit, increasing ID).
+kernel void turnTop(device const float *logits [[buffer(0)]], device const uchar *mask [[buffer(1)]],
+                    device const TurnTile *tiles [[buffer(2)]], constant TurnArgs &a [[buffer(3)]],
+                    device TurnRow *rows [[buffer(4)]], device const uint *control [[buffer(7)]],
+                    uint row [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]]) {
+    if (control[0]) return;
+    tiles+=row*a.tiles;
+    logits+=row*a.vocab;
+    device TurnRow &out=rows[row];
+    float2 full=turnNormalizer(tiles,a,lane,false), valid=turnNormalizer(tiles,a,lane,true);
+    if (!lane) {
+        out.eos=(logits[a.eos]-full.x)-full.y;
+        out.rawEOS=(logits[a.eos]-valid.x)-valid.y;
+    }
+    threadgroup float peaks[512];
+    threadgroup uint tokens[512];
+    for (uint i=lane;i<a.tiles;i+=32) {
+        peaks[i]=tiles[i].best;
+        tokens[i]=tiles[i].token;
+    }
+    for (uint k=0;k<a.width;k++) {
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+        float local=-INFINITY;
+        uint at=UINT_MAX;
+        for (uint i=lane;i<a.tiles;i+=32) {
+            if (peaks[i]>local) { local=peaks[i]; at=i; }
+        }
+        float best=simd_max(local);
+        at=simd_min(local==best ? at : UINT_MAX);
+        uint id=at==UINT_MAX ? 0 : tokens[at];
+        if (!lane) {
+            out.lp[k]=(best-full.x)-full.y;
+            out.rawLP[k]=(best-valid.x)-valid.y;
+            out.ids[k]=id;
+        }
+        if (k+1==a.width || at==UINT_MAX) continue;
+        uint token=UINT_MAX;
+        local=-INFINITY;
+        for (ushort j=0;j<4;j++) {
+            uint i=at*128+lane+32*j;
+            if (i<a.eos && turnAllowed(i,a,mask,control[2]==0)) {
+                float v=logits[i];
+                if ((v<best || (v==best && i>id)) && v>local) { local=v; token=i; }
+            }
+        }
+        float next=simd_max(local);
+        token=simd_min(local==next ? token : UINT_MAX);
+        if (!lane) { peaks[at]=next; tokens[at]=token; }
+    }
+}
+
+// Each lane supplies one sorted parent list. A SIMD merge yields the global
+// lexical beam and a separate descending list of the best K finished ranks.
+// Save links instead of copying paths or KV. The CPU traces back only the
+// finished winners, once, after the entire search has completed.
+kernel void turnAdvance(device const TurnRow *rows [[buffer(0)]], device uint *slots [[buffer(1)]],
+                        device TurnLink *history [[buffer(2)]], constant TurnArgs &a [[buffer(3)]],
+                        device float *scores [[buffer(4)]], device uint *control [[buffer(7)]],
+                        uint lane [[thread_index_in_simdgroup]]) {
+    if (control[0]) return;
+    uint step=control[2], live=control[1], position=a.prefix+step;
+    float penalty=as_type<float>(control[32+step]);
+    float bound=as_type<float>(control[32+a.budget-1]);
+    float acc=lane<live ? scores[lane] : -INFINITY;
+    float terminal=lane<live ? (acc+rows[lane].eos)/penalty : -INFINITY;
+    if (simd_any(lane<live && !isfinite(terminal))) {
+        if (!lane) { control[0]=2; control[25]=0; }
+        return;
+    }
+    float current=simd_shuffle(terminal,ushort(lane&15));
+    float cut=lane<16 ? scores[16+lane] : current;
+    for (ushort size=2;size<=32;size*=2) {
+        for (ushort distance=size/2;distance;distance/=2) {
+            float other=simd_shuffle_xor(cut,distance);
+            cut=((lane&size)==0)==((lane&distance)==0) ? max(cut,other) : min(cut,other);
+        }
+    }
+    float kth=simd_shuffle(cut,ushort(a.width-1));
+    uint cursor=0, parent=0, token=0;
+    float next=-INFINITY, raw=0;
+    for (uint k=0;k<a.width;k++) {
+        float total=lane<live ? acc+rows[lane].lp[cursor] : -INFINITY;
+        float best=simd_max(total);
+        uint chosen=simd_min(total==best ? lane : UINT_MAX);
+        uint index=simd_shuffle(cursor,ushort(chosen));
+        if (lane==k) {
+            next=best;
+            parent=chosen;
+            token=rows[chosen].ids[index];
+            raw=rows[chosen].rawLP[index];
+        }
+        cursor+=lane==chosen;
+    }
+    float leader=simd_shuffle(next,0);
+    if (lane<a.width) {
+        history[step*a.width+lane]=TurnLink{terminal,lane<live ? rows[lane].rawEOS : 0.f,raw,token,parent};
+        scores[lane]=next;
+        scores[16+lane]=cut;
+        control[8+lane]=token;
+        uint from=((step&1)*a.width+parent)*a.cache;
+        uint to=(((step+1)&1)*a.width+lane)*a.cache;
+        for (uint i=0;i<position;i++) slots[to+i]=slots[from+i];
+        slots[to+position]=lane;
+    }
+    // A child can only lose log probability. Even the maximum length penalty
+    // cannot improve the Kth rank beyond this bound.
+    if (!lane) {
+        control[1]=a.width;
+        control[2]=step+1;
+        if (step+1==a.budget || leader/bound<=kth) {
+            control[0]=1;
+            control[25]=0;
+        }
+    }
+}
+
+struct TurnNode { uint token, position; };
+kernel void turnEmbed(device const uchar *w [[buffer(0)]], device const TurnNode *nodes [[buffer(1)]],
+                      device const half *positions [[buffer(2)]], device float *x [[buffer(3)]],
+                      constant Linear &a [[buffer(4)]], uint2 t [[thread_position_in_grid]]) {
+    uint j=t.x*4;
+    if (j>=a.cols) return;
+    TurnNode node=nodes[t.y];
+    float4 value=unpack4(w,a,node.token,j);
+    *(device float4 *)(x+t.y*a.cols+j)=value+float4(*(device const half4 *)(positions+node.position*a.cols+j));
+}
+
+// Causal self attention on a compact prefix tree. Row p can read only the
+// explicitly listed ancestors of p (including itself), never a sibling.
+// No decoder KV write or autoregressive CPU/GPU round trip is necessary.
+kernel void turnTreeAttention(device const float *qkv [[buffer(0)]], device const TurnNode *nodes [[buffer(1)]],
+                              device const uint *ancestors [[buffer(2)]], device float *out [[buffer(3)]],
+                              constant uint2 &a [[buffer(4)]], uint2 g [[threadgroup_position_in_grid]],
+                              uint lane [[thread_index_in_simdgroup]]) {
+    uint d=a.x, col=g.x*64+lane*2;
+    uint position=nodes[g.y].position;
+    float2 q=*(device const float2 *)(qkv+g.y*3*d+col)*0.125f;
+    float2 value=0;
+    float peak=-INFINITY, sum=0;
+    for (uint t=0;t<=position;t++) {
+        uint row=ancestors[g.y*a.y+t];
+        device const float *base=qkv+(row*3+1)*d+col;
+        float score=simd_sum(dot(q,*(device const float2 *)base));
+        float next=max(score,peak);
+        float prev=fast::exp(peak-next), weight=fast::exp(score-next);
+        sum=sum*prev+weight;
+        value=value*prev+weight*(*(device const float2 *)(base+d));
+        peak=next;
+    }
+    *(device float2 *)(out+g.y*d+col)=value/sum;
+}
+
+// Project a tile and reduce it before it leaves threadgroup memory. Only
+// the target logits and (peak, sum) pairs cross the device-memory boundary.
+// Each row has at most 16 outgoing edges. One lane owns each target and
+// gathers its score directly from the SIMD group that contains its token.
+struct TeacherArgs { Linear matrix; uint eos, prefix, tiles, trace; };
+
+kernel void turnTeacherProject(device const uchar *w [[buffer(0)]], device const float *x [[buffer(1)]],
+                               device const uchar *mask [[buffer(2)]], device float2 *tiles [[buffer(3)]],
+                               device const uint *targets [[buffer(4)]], device float *selected [[buffer(5)]],
+                               constant TeacherArgs &p [[buffer(6)]], device float *trace [[buffer(8)]],
+                               uint tid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],
+                               uint lane [[thread_index_in_simdgroup]], uint2 g [[threadgroup_position_in_grid]],
+                               uint2 size [[threads_per_threadgroup]]) {
+    constant Linear &a=p.matrix;
+    uint base=g.x*32, row=(g.y*(size.x/32)+sg)*16;
+    threadgroup half weight[32*32];
+    threadgroup float output[64*32];
+    simdgroup_float8x8 c[8];
+    for (ushort i=0;i<8;i++) c[i]=make_filled_simdgroup_matrix<float,8,8>(0);
+    device const half2 *scales=params(w,a);
+    for (uint k=0;k<a.cols;k+=32) {
+        for (uint t=tid;t<128;t+=size.x) {
+            uint r=base+t/4;
+            half2 scale=bits==8 ? scales[r] : (bits<8 ? scales[(r*a.cols+k)/32] : half2(0));
+            unpack8(w+r*(a.cols/8*bits),k+t%4*8,scale,weight+t*8);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (row<a.count) {
+            #pragma clang loop unroll(full)
+            for (ushort j=0;j<32;j+=8) {
+                simdgroup_float8x8 x0,x1;
+                simdgroup_load(x0,x+row*a.cols+k+j,a.cols);
+                simdgroup_load(x1,x+(row+8)*a.cols+k+j,a.cols);
+                for (ushort i=0;i<4;i++) {
+                    simdgroup_half8x8 v;
+                    simdgroup_load(v,weight+i*256+j,32,ulong2(0),true);
+                    simdgroup_multiply_accumulate(c[i],x0,v,c[i]);
+                    simdgroup_multiply_accumulate(c[i+4],x1,v,c[i+4]);
+                }
+            }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    if (row>=a.count) return;
+    threadgroup float *block=output+sg*512;
+    for (ushort i=0;i<8;i++) simdgroup_store(c[i],block+(i/4)*256+(i%4)*8,32);
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    uint id=base+lane;
+    float bias=readBias(w,a,id);
+    uchar flags=id==p.eos ? 3 : mask[id];
+    for (ushort i=0;i<16 && row+i<a.count;i++) {
+        uint r=row+i;
+        float value=block[i*32+lane]+bias;
+        if (p.trace) trace[r*a.rows+id]=value;
+        uint pair=targets[r*16+(lane&15)];
+        float chosen=simd_shuffle(value,ushort(pair&31));
+        if (lane<16 && (pair>>16) && (pair&0xffe0)==base) selected[(pair>>16)-1]=chosen;
+        bool allowed=flags & (r+1==p.prefix ? 2 : 1);
+        float peak=simd_max(allowed ? value : -INFINITY);
+        float sum=simd_sum(allowed ? exp(value-peak) : 0.f);
+        if (!lane) tiles[r*p.tiles+g.x]=float2(peak,sum);
+    }
+}
+
+kernel void turnGather(device const float2 *tiles [[buffer(0)]], device const uint *parents [[buffer(1)]],
+                       constant uint &count [[buffer(2)]], device float *lp [[buffer(3)]],
+                       uint edge [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]]) {
+    tiles+=parents[edge]*count;
+    float peak=-INFINITY, sum=0;
+    for (uint i=lane;i<count;i+=32) peak=max(peak,tiles[i].x);
+    peak=simd_max(peak);
+    for (uint i=lane;i<count;i+=32) sum+=tiles[i].y*exp(tiles[i].x-peak);
+    sum=simd_sum(sum);
+    if (!lane) lp[edge]=(lp[edge]-peak)-log(sum);
+}
+
+// Endpoint self attention. Keep the short history in FP32 to match the
+// unquantized teacher. Prompt keys are already in qkv, and each next
+// query owns its new K/V slot. A sibling never reads a concurrent write.
+struct TurnSelf {
+    uint d, layer, beam, stride, prefix, prefill;
+};
+kernel void turnBeamAttention(device const float *qkv [[buffer(0)]], device float *kv [[buffer(1)]],
+                              device const uint *ancestry [[buffer(2)]], device float *out [[buffer(3)]],
+                              constant TurnSelf &a [[buffer(4)]], device const uint *control [[buffer(7)]],
+                              uint2 g [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]]) {
+    if (control[0]) return;
+    uint d=a.d, col=g.x*64+lane*2, step=control[2];
+    uint position=a.prefill ? g.y : a.prefix+step-1;
+    uint slot=a.prefill ? 0 : g.y;
+    device const float *current=qkv+(g.y*3+1)*d+col;
+    float2 q=*(device const float2 *)(current-d)*0.125f;
+    kv+=2*d*(a.layer*a.stride*a.beam)+col;
+    device float *dst=kv+2*d*(position*a.beam+slot);
+    *(device float2 *)dst=*(device const float2 *)current;
+    *(device float2 *)(dst+d)=*(device const float2 *)(current+d);
+    ancestry+=((step&1)*a.beam+slot)*a.stride;
+    float peak=-INFINITY, sum=0;
+    float2 value=0;
+    for (uint t=0;t<=position;t++) {
+        device const float *base=current;
+        if (t<position) {
+            base=a.prefill ? qkv+(t*3+1)*d+col : kv+2*d*(t*a.beam+ancestry[t]);
+        }
+        float score=simd_sum(dot(q,*(device const float2 *)base));
+        float next=max(score,peak);
+        float prev=fast::exp(peak-next), weight=fast::exp(score-next);
+        sum=sum*prev+weight;
+        value=value*prev+weight*(*(device const float2 *)(base+d));
+        peak=next;
+    }
+    *(device float2 *)(out+g.y*d+col)=value/sum;
+}
+
+
+// One SIMD group owns eight paths. Two groups can share the same W8
+// weights for a 16-row tile. Tune the width and panel count independently
+// of split-K, preserving the accumulation order of the original decoder.
+template <ushort turnGroups>
+inline void turnBarrier() {
+    if (turnGroups==1) simdgroup_barrier(mem_flags::mem_threadgroup);
+    else threadgroup_barrier(mem_flags::mem_threadgroup);
+}
+
+template <ushort turnGroups, ushort turnColumns, ushort turnPanels>
+kernel void turnGemm(device const uchar *w [[buffer(0)]], device const float *x [[buffer(1)]],
+                     device float *out [[buffer(2)]], constant Linear &a [[buffer(3)]],
+                     device const uint *control [[buffer(7)]], uint lane [[thread_index_in_simdgroup]],
+                     uint sg [[simdgroup_index_in_threadgroup]], uint3 g [[threadgroup_position_in_grid]],
+                     uint3 grid [[threadgroups_per_grid]]) {
+    if (control[0]) return;
+    uint width=turnColumns*8, base=g.x*width, row=(g.y*turnGroups+sg)*8;
+    uint r=lane/4, inner=lane%4*8;
+    threadgroup half weights[turnPanels*turnColumns*256];
+    half2 scales[2];
+    simdgroup_float8x8 product[2];
+    for (ushort i=0;i<turnColumns;i++) {
+        scales[i]=params(w,a)[base+8*i+r];
+        product[i]=make_filled_simdgroup_matrix<float,8,8>(0);
+    }
+    for (uint k=32*g.z;k<a.cols;k+=turnPanels*32*grid.z) {
+        #pragma clang loop unroll(full)
+        for (ushort i=0;i<turnColumns;i++) {
+            device const uchar *src=w+(base+8*i+r)*a.cols;
+            #pragma clang loop unroll(full)
+            for (ushort j=0;j<turnPanels/turnGroups;j++) {
+                uint panel=j*turnGroups+sg;
+                uint dst=(panel*turnColumns+i)*256+r*32+inner;
+                unpack8(src,k+panel*32*grid.z+inner,scales[i],weights+dst);
+            }
+        }
+        turnBarrier<turnGroups>();
+        // The activation plane is 16-row aligned, including a final
+        // partial teacher tile. Every group must reach both barriers.
+        if (row<a.count) {
+            #pragma clang loop unroll(full)
+            for (ushort j=0;j<turnPanels*4;j++) {
+                simdgroup_float8x8 lhs;
+                simdgroup_load(lhs,x+row*a.cols+k+(j/4)*32*grid.z+j%4*8,a.cols);
+                for (ushort i=0;i<turnColumns;i++) {
+                    simdgroup_half8x8 rhs;
+                    simdgroup_load(rhs,weights+(j/4*turnColumns+i)*256+j%4*8,32,ulong2(0),true);
+                    simdgroup_multiply_accumulate(product[i],lhs,rhs,product[i]);
+                }
+            }
+        }
+        turnBarrier<turnGroups>();
+    }
+    if (row>=a.count) return;
+    threadgroup float staged[turnGroups*turnColumns*64];
+    threadgroup float *tile=staged+sg*turnColumns*64;
+    for (ushort i=0;i<turnColumns;i++) simdgroup_store(product[i],tile+8*i,width);
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    uint col=base+lane%width;
+    float bias=g.z ? 0.f : readBias(w,a,col);
+    for (uint i=lane/width;i<8 && row+i<a.count;i+=32/width)
+        finish(out,tile[i*width+lane%width]+bias,(g.z*a.count+row+i)*a.rows+col,grid.z==1 ? a.fusion : 0);
+}
+
+// Fix scratch sizes at compile time. Each kernel only reserves the
+// threadgroup memory needed for its own matrix geometry.
+#define TURN_GEMM(name, groups, columns, panels) \
+    template [[host_name(name)]] kernel void turnGemm<groups, columns, panels>( \
+        device const uchar *, device const float *, device float *, constant Linear &, \
+        device const uint *, uint, uint, uint3, uint3);
+TURN_GEMM("turnGemm8", 1, 1, 4)
+TURN_GEMM("turnGemm16", 2, 1, 4)
+TURN_GEMM("turnGemm16Wide", 2, 2, 4)
+TURN_GEMM("turnGemmTeacher", 2, 1, 2)
+TURN_GEMM("turnGemmTeacherWide", 2, 2, 2)
+#undef TURN_GEMM
+
+
+// Endpoint-only 768-channel residuals. Six float4 fragments per SIMD lane
+// suffice for the whole row. Specializing the two common stripe counts
+// keeps those fragments in registers without changing the reduction order.
+constant ushort turnStripes [[function_constant(10)]];
+kernel void turnResidualNorm(device const float4 *partial [[buffer(0)]],
+                             device float4 *residual [[buffer(1)]], device const half4 *ab [[buffer(2)]],
+                             device float4 *output [[buffer(3)]], constant uint4 &a [[buffer(4)]],
+                             device const uint *control [[buffer(7)]], uint row [[threadgroup_position_in_grid]],
+                             uint lane [[thread_index_in_simdgroup]]) {
+    if (control[0]) return;
+    uint stride=192*a.y, off=row*192+lane;
+    float4 values[6], sum=0;
+    #pragma clang loop unroll(full)
+    for (ushort j=0;j<6;++j) {
+        uint k=off+j*32;
+        float4 f=partial[k];
+        for (ushort i=1;i<turnStripes;++i) f+=partial[k+i*stride];
+        f+=residual[k];
+        residual[k]=f;
+        values[j]=f;
+        sum+=f;
+    }
+    float mean=simd_sum(dot(sum,float4(1)))/768.f;
+    float sq=0;
+    for (ushort j=0;j<6;++j) {
+        values[j]-=mean;
+        sq+=dot(values[j],values[j]);
+    }
+    float inv=rsqrt(simd_sum(sq)/768.f+1.e-5f);
+    for (ushort j=0;j<6;++j)
+        output[off+j*32]=values[j]*inv*float4(ab[lane+j*32])+float4(ab[lane+192+j*32]);
+}

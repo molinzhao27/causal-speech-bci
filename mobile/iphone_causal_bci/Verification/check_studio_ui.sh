@@ -43,7 +43,9 @@ schemes:
       config: Release
       targets: [StudioUITests]
 YAML
-xcodegen generate --spec "$build/StudioUI.yml" --project-root "$build" --project "$build"
+lm=""
+if [[ -f Kernels/Qwen35MetalEngine.swift ]]; then lm=QWEN35_METAL; fi
+TURN_LM_FEATURE="$lm" xcodegen generate --spec "$build/StudioUI.yml" --project-root "$build" --project "$build"
 sim=$(xcrun simctl create "Speech BCI Verification $(uuidgen)" \
   "${STUDIO_SIM_TYPE:-com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max}" \
   "${STUDIO_SIM_RUNTIME:-com.apple.CoreSimulator.SimRuntime.iOS-26-4}")
