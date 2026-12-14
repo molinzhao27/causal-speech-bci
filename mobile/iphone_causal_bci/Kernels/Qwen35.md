@@ -14,7 +14,7 @@ let scores = try engine.score(candidates: ["i can", "i can't"], format: .spokenP
 
 Scores are sums of natural log probabilities in input order. Duplicates stay in the output. Calls on an instance serialize access to its scratch buffers. A denied submission throws `MetalBackgroundError`. Discard this turn's incomplete scores and retry in the foreground. Other command errors propagate. The engine bounds a call to 64 candidates, 4,096 UTF-8 bytes per candidate, 256 predicted positions per sequence including prompt tokens after BOS, and 4,096 evaluated nodes.
 
-The tokenizer uses NFC, the snapshot's Unicode splitting expression, byte IDs, added tokens and ranked pair merges. The special start ID is 248044 (EOS because the base tokenizer has no BOS). Encode the prefix, body and suffix separately. The score excludes the prefix and includes the suffix. There is no additional EOS score.
+The tokenizer uses NFC, the snapshot's Unicode splitting expression, byte IDs, added tokens and ranked pair merges. Normalized lowercase ASCII words with single spaces, hyphens and apostrophes use a byte scanner for the same split rules. The special start ID is 248044 (EOS because the base tokenizer has no BOS). Encode the prefix, body and suffix separately. The score excludes the prefix and includes the suffix. There is no additional EOS score.
 
 | Format | Prefix | Body | Suffix |
 |---|---|---|---|
@@ -41,7 +41,11 @@ The second identity lets one SIMD group walk the parent chain with a query and a
 
 The exporter packs 8 outputs × 32 input channels in SIMD operand order. W4 and W6 have FP16 affine scales and offsets with data-free least-squares refinement. W8 has signed codes and an FP16 symmetric scale. The equal group length makes these 5, 7 and 8.5 bits per matrix element including metadata. FP16 is also available for a control. The engine qualifies the GPU's 32-lane matrix layout at load. SHA-256 covers the complete padded weight file and the tokenizer. The loader checks shapes, offsets and all expected tensors before giving the GPU pointers. It can split a single tied vocabulary across page-aligned buffers.
 
-The matrix kernels dequantize directly into Metal 3 SIMD-group matrix operands and accumulate in FP32. Gate/up pairs feed a fused SwiGLU. The tied output projection retains a maximum and exponential sum per 32 vocabulary entries, plus selected logits for outgoing edges. A second reduction combines the tile statistics and writes target log probabilities. Scratch space for the reduction is 62,080 bytes per scored row, versus 993,280 bytes for a full FP32 vocabulary. The app submits one serial compute encoder and waits at the end of the turn.
+The matrix kernels dequantize directly into Metal 3 SIMD-group matrix operands and accumulate in FP32. RMS normalization, attention and the fused gate/up SwiGLU write activations in the lane order of the next matrix multiply. The attention output and MLP down projections partition the input channels across eight groups for 0.8B and four for 2B. The next RMS normalization reduces these partial sums into the residual stream. A fixed partition per model keeps the order of floating-point additions independent of the number of candidates.
+
+The tied output projection retains a maximum and exponential sum per 16 vocabulary entries, plus selected logits for outgoing edges. A second reduction combines the tile statistics and writes target log probabilities. Scratch space for the reduction is 124,160 bytes per scored row, versus 993,280 bytes for a full FP32 vocabulary. The app submits one serial compute encoder and waits at the end of the turn.
+
+The reusable buffer capacity is the larger of the node count and target edge count, rounded up to 64. At capacity 64 the engine requests 10.21 MiB of scratch for 0.8B and 10.59 MiB for 2B. At capacity 128 these grow to 20.43 and 21.18 MiB. These are sums of requested Metal buffer lengths. They exclude weights, tokenizer, pipeline objects, allocator overhead and verification-only buffers.
 
 ## Reproduction
 
@@ -69,7 +73,7 @@ run_qwen() {
 run_qwen q35-unit "$PY" -m pytest -q tests/test_qwen35_metal.py
 ```
 
-W8 is the default because it met both validation thresholds. Choose the first line below for 0.8B and the second for 2B. To reproduce the secondary arms, use `sentPeriod` and Beam-16 for 0.8B or `sentPeriod` and Beam-8 for 2B.
+W8 is the exporter default for its low log-probability error. For the smaller 2B pack use `--bits 4 --embedding-bits 8`. Choose the first line below for 0.8B and the second for 2B. To reproduce the secondary arms, use `sentPeriod` and Beam-16 for 0.8B or `sentPeriod` and Beam-8 for 2B.
 
 ```bash
 MODEL=Qwen/Qwen3.5-0.8B-Base BITS=8 FMT=spokenPrompt BEAM=8
@@ -97,4 +101,6 @@ run_qwen q35-report "$PY" "$V/qwen35_metrics.py" --val-only --data "$DATA" \
 
 Omit `--run` for the BF16 reference. The Swift harness accepts `--flat` to disable prefix sharing and `--unfused` to reduce separate 16,384-token vocabulary shards. Pass the resulting file as `--compare` to the metrics tool. A short `--limit N` run samples evenly spaced trials and reports timings and probability error only.
 
-Each timing includes formatting, tokenization, trie construction, CPU encoding, Metal execution, completion and score gathering. Model loading, five warmup turns, JSON I/O and CPU ILME/MBR are excluded. The metrics tool combines duplicate normalized texts by acoustic log-sum-exp and takes background scores from the strongest acoustic path. It searches the original 343 MAP and 1,029 MBR settings in order, training on A and scoring B, then reversing roles. Only the first minimum wins a tie. The same parity grid applies to each precision. Choosing a precision after reviewing validation WER is exploratory model selection.
+Each timing includes formatting, tokenization, trie construction, CPU encoding, Metal execution, completion and score gathering. Model loading, five warmup turns, JSON I/O and CPU ILME/MBR are excluded. Compare `probabilitySHA256` across runs to check the complete ordered sequence of token and sentence probabilities independently of the timings.
+
+The metrics tool combines duplicate normalized texts by acoustic log-sum-exp and takes background scores from the strongest acoustic path. It searches the original 343 MAP and 1,029 MBR settings in order, training on A and scoring B, then reversing roles. Only the first minimum wins a tie. The same parity grid applies to each precision. The additional `frozen_bf16` result selects the settings on the BF16 training fold and uses those settings on the Metal evaluation fold. Choosing a precision after reviewing validation WER is exploratory model selection.

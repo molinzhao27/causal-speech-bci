@@ -66,6 +66,10 @@ struct Qwen35RescoreTests {
 
   static func tokenCheck(_ tokenizer: Qwen35Tokenizer, _ data: Corpus) throws {
     let texts = data.texts + data.extra
+    // Short exhaustive strings hit optional leading punctuation, standalone
+    // pronouns, whitespace fallback and contractions at word boundaries.
+    let alphabet = ["a", "i", "'", "-", " ", "e", "l", "m", "s"]
+    let pairs = alphabet.flatMap { a in alphabet.map { a + $0 } }
     for format in Qwen35Format.allCases {
       guard let expected = data.ids[format.rawValue], expected.count == texts.count else {
         throw Qwen35Error("Missing tokenizer references")
@@ -73,6 +77,14 @@ struct Qwen35RescoreTests {
       for (i, text) in texts.enumerated() {
         let got = tokenizer.sequence(text, format: format)
         try require(got.ids == expected[i], "Tokenizer mismatch at \(i) \(format) \(got.ids) vs \(expected[i])")
+      }
+      for first in pairs {
+        for second in pairs {
+          let text = first + second
+          let ascii = tokenizer.sequence(text, format: format)
+          let unicode = tokenizer.unicodeSequence(text, format: format)
+          try require(ascii == unicode, "ASCII and Unicode tokenizers disagree for \(text)")
+        }
       }
       print("\(format.rawValue) matched \(data.texts.count) N-best strings and \(data.extra.count) controls")
     }

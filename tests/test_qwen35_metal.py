@@ -14,7 +14,7 @@ import torch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "mobile/iphone_causal_bci/Verification")]
 from export_qwen35_metal import LAYERS, MODELS, Writer, pack_matrix, quantize, validate_config
-from qwen35_metrics import cross_validate, grid, group, picks, risks, validate_scores
+from qwen35_metrics import cross_validate, grid, group, picks, probability_hash, risks, validate_scores
 from qwen35_parity import unpack
 from qwen35_reference import pinned, sentence, tokenize, validation
 
@@ -153,6 +153,44 @@ def test_cv_selects_on_opposite_fold_and_breaks_ties_in_order():
     assert result["edits"] == 17
     assert result["folds"]["tune_A_eval_B"]["beta"] == -1
     assert result["folds"]["tune_B_eval_A"]["beta"] == .5
+
+
+def test_frozen_bf16_settings_preserve_fold_isolation():
+    settings = grid(False)[:2]
+    bf16 = np.array([[0, 1], [2, 0]])
+    metal = np.array([[3, 0], [0, 4]])
+    folds = np.array(["A", "B"])
+    assert cross_validate(metal, folds, settings)["edits"] == 7
+    frozen = cross_validate(metal, folds, settings, selection=bf16)
+    assert frozen["edits"] == 0
+    assert frozen["folds"]["tune_A_eval_B"]["beta"] == -1
+    assert frozen["folds"]["tune_B_eval_A"]["beta"] == 0
+    with pytest.raises(ValueError, match="fold"):
+        cross_validate(metal, np.array(["A", "A"]), settings)
+    with pytest.raises(ValueError, match="inconsistent"):
+        cross_validate(metal, folds, settings, selection=bf16[:1])
+
+
+def test_raw_empty_is_a_sentinel_and_other_scores_must_be_finite():
+    ref = dict(model="model", format="rawLower", scores=[-50, -2], tokens=[[], [-2.]])
+    trial = dict(trial=0, indices=[0, 1], scores=[-50, -2], tokens=[[], [-2.]])
+    run = dict(model="model", format="rawLower", beam=8, rows=[trial])
+    fixture = [{"b8": [{"text": ""}, {"text": "b"}]}]
+    result = validate_scores(run, ref, {"": 0, "b": 1}, fixture, 8)
+    assert result["sentence"]["n"] == 2 and result["token"]["n"] == 1
+    for tokens in [[[], [float("nan")]], [[], []]]:
+        trial["tokens"] = tokens
+        with pytest.raises(ValueError):
+            validate_scores(run, ref, {"": 0, "b": 1}, fixture, 8)
+
+
+def test_probability_hash_covers_token_order_and_ignores_latency():
+    trial = dict(trial=0, indices=[3], scores=[-3.], tokens=[[-1., -2.]], ms=5)
+    digest = probability_hash([trial])
+    assert probability_hash([{**trial, "ms": 18}]) == digest
+    assert probability_hash([{**trial, "tokens": [[-2., -1.]]}]) != digest
+    assert probability_hash([{**trial, "indices": [7]}]) != digest
+    assert probability_hash([{**trial, "scores": [-3.00000000001]}]) != digest
 
 
 def test_unverified_input_and_incomplete_or_reordered_scores_rejected(tmp_path):

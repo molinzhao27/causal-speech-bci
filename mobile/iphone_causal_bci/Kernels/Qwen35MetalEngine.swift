@@ -213,8 +213,10 @@ private struct QwenScratch {
     residual = try allocate(n * hidden * 4)
     normalized = try allocate(n * hidden * 2)
     // Packed QKV, fused SwiGLU and vocabulary partials have disjoint lifetimes.
-    work = try allocate(n * (248320 / 32) * 8)
-    factors = try allocate(n * 6144 * 4)
+    work = try allocate(n * (248320 / 16) * 8)
+    // DeltaNet factors use 6,144 floats per node. The same buffer holds
+    // 8 x 1,024 (or 4 x 2,048) floats for the later split-K residuals.
+    factors = try allocate(n * 8192 * 4)
     params = try allocate(n * 16 * 8)
     attention = try allocate(n * 2048 * 2)
   }
@@ -237,8 +239,8 @@ private extension MTLComputeCommandEncoder {
     var shape = SIMD4(UInt32(a), UInt32(b), UInt32(c), UInt32(d))
     setBytes(&shape, length: 16, index: slot)
   }
-  func qlaunch(_ x: Int, _ y: Int = 1, threads: Int = 32) {
-    dispatchThreadgroups(MTLSize(width: x, height: y, depth: 1),
+  func qlaunch(_ x: Int, _ y: Int = 1, _ z: Int = 1, threads: Int = 32) {
+    dispatchThreadgroups(MTLSize(width: x, height: y, depth: z),
                          threadsPerThreadgroup: MTLSize(width: threads, height: 1, depth: 1))
   }
 }
@@ -253,8 +255,40 @@ private func checkedCompletion(_ command: MTLCommandBuffer) throws {
   }
 }
 
+// Raw values select the matching Metal epilogue in q35Gemm.
+private enum QwenProjection: Int {
+  case input, residual, swiglu, vocabulary
+
+  init(_ name: String) {
+    if name == "vocab" { self = .vocabulary }
+    else if name.hasSuffix(".ff") { self = .swiglu }
+    else if name.hasSuffix(".in") { self = .input }
+    else { self = .residual }
+  }
+
+  var shapes: [Int] {
+    switch self {
+    case .vocabulary, .residual: return [2, 3]
+    default: return [1]
+    }
+  }
+
+  func tileRows(_ count: Int) -> Int {
+    let blocks = (count + 7) / 8
+    // Compare the padded row counts, in units of 8. A 24-row tile can
+    // never read past the allocation rounded up to a multiple of 64.
+    let two = (blocks + 1) / 2 * 2, three = (blocks + 2) / 3 * 3
+    switch self {
+    case .vocabulary: return three < two ? 3 : 2
+    case .residual: return three <= two ? 3 : 2
+    default: return 1
+    }
+  }
+}
+
 private struct QwenProduct: Hashable {
-  let bits, m, n, op: Int
+  let bits, m: Int
+  let op: QwenProjection
 }
 
 private struct QwenPrograms {
@@ -310,14 +344,17 @@ private struct QwenPrograms {
     self.kernels = kernels
     var products = [QwenProduct: MTLComputePipelineState]()
     for (name, w) in manifest.tensors where w.bits > 0 {
-      let op = name == "vocab" ? 3 : name.hasSuffix(".ff") ? 2 : name.hasSuffix(".in") ? 0 : 1
-      for m in [2, 4] {
-        let n = op == 3 ? 4 : op == 1 ? 1 : 2
-        let key = QwenProduct(bits: w.bits, m: m, n: n, op: op)
-        if products[key] == nil { products[key] = try compile("q35Gemm", [w.bits, m, n, op]) }
+      let op = QwenProjection(name)
+      for m in op.shapes {
+        let key = QwenProduct(bits: w.bits, m: m, op: op)
+        if products[key] != nil { continue }
+        products[key] = try compile("q35Gemm", [w.bits, m, op.rawValue])
         #if QWEN35_VERIFY
-          if op == 3 {
-            products[QwenProduct(bits: w.bits, m: m, n: n, op: 0)] = try compile("q35Gemm", [w.bits, m, n, 0])
+          if op == .vocabulary {
+            let plain = QwenProduct(bits: w.bits, m: m, op: .input)
+            if products[plain] == nil {
+              products[plain] = try compile("q35Gemm", [w.bits, m, plain.op.rawValue])
+            }
           }
         #endif
       }
@@ -418,32 +455,43 @@ public final class Qwen35MetalEngine {
       }
       cmd.label = "Qwen turn scores"
       func kernel(_ name: String) { e.setComputePipelineState(programs.kernels[name]!) }
+      // The split count is fixed per model so adding an unrelated branch
+      // never changes the order of arithmetic for an existing score.
+      let splits = 8192 / hidden
+      var pending = 0
       func norm(_ key: String, final: Bool = false) {
         kernel("q35Norm")
         e.qbind(b.residual, 0)
         e.qbind(weights[key]!, 1)
         e.qbind(b.normalized, 2)
-        e.qargs(3, hidden, final ? 1 : 0)
+        e.qargs(3, hidden, final ? 1 : 0, pending, count)
         e.qbind(b.gather, 4)
+        e.qbind(b.factors, 5)
+        pending = 0
         e.qlaunch(final ? rows : count, threads: 128)
       }
-      func gemm(_ key: String, _ x: MTLBuffer, _ y: MTLBuffer, _ op: Int,
+      func gemm(_ key: String, _ x: MTLBuffer, _ y: MTLBuffer,
                 start: Int = 0, chunk: Int = 0, piece: Int = 0) {
-        let w = key == "vocab" ? vocabulary[piece] : weights[key]!, a = w.spec
-        let tokens = key == "vocab" ? rows : count
-        let m = tokens <= 16 ? 2 : 4, n = key == "vocab" ? 4 : op == 1 ? 1 : 2
+        let projection = QwenProjection(key)
+        let head = projection == .vocabulary
+        let w = head ? vocabulary[piece] : weights[key]!, a = w.spec
+        let tokens = head ? rows : count
+        let m = projection.tileRows(tokens), z = projection == .residual ? splits : 1
         let width = chunk == 0 ? a.rows : chunk
-        e.setComputePipelineState(programs.products[QwenProduct(bits: a.bits, m: m, n: n, op: op)]!)
+        let op = chunk == 0 ? projection : .input
+        let product = QwenProduct(bits: a.bits, m: m, op: op)
+        e.setComputePipelineState(programs.products[product]!)
         e.qbind(w, 0)
         e.qbind(x, 1)
+        if z > 1 { pending = z }
         e.qbind(y, 2)
         e.qargs(3, a.cols, width, tokens, start)
-        if op == 3 {
+        if op == .vocabulary {
           e.qbind(b.starts, 4)
           e.qbind(b.tokens, 5)
           e.qbind(b.logp, 6)
         }
-        e.qlaunch(width / (8 * n), (tokens + m * 8 - 1) / (m * 8))
+        e.qlaunch(width / 16, (tokens + m * 8 - 1) / (m * 8), z)
       }
       #if QWEN35_VERIFY
         func record(_ index: Int) {
@@ -451,6 +499,8 @@ public final class Qwen35MetalEngine {
             kernel("q35Trace")
             e.qbind(b.residual, 0)
             e.setBuffer(history, offset: index * count * hidden * 4, index: 1)
+            e.qbind(b.factors, 2)
+            e.qargs(3, count * hidden / 4, pending)
             e.qlaunch(count * hidden / 512, threads: 128)
           }
         }
@@ -471,7 +521,7 @@ public final class Qwen35MetalEngine {
       for i in 0..<24 {
         let p = "\(i)."
         norm(p + "pre")
-        gemm(p + "in", b.normalized, b.work, 0)
+        gemm(p + "in", b.normalized, b.work)
         if i % 4 == 3 {
           kernel("q35Rotary")
           e.qbind(b.work, 0)
@@ -502,10 +552,10 @@ public final class Qwen35MetalEngine {
           e.qbind(b.attention, 5)
           e.qlaunch(16, count)
         }
-        gemm(p + "out", b.attention, b.residual, 1)
+        gemm(p + "out", b.attention, b.factors)
         norm(p + "post")
-        gemm(p + "ff", b.normalized, b.work, 2)
-        gemm(p + "down", b.work, b.residual, 1)
+        gemm(p + "ff", b.normalized, b.work)
+        gemm(p + "down", b.work, b.factors)
         #if QWEN35_VERIFY
           record(i + 1)
         #endif
@@ -518,7 +568,7 @@ public final class Qwen35MetalEngine {
             // Control for the fused reduction. Bound logits to a single shard.
             for start in stride(from: 0, to: table.spec.rows, by: 16384) {
               let width = min(16384, table.spec.rows - start)
-              gemm("vocab", b.normalized, logits, 0, start: start, chunk: width, piece: piece)
+              gemm("vocab", b.normalized, logits, start: start, chunk: width, piece: piece)
               kernel("q35Fold")
               e.qbind(logits, 0)
               e.qbind(b.work, 1)
@@ -532,13 +582,14 @@ public final class Qwen35MetalEngine {
             continue
           }
         #endif
-        gemm("vocab", b.normalized, b.work, 3, start: firstToken, piece: piece)
+        gemm("vocab", b.normalized, b.work, start: firstToken, piece: piece)
         firstToken += table.spec.rows
       }
       kernel("q35Finish")
       e.qbind(b.work, 0)
       e.qbind(b.starts, 1)
       e.qbind(b.logp, 2)
+      e.qargs(3, fused ? 248320 / 16 : 248320 / 32)
       e.qlaunch(rows, threads: 256)
       e.endEncoding()
       try checkedCompletion(cmd)

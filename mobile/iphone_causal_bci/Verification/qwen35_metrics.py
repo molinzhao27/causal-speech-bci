@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from itertools import product
@@ -61,12 +62,20 @@ def picks(texts, ac, bg, lm, settings, dist=None):
     return (post @ dist.T).argmin(axis=1)
 
 
-def cross_validate(cost, folds, settings):
-    """Select only on one fold. NumPy argmin preserves first-winner ties."""
+def cross_validate(cost, folds, settings, *, selection=None):
+    """Select on one fold, evaluate on the other, with the original tie order.
+
+    By default, tune the system being evaluated. An optional BF16 cost table
+    freezes the reference settings when transferring them to a Metal model.
+    """
+    if selection is None:
+        selection = cost
+    if selection.shape != cost.shape or cost.shape != (len(folds), len(settings)) or set(folds) != {"A", "B"}:
+        raise ValueError("Missing fold or inconsistent tuning and evaluation tables")
     held = np.empty(len(cost), dtype=np.int32)
     chosen = {}
     for tune, test in [("A", "B"), ("B", "A")]:
-        train = cost[folds == tune].sum(axis=0)
+        train = selection[folds == tune].sum(axis=0)
         best = int(train.argmin())
         selected = dict(zip(("gamma", "lambda", "beta", "temp"), settings[best].tolist()))
         held[folds == test] = cost[folds == test, best]
@@ -77,12 +86,26 @@ def cross_validate(cost, folds, settings):
 
 def error_stats(diff):
     a = np.asarray(diff, dtype=np.float64)
+    if not a.size:
+        return dict(n=0, rmse=None, bias=None, p99_abs=None, max_abs=None)
     return dict(n=a.size, rmse=float(np.sqrt(np.mean(a * a))), bias=float(a.mean()),
                 p99_abs=float(np.percentile(np.abs(a), 99)), max_abs=float(np.abs(a).max()))
 
 
 def percentiles(values):
     return dict(zip(("p50", "p95", "p99"), np.percentile(values, [50, 95, 99]).tolist()))
+
+
+def probability_hash(trials):
+    """Fingerprint the ordered, validated results without retaining any text."""
+    digest = hashlib.sha256()
+    for r in trials:
+        digest.update(np.asarray([r["trial"], len(r["indices"]), *r["indices"]], dtype="<u4"))
+        digest.update(np.asarray(r["scores"], dtype="<f8"))
+        for lp in r["tokens"]:
+            digest.update(np.asarray([len(lp)], dtype="<u4"))
+            digest.update(np.asarray(lp, dtype="<f4"))
+    return digest.hexdigest()
 
 
 def validate_scores(run, ref, index, rows, beam):
@@ -98,7 +121,10 @@ def validate_scores(run, ref, index, rows, beam):
             raise ValueError("Candidate order or membership changed")
         delta = []
         for i, score, lp in zip(expected, r["scores"], r["tokens"], strict=True):
-            if not lp or not np.isfinite(score) or abs(sum(lp) - score) > 2e-5:
+            empty_raw = (not lp and not ref["tokens"][i] and run["format"] == "rawLower"
+                         and ref["scores"][i] == score == -50.)
+            if not empty_raw and (not lp or not np.isfinite(score) or not np.isfinite(lp).all()
+                                  or abs(sum(lp) - score) > 2e-5):
                 raise ValueError("Missing or invalid token probabilities")
             delta.append(score - ref["scores"][i])
             token_err.extend(a - b for a, b in zip(lp, ref["tokens"][i], strict=True))
@@ -125,6 +151,7 @@ def evaluate(data, reference, run=None, beam=8, compare=None):
         out.update(device=run["device"], weightBytes=run["weightBytes"], sharing=run["sharing"],
                    weightSHA256=run["weightSHA256"], revision=run["revision"],
                    fused=run["fused"], trials=len(trials), error=validate_scores(run, reference, index, rows, beam),
+                   probabilitySHA256=probability_hash(trials), init_ms=run["initMs"],
                    ms=percentiles([r["ms"] for r in trials]), gpu_ms=percentiles([r["gpuMs"] for r in trials]),
                    nodes=percentiles([r["nodes"] for r in trials]), head_rows=percentiles([r["rows"] for r in trials]))
         if compare is not None:
@@ -141,6 +168,7 @@ def evaluate(data, reference, run=None, beam=8, compare=None):
             return out  # Partial latency runs are never reported as cohort WER.
     settings = {"map": grid(False), "mbr": grid(True)}
     costs = {name: [] for name in settings}
+    reference_costs = {name: [] for name in settings}
     words = baseline = 0
     folds = np.array([r["fold"] for r in rows])
     for i, r in enumerate(rows):
@@ -149,17 +177,24 @@ def evaluate(data, reference, run=None, beam=8, compare=None):
         baseline += edits
         words += count
         texts, ac, back = group(candidates, bg)
-        lm = np.asarray(run["rows"][i]["scores"] if run is not None else
-                        [reference["scores"][index[t]] for t in texts])
+        bf16 = np.asarray([reference["scores"][index[t]] for t in texts])
+        lm = np.asarray(run["rows"][i]["scores"]) if run is not None else bf16
         ed = np.array([word_errors(r["ref"], t)[0] for t in texts])
         for name, configs in settings.items():
-            pred = picks(texts, ac, back, lm, configs, risks(texts) if name == "mbr" else None)
+            dist = risks(texts) if name == "mbr" else None
+            pred = picks(texts, ac, back, lm, configs, dist)
             costs[name].append(ed[pred])
+            if run is not None:
+                reference_costs[name].append(ed[picks(texts, ac, back, bf16, configs, dist)])
     if words != REFERENCE_WORDS:
         raise ValueError("Unexpected validation word count")
     out.update(trials=len(rows), words=words, unrescored_edits=baseline)
     for name, configs in settings.items():
-        out[name] = cross_validate(np.stack(costs[name]), folds, configs)
+        matrix = np.stack(costs[name])
+        out[name] = cross_validate(matrix, folds, configs)
+        if run is not None:
+            out[name]["frozen_bf16"] = cross_validate(matrix, folds, configs,
+                                                       selection=np.stack(reference_costs[name]))
     return out
 
 
