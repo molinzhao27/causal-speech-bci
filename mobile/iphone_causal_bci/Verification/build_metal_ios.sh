@@ -36,23 +36,31 @@ if [[ $spec == "$app/Kernels/project.yml" ]]; then
   if [[ -d "$app/.inputs" ]]; then
     ln -sfn "$app/.inputs" "$build/.inputs"
   fi
-  # Stage exactly the three public pack files. A folder reference preserves
-  # the Qwen35 subdirectory in the bundle without copying neighboring files.
+  # Stage exactly the three public pack files for each embedded Qwen3.5 variant.
   qwen="$build/Embedded/Qwen35"
+  qwen2b="$build/Embedded/Qwen35-2B"
   source_lm="$app/.inputs/Qwen35"
-  [[ ! -L "$build/Embedded" && ! -L "$qwen" ]] || exit 1
-  for name in qwen35_manifest.json qwen35_weights.bin qwen35_tokenizer.json; do
-    rm -f "$qwen/$name"
-    if [[ -n "$lm" && -d "$source_lm" ]]; then
-      [[ -s "$source_lm/$name" && -f "$source_lm/$name" ]] || { echo "Missing $name" >&2; exit 1; }
-      mkdir -p "$qwen"
-      ln -L "$source_lm/$name" "$qwen/$name" 2>/dev/null || cp "$source_lm/$name" "$qwen/$name"
+  source_lm_2b="$app/.inputs/Qwen35-2B-Base-W8"
+  [[ ! -L "$build/Embedded" && ! -L "$qwen" && ! -L "$qwen2b" ]] || exit 1
+  for pair in "$source_lm:$qwen" "$source_lm_2b:$qwen2b"; do
+    src="${pair%%:*}"
+    dst="${pair#*:}"
+    for name in qwen35_manifest.json qwen35_weights.bin qwen35_tokenizer.json; do
+      rm -f "$dst/$name"
+      if [[ -n "$lm" && -d "$src" ]]; then
+        [[ -s "$src/$name" && -f "$src/$name" ]] || { echo "Missing $name in $src" >&2; exit 1; }
+        mkdir -p "$dst"
+        ln -L "$src/$name" "$dst/$name" 2>/dev/null || cp "$src/$name" "$dst/$name"
+      fi
+    done
+    if [[ ! -f "$dst/qwen35_manifest.json" && -d "$dst" ]]; then
+      rmdir "$dst"
     fi
   done
-  if [[ -f "$qwen/qwen35_manifest.json" ]]; then
+  if [[ -f "$qwen/qwen35_manifest.json" && -f "$qwen2b/qwen35_manifest.json" ]]; then
+    spec="$app/Kernels/EmbeddedQwen35Dual.yml"
+  elif [[ -f "$qwen/qwen35_manifest.json" ]]; then
     spec="$app/Kernels/EmbeddedQwen35.yml"
-  elif [[ -d "$qwen" ]]; then
-    rmdir "$qwen"
   fi
 fi
 # Resolve the flag when generating the project. Opening it later in Xcode
@@ -69,7 +77,7 @@ if [[ $spec == "$app/Kernels/ReplayOnly.yml" ]]; then
   [[ -z $(find "$release" -name '*.mlmodelc' -print -quit) ]]
 else
   python3 Verification/verify_embedded_pack.py --val-only "$release" \
-    "$app/.inputs/CausalV2d" "$resources/Conversation" --optional-lm "$qwen"
+    "$app/.inputs/CausalV2d" "$resources/Conversation" --optional-lm "$qwen" --optional-lm "$qwen2b"
 fi
 Verification/check_public_apis.sh "$release/CausalBCIBench"
 if [[ ${signing[0]} == -allowProvisioningUpdates ]]; then

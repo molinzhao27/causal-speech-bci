@@ -330,6 +330,7 @@ final class StudioPlayback: ObservableObject {
         return configuration.model?.pureMetal == true ? "Warming Metal 3 decoder…" : "Preparing Core ML…"
     }
     let embedded: StudioModel?
+    let availableTurnPacks: [Qwen35Pack]
     private let index: String
     @Published private(set) var current: ConversationBlock?
     @Published private(set) var consumedInBlock = 0
@@ -354,6 +355,7 @@ final class StudioPlayback: ObservableObject {
         let settings = StudioConfiguration.installed(index: index)
         configuration = settings
         embedded = settings.model?.isEmbedded == true ? settings.model : nil
+        availableTurnPacks = Qwen35Pack.available()
     }
 
     // A paused replay retains the exact decoder that produced its prefix.
@@ -390,6 +392,13 @@ final class StudioPlayback: ObservableObject {
                 await worker.disableTurnRescore()
             }
         }
+    }
+
+    func selectTurnPack(_ pack: Qwen35Pack) {
+        guard phase == .editing, configuration.model?.pureMetal == true else { return }
+        if configuration.turnPack == pack { return }
+        configuration.turnPack = pack
+        error = nil
     }
 
     func selectTurnPack(_ url: URL, enable: Bool) {

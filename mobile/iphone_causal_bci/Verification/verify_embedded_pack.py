@@ -8,7 +8,7 @@ from stage_validation import validation_signals
 
 
 def verify_qwen(app, source):
-    shipped = app / "Qwen35"
+    shipped = app / source.name
     if not source.exists():
         if shipped.exists():
             raise ValueError("Unexpected embedded Qwen3.5 pack")
@@ -84,11 +84,11 @@ if __name__ == "__main__":
     parser.add_argument("app", type=Path)
     parser.add_argument("pack", type=Path)
     parser.add_argument("recordings", type=Path)
-    parser.add_argument("--optional-lm", type=Path)
+    parser.add_argument("--optional-lm", type=Path, action="append", default=[])
     args = parser.parse_args()
     try:
         verify(args.app, args.pack, args.recordings)
-        if args.optional_lm is not None:
-            verify_qwen(args.app, args.optional_lm)
+        for optional_lm in args.optional_lm:
+            verify_qwen(args.app, optional_lm)
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.exit(1, f"Studio verification failed. {error}\n")

@@ -207,11 +207,21 @@ struct Qwen35Pack: Equatable {
         model.label + " · " + ByteCountFormatter.string(fromByteCount: Int64(weightBytes), countStyle: .file)
     }
 
-    static func installed(in documents: URL = .documentsDirectory, resources: URL? = Bundle.main.resourceURL) -> Self? {
+    static func available(in documents: URL = .documentsDirectory, resources: URL? = Bundle.main.resourceURL) -> [Self] {
+        var byModel = [Model: Self]()
         for root in [resources, documents].compactMap({ $0 }) {
-            if let pack = try? inspect(root.appendingPathComponent("Qwen35", isDirectory: true)) { return pack }
+            for folder in ["Qwen35", "Qwen35-0.8B", "Qwen35-2B", "Qwen35-0.8B-Base-W8", "Qwen35-2B-Base-W8"] {
+                if let pack = try? inspect(root.appendingPathComponent(folder, isDirectory: true)),
+                   byModel[pack.model] == nil {
+                    byModel[pack.model] = pack
+                }
+            }
         }
-        return nil
+        return [Model.small, Model.large].compactMap { byModel[$0] }
+    }
+
+    static func installed(in documents: URL = .documentsDirectory, resources: URL? = Bundle.main.resourceURL) -> Self? {
+        available(in: documents, resources: resources).first
     }
 
     static func inspect(_ directory: URL) throws -> Self {

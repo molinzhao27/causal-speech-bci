@@ -345,6 +345,22 @@ private struct StudioSession: View {
                             }
                         }
                         .accessibilityIdentifier("studio.turnRescore")
+                        if playback.availableTurnPacks.count > 1 {
+                            Picker("Language model", selection: Binding(
+                                get: { playback.configuration.turnPack?.model ?? playback.availableTurnPacks[0].model },
+                                set: { chosen in
+                                    if let pack = playback.availableTurnPacks.first(where: { $0.model == chosen }) {
+                                        playback.selectTurnPack(pack)
+                                    }
+                                }
+                            )) {
+                                ForEach(playback.availableTurnPacks, id: \.model) { pack in
+                                    Text(pack.model == .small ? "0.8B · Beam-8" : "2B · Beam-16").tag(pack.model)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .accessibilityIdentifier("studio.turnModelPicker")
+                        }
                         if playback.configuration.turnPack != nil {
                             Button("Choose Qwen3.5 pack", systemImage: "folder") {
                                 chooseTurnPack(enable: playback.configuration.useTurnRescore)
