@@ -4,7 +4,6 @@ import Foundation
 enum ConversationEndpoint: String {
     case eos = "EOS"
     case quiet = "Quiet tail"
-    case rollover = "max length"
 }
 
 struct ConversationPrediction: Equatable {
@@ -15,11 +14,13 @@ struct ConversationPrediction: Equatable {
     var words = [String]()
     var stable = 0
     var endpoint: ConversationEndpoint?
+    var rolled = false
+    var refreshed = false
     var hold = 0
     var holdGoal = 0
 }
 
-/// A rollover replays up to four same-day quanta. Suppress only duplicates
+/// A rollover replays recent same-day quanta. Suppress only duplicates
 /// already visible in that replay, never a later repetition of the same word.
 struct ConversationWindow {
     private(set) var carry = [String]()
@@ -37,7 +38,14 @@ struct ConversationWindow {
         carry = previous
         last = replay
         replayed = Array(repeating: true, count: replay.count)
-        overlap = Array(replay.prefix(shared(replay, with: carry)))
+        // A replay can start inside a word. If it recovers the last
+        // displayed word after a fragment, both belong to the overlap.
+        var matched = shared(replay, with: carry)
+        if matched == 0, carry.count > 1, replay.count > 1 {
+            let afterFragment = shared(Array(replay.dropFirst()), with: carry)
+            if afterFragment > 0 { matched = afterFragment + 1 }
+        }
+        overlap = Array(replay.prefix(matched))
         return carry + replay.dropFirst(overlap.count)
     }
 
@@ -53,16 +61,44 @@ struct ConversationWindow {
     }
 }
 
-/// Same right-edge, trailing-32 CTC statistic and autonomous transitions as
-/// ConversationalRollingController. No clip kind, text or duration enters the gate.
+/// Right-edge, trailing-32 CTC statistic. No clip kind, reference text or
+/// duration enters the gate. WAIT alone can persist through a long hesitation.
 struct ConversationGate {
     typealias Stop = V2dHypothesis.Stop
     private(set) var speaking = false
-    private var eos = 0, quiet = 0, empty = 0
+    private var eos = 0, quiet = 0, inactive = 0, still = 0, empty = 0
+    private var activeArrivals = 0
     private var previous = [String](), previousDisplay = [String]()
     var extendedHold = false
     var eosHold: Int { extendedHold ? 12 : 5 }
-    var quietHold: Int { extendedHold ? 12 : 8 }
+    var quietHold: Int {
+        guard extendedHold else { return 8 }
+        // One CTC hit followed by one isolated draft word can be the
+        // beginning of a long hesitation. Allow one extra hold for that
+        // ambiguous onset. A second hit or word restores the usual hold.
+        return activeArrivals == 1 && previousDisplay.count == 1 ? 48 : 24
+    }
+    var stableHold: Int { extendedHold ? 12 : 8 }
+
+    // Even when a new proposal disagrees with the stable display, an
+    // extended CTC gap is an opportunity to refresh an aging window.
+    // This signal can never release a turn.
+    var gapCarry: [String]? {
+        inactive >= 6 && still >= 4 && !previousDisplay.isEmpty ? previousDisplay : nil
+    }
+
+    // During established quiet, replaying the end of the last word can
+    // decode that word a second time. Replay the quiet tail alone then.
+    func replayLimit(_ maximum: Int) -> Int {
+        quiet >= 4 ? min(quiet, maximum) : maximum
+    }
+
+    func updateHold(_ prediction: inout ConversationPrediction) {
+        let progress = quiet == 0 ? 0 : min(inactive, quiet + quietHold - stableHold)
+        let useEOS = eos * quietHold >= progress * eosHold
+        prediction.hold = useEOS ? eos : progress
+        prediction.holdGoal = prediction.hold == 0 ? 0 : (useEOS ? eosHold : quietHold)
+    }
 
     init(extendedHold: Bool = false) { self.extendedHold = extendedHold }
 
@@ -80,7 +116,10 @@ struct ConversationGate {
     }
 
     mutating func rollover(replay: [String], display: [String]) {
-        if display != previousDisplay { quiet = 0 }
+        if display != previousDisplay {
+            quiet = 0
+            still = 0
+        }
         previous = replay
         previousDisplay = display
         eos = 0
@@ -88,29 +127,33 @@ struct ConversationGate {
     }
 
     mutating func observe(score: Double, threshold: Double, words: [String], stable: Int,
-                          stop: Stop?, displayed: [String]? = nil, hasCarry: Bool = false) -> ConversationPrediction {
+                          stop: Stop?, displayed: [String]? = nil, verifiedQuietStop: Stop? = nil) -> ConversationPrediction {
         let fired = score >= threshold
         var result = ConversationPrediction(score: score, fired: fired, awake: speaking || fired)
         guard result.awake else { return result }
         result.woke = !speaking
         let unchanged = !words.isEmpty && words == previous
-        eos = unchanged && stop == .eos ? eos + 1 : 0
+        // Search can still prefer the previous sentence's EOS at the
+        // first phoneme of a new one. A fresh CTC onset invalidates the
+        // votes from before it, even if the text hasn't changed yet.
+        let renewed = fired && inactive > 0
+        if fired { activeArrivals = min(2, activeArrivals + 1) }
+        eos = unchanged && stop == .eos && !renewed ? eos + 1 : 0
         let visible = displayed ?? words
-        quiet = speaking && !visible.isEmpty && visible == previousDisplay && stop != nil && !fired ? quiet + 1 : 0
-        empty = words.isEmpty ? empty + 1 : 0
+        inactive = fired ? 0 : inactive + 1
+        still = speaking && !visible.isEmpty && visible == previousDisplay && !fired ? still + 1 : 0
+        quiet = still > 0 && (stop != nil || verifiedQuietStop != nil) ? quiet + 1 : 0
+        // Four empty proposals can cancel a spurious initial wake. An
+        // empty *new window* is not an empty turn when text was carried.
+        empty = visible.isEmpty ? empty + 1 : 0
         previous = words
         previousDisplay = visible
         speaking = true
         result.words = visible
         result.stable = stable
-        if eos > 0 || quiet > 0 {
-            let useEOS = eos * quietHold >= quiet * eosHold
-            result.hold = useEOS ? eos : quiet
-            result.holdGoal = useEOS ? eosHold : quietHold
-        }
+        updateHold(&result)
         if eos >= eosHold { result.endpoint = .eos }
-        else if quiet >= quietHold { result.endpoint = .quiet }
-        else if hasCarry && empty >= 4 { result.endpoint = .rollover }
+        else if inactive >= quietHold && quiet >= stableHold { result.endpoint = .quiet }
         if result.endpoint != nil || empty >= 4 {
             speaking = false
             result.awake = false
@@ -118,7 +161,10 @@ struct ConversationGate {
             previousDisplay.removeAll()
             eos = 0
             quiet = 0
+            inactive = 0
+            still = 0
             empty = 0
+            activeArrivals = 0
         }
         return result
     }
@@ -127,13 +173,21 @@ struct ConversationGate {
 /// One synchronous owner per replay. Only neural frames and their recording
 /// day reach the model. Cues and block annotations stay in the observer.
 final class ConversationDecoder {
+    /// A quiet endpoint guarantees at least eight consecutive inactive
+    /// arrivals. Keep only that observed context for the next idle window.
+    struct QuietContext {
+        fileprivate let samples: [(day: Int, recording: V2dRecording, dayStart: Int)]
+    }
+
     private let runtime: CausalStreamingEngine.V2d
     private let capacity, budget: Int
+    private let overlap: Int
     private var gate: ConversationGate
     private var history = [(day: Int, recording: V2dRecording, dayStart: Int)]()
     private var nonblank = [Float]()
     private var display = V2dDisplay(.confidence)
     private var day: Int?
+    private var boundDay: Int?
     private var encoded = 0
     private var window = ConversationWindow()
     private(set) var threshold: Double
@@ -145,6 +199,7 @@ final class ConversationDecoder {
     // prefix. There is no probe, re-prefill or metrics collection on iOS.
     var verifySearch: ((V2dHypothesis) throws -> Void)?
     var verificationRuntime: CausalStreamingEngine.V2d { runtime }
+    var verificationBoundDay: Int? { boundDay }
     var verificationState: (day: Int?, frames: Int, hold: Int, budget: Int) {
         (day, encoded, gate.eosHold, budget)
     }
@@ -168,6 +223,8 @@ final class ConversationDecoder {
         try runtime.prepareBenchmarkMode(beam == 3 ? .beam3 : .greedy)
         budget = min(m.metal == nil ? 96 : 48, m.cacheSize - runtime.meta.prefixTokens.count)
         capacity = m.neuralCapacity / 16 * 16
+        // Leave space for another full arrival even on a short export.
+        overlap = min(12, capacity / 16 - 1)
         gate = ConversationGate(extendedHold: extendedHold)
         threshold = fixedThreshold ? 0.35 : (model.calibratedThreshold ?? 0.35)
     }
@@ -196,12 +253,18 @@ final class ConversationDecoder {
         #endif
     }
 
-    func rewind() {
+    var quietContext: QuietContext? {
+        guard !gate.speaking, day == nil, !history.isEmpty else { return nil }
+        return QuietContext(samples: history)
+    }
+
+    func rewind(after quiet: QuietContext? = nil) {
         day = nil
+        boundDay = nil
         encoded = 0
         display = V2dDisplay(.confidence)
         gate = ConversationGate(extendedHold: gate.extendedHold)
-        history.removeAll(keepingCapacity: true)
+        history = quiet?.samples ?? []
         nonblank.removeAll(keepingCapacity: true)
         window = ConversationWindow()
         runtime.encoderMs.removeAll(keepingCapacity: true)
@@ -239,6 +302,7 @@ final class ConversationDecoder {
     private func restart(day: Int, limit: Int) throws {
         try runtime.reset(day: day)
         self.day = day
+        boundDay = day
         encoded = 0
         display = V2dDisplay(.confidence)
         nonblank.removeAll(keepingCapacity: true)
@@ -251,21 +315,38 @@ final class ConversationDecoder {
         }
     }
 
-    private func propose(_ joined: V2dHypothesis? = nil) throws -> (words: [String], stable: Int, stop: ConversationGate.Stop?) {
+    private func propose(_ joined: V2dHypothesis? = nil) throws
+        -> (words: [String], stable: Int, stop: ConversationGate.Stop?, capped: Bool) {
         let prefix = display.committed
         let hyp = try joined ?? runtime.decode(committed: prefix, beam: beam, final: false, maxTokens: budget)
         #if os(macOS)
         try verifySearch?(hyp)
         #endif
-        try display.update(hyp, final: false, tokenizer: runtime.tokenizer) {
-            try runtime.scoreTail(committed: prefix, tail: $0, beam: beam)
+        let capped = hyp.stop == nil || hyp.ids.count >= budget
+        if !capped {
+            try display.update(hyp, final: false, tokenizer: runtime.tokenizer) {
+                try runtime.scoreTail(committed: prefix, tail: $0, beam: beam)
+            }
         }
         let words = normalizedWords(runtime.tokenizer.text(display.display))
         let stable = normalizedWords(runtime.tokenizer.text(display.committed)).count
-        // A rejected rewrite, empty proposal or length cap supplies no stop
-        // evidence. In particular, never force a final decode at an edit.
-        let stop = !words.isEmpty && display.display == hyp.ids && hyp.ids.count < budget ? hyp.stop : nil
-        return (words, stable, stop)
+        // A rejected rewrite or length cap supplies no stop evidence. An
+        // empty local WAIT can support quiet on the visible carried text.
+        let stop = !capped && display.display == hyp.ids ? hyp.stop : nil
+        return (words, stable, stop, capped)
+    }
+
+    // Confidence hysteresis may keep a different tail than search proposed.
+    // Ask the model whether it would stop immediately after the *visible*
+    // tokens. This extra search neither commits text nor votes for EOS.
+    private func verifyQuietStop() throws -> ConversationGate.Stop? {
+        let prefix = display.display
+        guard !prefix.isEmpty else { return nil }
+        let check = try runtime.decode(committed: prefix, beam: beam, final: false, maxTokens: budget)
+        #if os(macOS)
+        try verifySearch?(check)
+        #endif
+        return check.ids == prefix ? check.stop : nil
     }
 
     func consume(_ samples: Data, day recordingDay: Int, dayStart: Int = 0) throws -> ConversationPrediction {
@@ -287,37 +368,66 @@ final class ConversationDecoder {
             history.removeAll(keepingCapacity: true)
         }
         history.append((recordingDay, preroll, dayStart))
-        if history.count > 9 { history.removeFirst() }
-        // Idle uses at most 144 bins. Speaking keeps the wake day's transform
-        // until a release or rollover, including through a thinking pause.
+        if history.count > max(9, overlap) { history.removeFirst() }
+        // Idle uses at most 144 bins. During speech a mixed arrival keeps
+        // the outgoing transform. The first whole quantum from a new session
+        // uses its frozen calibration without discarding attention or text.
         var joined: V2dHypothesis?
         if !gate.speaking && (dayStart > 0 || day != recordingDay || encoded + count > 144) {
             try restart(day: recordingDay, limit: 9)
         } else {
+            if gate.speaking && boundDay != recordingDay && dayStart == 0 {
+                runtime.bindRecordingDay(recordingDay)
+                boundDay = recordingDay
+            }
             joined = try append(part, decoding: gate.speaking)
         }
         let score = try ConversationGate.score(nonblank: nonblank)
         guard gate.speaking || score >= threshold else {
             return ConversationPrediction(score: score, fired: false, awake: false)
         }
+        // On renewed activity after a gap, a half-full window may lack
+        // room for another sentence. Refresh stale cross-day context too.
+        // Keep all visible text and the original gate score.
+        // Only already observed frames from this day can enter the restart.
+        var refreshed = false
+        if score >= threshold, let carry = gate.gapCarry, day != recordingDay || encoded >= capacity / 2 {
+            try restart(day: recordingDay, limit: 9)
+            _ = window.roll(carry, replay: [])
+            gate.rollover(replay: [], display: carry)
+            joined = nil
+            refreshed = true
+        }
         let proposal = try propose(joined)
+        let verify = gate.extendedHold && gate.speaking && score < threshold && proposal.stop == nil && !proposal.capped
+        let quietStop = verify ? try verifyQuietStop() : nil
         let visible = window.merge(proposal.words, stable: proposal.stable)
         var result = gate.observe(score: score, threshold: threshold, words: proposal.words,
                                   stable: visible.stable, stop: proposal.stop, displayed: visible.words,
-                                  hasCarry: !window.carry.isEmpty)
+                                  verifiedQuietStop: quietStop)
+        result.refreshed = refreshed
         if !gate.speaking {
             day = nil
-            if result.endpoint != nil { history.removeAll(keepingCapacity: true) }
+            if result.endpoint == .quiet {
+                // A fresh encoder with only one or two quiet arrivals can
+                // create a false onset. Re-prime on the same recorded rest.
+                // restart() still excludes any preceding recording day.
+                history = Array(history.suffix(8))
+            } else if result.endpoint != nil {
+                history.removeAll(keepingCapacity: true)
+            }
             window = ConversationWindow()
-        } else if encoded >= capacity && count == 16 {
-            // A rollover preserves text and deduplicates only the words
-            // actually decoded in up to 64 trailing same-day bins.
-            try restart(day: recordingDay, limit: 4)
+        } else if count == 16 && (encoded >= capacity ||
+                  (encoded > overlap * 16 && (proposal.capped || display.committed.count >= max(1, budget - 4)))) {
+            // A window change is not an endpoint. Keep the visible prefix
+            // and re-encode only the already observed, contiguous day tail.
+            try restart(day: recordingDay, limit: gate.replayLimit(overlap))
             let replay = try propose().words
+            result.rolled = true
             result.stable = result.words.count
             result.words = window.roll(result.words, replay: replay)
             gate.rollover(replay: replay, display: result.words)
-            result.hold = 0
+            gate.updateHold(&result)
         }
         return result
     }

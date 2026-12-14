@@ -20,6 +20,51 @@ struct ConversationMessage: Identifiable, Equatable {
     var words: [String]
     var stable = 0
     var endpoint: ConversationEndpoint?
+
+    func status(finished: Bool, prediction: ConversationPrediction?) -> String {
+        if isPartner { return "Partner" }
+        if let endpoint { return "Released · \(endpoint.rawValue)" }
+        if finished { return "End of recording · No endpoint" }
+        if let result = prediction, result.hold > 0 { return "Hold \(result.hold)/\(result.holdGoal)" }
+        return "Live"
+    }
+}
+
+/// Reference words and released words only grow. Retain the last row and
+/// column of their edit-distance table so each arrival extends just its
+/// two edges. A revisable draft works on a copy of the released column.
+/// The diagnostics sheet still uses align() for its exact word pairs.
+private struct TranscriptDistance {
+    private var row = [0], column = [0]
+    var released: Int { column.last! }
+
+    private static func extend(_ scores: inout [Int], with word: String, across other: [String]) {
+        var diagonal = scores[0]
+        scores[0] += 1
+        for (i, token) in other.enumerated() {
+            let old = scores[i + 1]
+            scores[i + 1] = min(old + 1, scores[i] + 1, diagonal + (word == token ? 0 : 1))
+            diagonal = old
+        }
+    }
+
+    mutating func appendReference(_ word: String, delivered: [String]) {
+        Self.extend(&row, with: word, across: delivered)
+        column.append(row.last!)
+    }
+
+    mutating func release(_ words: [String], references: [String]) {
+        for word in words {
+            Self.extend(&column, with: word, across: references)
+            row.append(released)
+        }
+    }
+
+    func displayed(_ draft: [String], references: [String]) -> Int {
+        var edge = column
+        for word in draft { Self.extend(&edge, with: word, across: references) }
+        return edge.last!
+    }
 }
 
 /// Read-only observer of completed neural arrivals. No score or reference is
@@ -39,8 +84,12 @@ struct ConversationTranscript {
     private(set) var listeningWakes = 0, silenceWakes = 0
     private(set) var listeningGateHits = 0, silenceGateHits = 0
     private(set) var silenceBins = 0
-    private(set) var liveEdits = 0, deliveredEdits = 0
+    private var distance = TranscriptDistance()
+    private(set) var liveEdits = 0
+    var deliveredEdits: Int { distance.released }
     private(set) var releases = 0
+    private(set) var rollovers = 0
+    private(set) var refreshes = 0
     private(set) var werAtLastRelease: Double?
     var pending: Bool { !draft.isEmpty }
     var referenceCount: Int { references.count }
@@ -48,6 +97,20 @@ struct ConversationTranscript {
     var leakedBlocks: Int { leaked.count }
     var liveWER: Double? { referenceCount == 0 ? nil : Double(liveEdits) / Double(referenceCount) }
     var deliveredWER: Double? { referenceCount == 0 ? nil : Double(deliveredEdits) / Double(referenceCount) }
+
+    // EOF freezes the last display. It never creates a synthetic endpoint
+    // or moves provisional words into the autonomous delivery metrics.
+    func headline(finished: Bool) -> (label: String, wer: Double?) {
+        if !finished { return ("Last release WER", werAtLastRelease) }
+        return pending ? ("Displayed WER", liveWER) : ("Released WER", deliveredWER)
+    }
+
+    var finishSummary: String {
+        if pending {
+            return releases == 0 ? "1 turn shown · No release" : "\(releases) released · 1 unreleased"
+        }
+        return "\(releases) \(releases == 1 ? "turn" : "turns") released"
+    }
 
     // Only validation sentences have aligned neural word ends. An isolated
     // go epoch is a task interval, not a neural word alignment.
@@ -59,6 +122,8 @@ struct ConversationTranscript {
     }
 
     mutating func observe(_ chunk: ConversationChunk, _ result: ConversationPrediction, computeMs: Double = 0) {
+        if result.rolled { rollovers += 1 }
+        if result.refreshed { refreshes += 1 }
         let previousCount = references.count
         var offset = chunk.endBin - chunk.count
         for slice in chunk.slices {
@@ -78,7 +143,9 @@ struct ConversationTranscript {
             case .speech:
                 // WER uses only words whose aligned ends have already passed.
                 for word in b.words where source.contains(word.endBin - 1) {
-                    references.append(word.text.lowercased())
+                    let token = word.text.lowercased()
+                    distance.appendReference(token, delivered: delivered)
+                    references.append(token)
                     targetEnds.append(b.clip.day == -1 ? nil : offset + word.endBin - source.lowerBound)
                 }
             case .silence:
@@ -132,6 +199,7 @@ struct ConversationTranscript {
         let released = result.endpoint != nil && !draft.isEmpty
         if released {
             releases += 1
+            distance.release(draft, references: references)
             delivered += draft
             releasedTimes += draftTimes
             draftTimes = []
@@ -140,10 +208,7 @@ struct ConversationTranscript {
         }
         if !result.awake || result.endpoint != nil { wakeBlock = nil }
         if previousCount != referenceCount || result.endpoint != nil || changed {
-            if previousCount != referenceCount || result.endpoint != nil {
-                deliveredEdits = align(references, delivered).edits
-            }
-            liveEdits = draft.isEmpty ? deliveredEdits : align(references, delivered + draft).edits
+            liveEdits = distance.displayed(draft, references: references)
         }
         // A later unfinished sentence must not change the headline WER.
         if released { werAtLastRelease = deliveredWER }

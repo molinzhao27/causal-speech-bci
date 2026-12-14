@@ -1,20 +1,31 @@
 # Measure neural speech decoding latency on iPhone
 
-## SIRLOIN Conversation Studio
+## Speech BCI Studio
 
-The Metal app opens on the conversation composer. It checks the embedded model first, then compatible folders in Documents. Open **… → Decoder** to change search, gate or hold settings, choose a trained folder or return to the embedded model. The header and guide show the selected checkpoint and lookahead. The app prewarms the Metal session while you edit. Changing settings keeps the weights loaded.
+The Metal app opens on the composer with **Embedded Model** selected when available. Check the checkpoint and lookahead in the header. Use **…** between takes to switch search, gate, hold or model. Opening diagnostics or settings pauses playback. **Studio** returns to the editor and clears the take. **Resume** continues from the last observed input, including after a background interruption. **Play again** starts a fresh take.
 
-Start with **Greedy**, **Fixed 0.35** and the long hold. Beam-3 uses the same 48-token GPU search budget. The calibrated option uses the full checkpoint digest to select a training threshold, displayed as 0.00133 for soup3 or 0.000695 for v2g. Other checkpoints use the fixed gate. A calibrated meter uses a log scale. The long hold requires 12 updates, or 3.84 seconds at recording speed. Backgrounding pauses the take. Tap **Resume** to continue from the last received data.
+Tap the magnifying glass to search by trial number (for example, **val-231**) or recording date. Tap a selected date again to show all sessions. **Solo** plays the full recording. **+** adds it at the selected gap or the end. The eye reveals attempted cues and enables word search. During a take, reveal shows only words whose aligned ends have passed.
 
-These presets illustrate selected validation recordings. Causality starts at prepared inputs. The headline WER changes at releases and counts any undelivered words at the end. **Details** includes the current draft and distinguishes words from a new wake during a partner clip from additions to an earlier turn. The 15-second silence preset continues into attempted speech.
+The dice samples two distinct sentences and partner clips without looking at decoder output. With the full pack it avoids repeating the previous take’s prompts and partner recordings, including recordings shared between one-word and two-word clips. The first partner segment starts 2–3.5 seconds after the aligned speech end. Partner bubbles show the cues heard during that recording. Silence, listening and the next sentence’s lead-in together allow time for a release. The editor may also insert a 1.5-second recorded hesitation between words. These are illustrative edits of separate tasks.
 
-With the trained soup3 pack in `.inputs/CausalV2d/` and local recordings in `Resources/`, run these commands from this directory. The Studio check runs both Mac suites with the same patched Swift sources as the app. The full build checks the embedded hashes, validation files, arm64 architecture and public API scan. Signing also verifies the final app signature.
+Start with **Greedy**, **Fixed 0.35** and **Long pause hold**. Both searches have a 48-token budget. The optional training calibration uses the full checkpoint digest and a log-scale meter. It displays 0.00133 for soup3 or 0.000695 for v2g. The long hold requires 12 stable EOS updates (3.84 s) or 24 inactive updates (7.68 s) with stable displayed words and stop evidence for the last 12. A single draft word supported by just one active arrival gets up to 48 inactive updates (15.36 s) on the quiet path. A second active arrival or word restores the usual hold. The shorter 5/8 setting can split a hesitation.
+
+The live WER changes at releases. A recording can end with the last words still visible and no autonomous endpoint. **Displayed WER** includes those words. **Released WER** treats undelivered reference words as missed. No flush or endpoint is synthesized. **Replay + 10 s recorded rest** starts a new take with ten extra seconds from the last recording day. It also works if speech is still pending after listening or a shorter closing pause. Remove the added pause in Studio to restore the original timeline. If sentences run together, lengthen the pause after the first partner cue and replay. **Details** separates new wakes during listening from words added to an earlier turn. Pause words include late additions even if the decoder later retracts them.
+
+The presets are selected examples. The 15-second quiet example continues into attempted speech. Causality starts at prepared inputs. The decoder receives neural data and the recording day only. When composing a pause from multiple T15 pre-onset segments, the editor leaves another 800 ms at each cut and loops the remaining recorded ranges if needed. Continuous controls and April 7 inter-trial rest are unchanged.
+
+With the trained soup3 pack in `.inputs/CausalV2d/` and local recordings in `Resources/`, run these commands from this directory. See the [validation results and failure analysis](Verification/StudioAudit.md). On the shared Mac, [submit Metal and Xcode work to the GPU queue](Verification/StudioAudit.md#reproduce-the-audit). The Studio check runs both Mac suites with the same patched Swift sources as the app. The full build checks the embedded hashes, validation files, arm64 architecture and public API scan. Signing also verifies the final app signature.
 
 ```sh
 Verification/check_metal.sh --val-only --studio
+Verification/check_studio_ui.sh --val-only
 Verification/build_metal_ios.sh
 Verification/build_metal_ios.sh --signed DEVELOPMENT_TEAM=YOUR_APPLE_TEAM_ID
 ```
+
+The optional UI check creates and deletes its own iPhone 17 Pro Max simulator on iOS 26.4. Override `STUDIO_SIM_TYPE` and `STUDIO_SIM_RUNTIME` with compatible installed simulator identifiers. It exercises blind search and date filters, inserts and splits, play and step, background recovery, settings, autoscroll, both kinds of EOF and interruption of both benchmark screens. During a take, **Details** shows timing, thermal state and current and peak memory footprint. Simulator timings describe the host.
+
+See [the validation audit](Verification/StudioAudit.md) for the full-pack commands and results. The 12-trial validation screen below uses a separate benchmark.
 
 To install the signed Release, set `DEVICE_ID` to the paired phone’s identifier from `xcrun devicectl list devices` and run
 

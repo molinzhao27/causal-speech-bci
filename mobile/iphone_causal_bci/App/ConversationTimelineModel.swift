@@ -13,12 +13,16 @@ struct ConversationBlock: Identifiable, Equatable {
     let clip: DemoClip
     let firstBin: Int
     let bins: Int
+    private let ranges: [Range<Int>]
+    private let playableBins: Int
 
     init(_ clip: DemoClip, from: Int = 0, bins: Int? = nil, id: UUID = UUID()) {
         self.id = id
         self.clip = clip
         self.firstBin = from
         self.bins = bins ?? clip.bins - from
+        ranges = clip.playbackRanges
+        playableBins = ranges.reduce(0) { $0 + $1.count }
     }
 
     var words: [DemoClip.Word] {
@@ -31,14 +35,26 @@ struct ConversationBlock: Identifiable, Equatable {
     func boundary(after count: Int) -> Int {
         min(words[count - 1].endBin + 32, words[count].startBin)
     }
-    var repeatsDonor: Bool { clip.kind == .silence && bins > clip.bins }
+    var repeatsDonor: Bool { clip.kind == .silence && bins > playableBins }
+
+    // Source runs are fixed at edit time. A loop can cross a donor splice
+    // inside a quantum without skipping time, padding or reading ahead.
+    func sourceRun(at local: Int) throws -> Range<Int> {
+        guard (0..<bins).contains(local), playableBins > 0 else { throw BenchError("Invalid clip position") }
+        var position = (firstBin + local) % playableBins
+        for range in ranges {
+            if position < range.count { return (range.lowerBound + position)..<range.upperBound }
+            position -= range.count
+        }
+        throw BenchError("Missing recording interval")
+    }
     var duration: String { String(format: "%.1f s", Double(bins) / 50) }
 }
 
 /// Edits bind a pause to an actual recording immediately. A later edit to a
 /// following turn can never silently replace the beginning of an earlier pause.
 struct ConversationTimelineModel {
-    static let pauseBins = [75, 150, 250, 500]
+    static let pauseBins = [75, 150, 250, 400, 500]
     let library: DemoClipLibrary
     private(set) var blocks = [ConversationBlock]()
     private(set) var preset: ConversationPreset?
@@ -55,28 +71,29 @@ struct ConversationTimelineModel {
 
     func arrangement(_ preset: ConversationPreset) -> [ConversationBlock]? {
         let clips = library.clips
-        let sentences = clips.filter { $0.kind == .speech && $0.day >= 0 }
+        let sentences = library.t15Speech
         guard let first = sentences.first(where: { $0.id == "val-9" }) ?? sentences.first else { return nil }
         switch preset {
         case .partner:
-            let incoming = clips.filter { $0.kind == .listening }.sorted { $0.bins > $1.bins }
+            let incoming = library.listening.sorted { $0.bins > $1.bins }
             guard let second = sentences.first(where: { $0.id == "val-430" }) ?? sentences.first(where: { $0.id != first.id }),
                 incoming.count >= 2, let rest = library.donor(day: second.day)
             else { return nil }
-            return [.init(first), .init(incoming[0]), .init(rest, bins: 150), .init(second), .init(incoming[1])]
+            return [.init(first), .init(incoming[0]), .init(rest, bins: 150), .init(second),
+                    .init(incoming[1]), .init(library.donor(day: -1) ?? rest, bins: 150)]
         case .pause:
             guard let speech = sentences.first(where: { $0.id == "val-9" && $0.words.count == 5 }) ?? sentences.first(where: { $0.words.count > 1 }),
                 let rest = library.donor(day: speech.day)
             else { return nil }
             let split = ConversationBlock(speech).boundary(after: (speech.words.count + 1) / 2)
-            return [.init(speech, bins: split), .init(rest, bins: 75), .init(speech, from: split), .init(rest, bins: 250)]
+            return [.init(speech, bins: split), .init(rest, bins: 75), .init(speech, from: split), .init(rest, bins: 400)]
         case .contrast:
             let attempted = clips.filter { $0.kind == .speech && $0.day == -1 }
             guard let trial = attempted.first(where: { $0.cue == "choice" }) ?? attempted.first,
                 let heard = clips.first(where: { $0.kind == .listening && $0.cue == trial.cue }),
                 let rest = library.donor(day: trial.day)
             else { return nil }
-            return [.init(heard), .init(trial), .init(rest, bins: 250)]
+            return [.init(heard), .init(trial), .init(rest, bins: 400)]
         case .quiet:
             // A single continuous take. Do not play its long pre-onset twice.
             guard let rest = clips.first(where: { $0.kind == .silence && $0.isContinuous && $0.bins >= 750 }),
@@ -85,7 +102,7 @@ struct ConversationTimelineModel {
                     ($0.words.first?.startBin ?? 0) >= 750
                 })
             else { return nil }
-            return [.init(rest, bins: 750), .init(trial, from: 750), .init(rest, bins: 250)]
+            return [.init(rest, bins: 750), .init(trial, from: 750), .init(rest, bins: 400)]
         }
     }
 
@@ -98,64 +115,122 @@ struct ConversationTimelineModel {
     }
 
     @discardableResult
+    mutating func solo(_ clip: DemoClip) -> Bool {
+        guard library.clips.contains(clip) else { return false }
+        blocks = [ConversationBlock(clip)]
+        preset = nil
+        return true
+    }
+
+    var trailingRest: DemoClip? {
+        // A composed take can finish on a partner or a short pause while
+        // an earlier attempt is still pending. Continue on the most recent
+        // recording day. Never stack another full rest on this edit.
+        guard let last = blocks.last, last.clip.kind != .silence || last.bins < 500,
+              blocks.contains(where: { $0.clip.kind == .speech }) else { return nil }
+        return library.donor(day: last.clip.day)
+    }
+
+    // An explicit edit for a new take. The preceding EOF can be a partial
+    // quantum, so resuming from that decoder state would change the grid.
+    @discardableResult
+    mutating func appendRecordedRest() -> Bool {
+        guard let rest = trailingRest else { return false }
+        return insert(rest, pause: 500) != nil
+    }
+
+    @discardableResult
     mutating func loadRandomConversation() -> Bool {
-        let allSpeech = library.t15Speech
-        guard !allSpeech.isEmpty else { return false }
-        let previous = Set(blocks.filter { $0.clip.kind == .speech }.map(\.clip.id))
-        let preferred = allSpeech.filter { (3...12).contains($0.words.count) && !previous.contains($0.id) }
-        let pool = (preferred.count >= 2 ? preferred : allSpeech).shuffled()
-        let first = pool[0]
-        let second = pool.count > 1 ? pool[1] : pool[0]
-        let listening = library.clips.filter { $0.kind == .listening }.shuffled()
-        func rest(for day: Int) -> DemoClip? {
-            library.donor(day: day) ?? library.clips.first { $0.kind == .silence }
-        }
+        var generator = SystemRandomNumberGenerator()
+        return loadRandomConversation(using: &generator)
+    }
 
+    /// Sample recordings, never decoder outcomes. A seeded generator gives
+    /// the verification runner identical edits for every search and gate.
+    @discardableResult
+    mutating func loadRandomConversation<R: RandomNumberGenerator>(using rng: inout R) -> Bool {
+        let speech = library.t15Speech
+        // Seven prompts occur under two different validation IDs. A
+        // two-word partner clip can also overlap a single-word clip.
+        let previous = Set(blocks.filter { $0.clip.kind == .speech }.map(\.clip.cue))
+        let heard = Set(blocks.filter { $0.clip.kind == .listening }.flatMap { $0.clip.segments.map(\.trial) })
+        let preferred = speech.filter { (3...12).contains($0.words.count) }
+        let fresh = preferred.filter { !previous.contains($0.cue) }
+        let pool = fresh.count >= 2 ? fresh : (preferred.count >= 2 ? preferred : speech)
+        guard let first = pool.randomElement(using: &rng) else { return false }
+        let cue = first.cue
+        let second = pool.filter { $0.id != first.id && $0.cue != cue }.randomElement(using: &rng)
+            ?? speech.first { $0.id != first.id && $0.cue != cue }
+        let partners = library.listening.shuffled(using: &rng)
+        let freshPartners = partners.filter { heard.isDisjoint(with: $0.segments.map(\.trial)) }
+        let partner = freshPartners.first ?? partners.first
+        let used = Set(partner?.segments.map(\.trial) ?? [])
+        func distinct(_ clip: DemoClip) -> Bool { used.isDisjoint(with: clip.segments.map(\.trial)) }
+        let reply = freshPartners.first(where: distinct) ?? partners.first(where: distinct)
+        let style = Int.random(in: 0..<3, using: &rng)
         var result = [ConversationBlock]()
-        let style = Int.random(in: 0..<3)
-        switch style {
-        case 0:
-            // Back-and-forth with partner listening turns and thinking pause.
-            result.append(.init(first))
-            if let p1 = listening.first { result.append(.init(p1)) }
-            if let r = rest(for: second.day) {
-                result.append(.init(r, bins: [75, 150].randomElement()!))
-            }
-            result.append(.init(second))
-            if listening.count >= 2 {
-                result.append(.init(listening[1]))
-            } else if let r = rest(for: second.day) {
-                result.append(.init(r, bins: 150))
-            }
-        case 1:
-            // Mid-sentence hesitation split + partner listening + second turn.
-            if first.words.count >= 4, let mid = rest(for: first.day) {
-                let cut = ConversationBlock(first).boundary(after: (first.words.count + 1) / 2)
-                if cut > 0 && cut < first.bins {
-                    result.append(.init(first, bins: cut))
-                    result.append(.init(mid, bins: 75))
-                    result.append(.init(first, from: cut))
-                } else {
-                    result.append(.init(first))
+
+        func turn(_ clip: DemoClip, hesitate: Bool, hearing: DemoClip?, next: DemoClip? = nil) {
+            // Keep all words, but avoid starting a random turn with e.g.
+            // 30 seconds of pre-onset rest. Solo always keeps the entire trial.
+            let start = max(0, (clip.words.first?.startBin ?? 0) - 150)
+            // Leave room for the 24-quantum quiet hold, the two-quantum
+            // CTC window and eight more quanta for a late final word.
+            // At most 96 bins of the next clip's existing lead-in count.
+            // Keep its last 32 bins clear of that allowance.
+            let lead = min(96, max(0, (next?.words.first?.startBin ?? 0) - 32))
+            let rest = max(0, 34 * 16 - (hearing?.bins ?? 0) - lead)
+            let last = clip.words.last?.endBin ?? clip.bins
+            let end = min(clip.bins, last + (hearing == nil ? rest : min(150, rest)))
+            let block = ConversationBlock(clip, from: start, bins: end - start)
+            var cut: Int?
+            // Two individually short gaps can form one long hesitation
+            // around a weak word. Keep an existing 1.5 s pause on its own.
+            let hasPause = zip(clip.words, clip.words.dropFirst()).contains { $1.startBin - $0.endBin >= 75 }
+            if hesitate, !hasPause, clip.words.count >= 4, let donor = library.donor(day: clip.day) {
+                let middle = (clip.words.count + 1) / 2
+                // Require two words on either side. Don't compound an
+                // already long hesitation or splice at a touching alignment.
+                let candidates = (2...(clip.words.count - 2)).filter {
+                    (16...64).contains(clip.words[$0].startBin - clip.words[$0 - 1].endBin)
                 }
-            } else {
-                result.append(.init(first))
+                if let after = candidates.min(by: { abs($0 - middle) < abs($1 - middle) }) {
+                    let boundary = block.boundary(after: after)
+                    cut = boundary
+                    result.append(.init(clip, from: start, bins: boundary - start))
+                    result.append(.init(donor, bins: 75))
+                }
             }
-            if let p1 = listening.first { result.append(.init(p1)) }
-            result.append(.init(second))
-            if let tail = rest(for: second.day) { result.append(.init(tail, bins: 150)) }
-        default:
-            // Quiet lead-in -> user turn -> partner listening -> thinking pause -> user reply.
-            if let lead = rest(for: first.day) {
-                result.append(.init(lead, bins: [150, 250].randomElement()!))
+            if let cut { result.append(.init(clip, from: cut, bins: end - cut)) }
+            else { result.append(block) }
+            var remaining = rest - (end - last)
+            if let hearing {
+                // Let the speaker finish, then play the reply after 2–3.5 s.
+                // Put any additional rest after the reply, on its own day.
+                let tail = end - last
+                if tail < 100, let donor = library.donor(day: clip.day),
+                   let bins = Self.pauseBins.first(where: { tail + $0 >= 100 }) {
+                    result.append(.init(donor, bins: bins))
+                    remaining -= bins
+                }
+                result.append(.init(hearing))
             }
-            result.append(.init(first))
-            if let p1 = listening.first { result.append(.init(p1)) }
-            if let mid = rest(for: second.day) { result.append(.init(mid, bins: 75)) }
-            result.append(.init(second))
+            if remaining > 0, let donor = library.donor(day: hearing?.day ?? clip.day) {
+                // A short recording can have almost no original tail.
+                // In that case use the longest available pause.
+                let bins = Self.pauseBins.first(where: { $0 >= remaining }) ?? Self.pauseBins.last!
+                result.append(.init(donor, bins: bins))
+            }
         }
 
-        guard !result.isEmpty else { return false }
+        if style == 2, let lead = library.donor(day: first.day),
+           lead.segments.first?.trial != first.segments.first?.trial {
+            result.append(.init(lead, bins: 75))
+        }
+        turn(first, hesitate: style == 1, hearing: partner, next: second)
+        if let second {
+            turn(second, hesitate: false, hearing: style == 0 ? reply : nil)
+        }
         preset = nil
         blocks = result
         return true
@@ -168,14 +243,16 @@ struct ConversationTimelineModel {
         preset = nil
     }
 
-    mutating func insert(_ clip: DemoClip, at position: Int? = nil, pause: Int = 150) {
+    @discardableResult
+    mutating func insert(_ clip: DemoClip, at position: Int? = nil, pause: Int = 150) -> UUID? {
         let i = position ?? blocks.count
         guard (0...blocks.count).contains(i), library.clips.contains(clip),
             clip.kind != .silence || Self.pauseBins.contains(pause)
-        else { return }
+        else { return nil }
         let block = ConversationBlock(clip, bins: clip.kind == .silence ? pause : clip.bins)
         blocks.insert(block, at: i)
         preset = nil
+        return block.id
     }
 
     func pauseSource(at i: Int) -> DemoClip? {
@@ -190,11 +267,13 @@ struct ConversationTimelineModel {
         preset = nil
     }
 
-    mutating func duplicate(_ id: UUID) {
-        guard let i = index(id) else { return }
+    @discardableResult
+    mutating func duplicate(_ id: UUID) -> UUID? {
+        guard let i = index(id) else { return nil }
         let b = blocks[i]
         blocks.insert(.init(b.clip, from: b.firstBin, bins: b.bins), at: i + 1)
         preset = nil
+        return blocks[i + 1].id
     }
 
     /// Destination is a gap in the *original* timeline, including the gap after its final block.
@@ -280,9 +359,9 @@ struct ConversationFrameStream {
         while remaining > 0, index < timeline.blocks.count {
             let block = timeline.blocks[index]
             let clip = block.clip
-            let start = (block.firstBin + local) % clip.bins
-            let n = min(remaining, block.bins - local, clip.bins - start)
-            data.append(try timeline.library.read(clip, from: start, count: n))
+            let run = try block.sourceRun(at: local)
+            let n = min(remaining, block.bins - local, run.count)
+            data.append(try timeline.library.read(clip, from: run.lowerBound, count: n))
             slices.append(.init(block: block, local: local..<(local + n)))
             position += n
             remaining -= n

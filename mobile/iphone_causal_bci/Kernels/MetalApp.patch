@@ -321,7 +321,7 @@
 +                                      day: dayInputs, encoderPositions: metalPositions,
 +                                      archive: archive, configuration: metalConfiguration)
          #else
-           throw BenchError("This pack requires the SIRLOIN Metal build.")
+           throw BenchError("This pack requires the Metal build.")
          #endif
 @@ -453,7 +490,13 @@
          pass2 = nil
@@ -360,10 +360,10 @@
      }
 
      public func reset(day: Int, revisionOnly: Bool = false) throws {
-@@ -500,9 +558,12 @@
-       nextPosition = nil
-       neuralSlots = offset..<offset
-       ctcBlankCount = 0
+@@ -508,9 +566,12 @@
+     // owner calls between synchronous arrivals, with no GPU work in flight.
+     // An external affine override still requires a fresh reset.
+     func bindRecordingDay(_ day: Int) {
 -      affines.fill(
 -        day: day, blocks: dayInputs["day_blocks"]!.halves,
 -        bias: dayInputs["day_bias"]!.halves)
@@ -373,10 +373,10 @@
 +      } else {
 +        affines.fill(day: day, blocks: blocks.halves, bias: bias.halves)
 +      }
-       crossMask()
      }
 
-@@ -542,11 +603,13 @@
+     private func resetState(_ existing: MLState?, function: V2dFunction, seedSinks: Bool = false)
+@@ -549,11 +610,13 @@
          throw BenchError("Day affine must have native geometry and be set before the first chunk")
        }
 
@@ -395,7 +395,7 @@
        }
      }
 
-@@ -582,6 +645,19 @@
+@@ -589,6 +652,19 @@
        let first = width - n
        if first > 0 { buf.halves.update(repeating: 0, count: width * d) }
        let rows = encoder ? encPositions : decPositions
@@ -415,7 +415,7 @@
        if !manifest.bc && start + n <= rows.count / d {
          rows.withUnsafeBufferPointer { values in
            buf.halves.advanced(by: first*d).update(from: values.baseAddress!.advanced(by: start*d), count: n*d)
-@@ -592,7 +668,11 @@
+@@ -599,7 +675,11 @@
          let pos = start + t
          for j in 0..<d {
            let value: Float16
@@ -428,7 +428,7 @@
              value = rows[pos * d + j]
            } else {
              let angle = Float(pos) * inverseFrequency[j % (d / 2)]
-@@ -604,6 +684,27 @@
+@@ -611,6 +691,27 @@
      }
 
      public func append(_ recording: V2dRecording, start: Int, count: Int) throws {
@@ -456,7 +456,7 @@
        let m = manifest
        guard daySelected, !revisionOnly, !partial, (1...16).contains(count), offset <= Int(UInt32.max)-16,
          recording.channels == m.inChannels,
-@@ -615,18 +716,24 @@
+@@ -622,18 +723,24 @@
        let t = clockMs()
        if let kernels, let metalPositions {
          positions(metalPositions, width: 16, start: offset, n: 16, encoder: true)
@@ -484,7 +484,7 @@
        }
        guard let stream, let encState else { throw BenchError("Missing streaming state") }
        let encoder = stream.encoder
-@@ -667,13 +774,65 @@
+@@ -674,13 +781,65 @@
        nextPosition = nil
        ctcBlankCount = count
        crossMask()

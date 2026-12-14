@@ -46,6 +46,9 @@ private struct StudioSession: View {
     @State var timeline: ConversationTimelineModel
     @StateObject private var playback: StudioPlayback
     @State private var hidden = true
+    private enum Tool { case guide, results, folder, benchmark, legacy }
+    @State private var showSettings = false
+    @State private var nextTool: Tool?
     @State private var showInfo = false
     @State private var showResults = false
     @State private var showLegacy = false
@@ -63,6 +66,9 @@ private struct StudioSession: View {
 
     private var editing: Bool { playback.phase == .editing }
     private var playing: Bool { playback.phase == .playing }
+    private var settings: Binding<StudioConfiguration> {
+        Binding(get: { playback.configuration }, set: { playback.configure($0) })
+    }
     private var warmupDirectory: URL? {
         scene == .active && !showLegacy && !showV2dBench ? playback.configuration.directory : nil
     }
@@ -110,6 +116,10 @@ private struct StudioSession: View {
             if warmupDirectory != nil { await playback.prewarm() }
         }
         .onChange(of: scene) { _, phase in if phase != .active { playback.pause() } }
+        .onChange(of: showResults) { _, showing in if showing { playback.pause() } }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            Task { await playback.releaseIdleModel() }
+        }
         .onDisappear { Task { await playback.close() } }
         .sheet(isPresented: $showLegacy) { DemoView().presentationDragIndicator(.visible) }
         .sheet(isPresented: $showV2dBench) {
@@ -123,6 +133,9 @@ private struct StudioSession: View {
             }
             .tint(StudioInk.speech)
             .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showSettings, onDismiss: openTool) {
+            decoderSettings.presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showResults) {
             ReplayResults(playback: playback).presentationDragIndicator(.visible)
@@ -156,8 +169,18 @@ private struct StudioSession: View {
                 blocks: timeline.blocks,
                 total: timeline.bins,
                 hidden: hidden,
+                replayWithRest: replayWithRest,
                 showResults: $showResults
             )
+        }
+    }
+
+    private var replayWithRest: (() -> Void)? {
+        guard playback.phase == .finished, playback.transcript.pending, timeline.trailingRest != nil else { return nil }
+        return {
+            guard playback.phase == .finished, playback.transcript.pending,
+                  timeline.appendRecordedRest() else { return }
+            playback.start(timeline)
         }
     }
 
@@ -224,59 +247,9 @@ private struct StudioSession: View {
                 .accessibilityLabel("Replay diagnostics")
             }
 
-            Menu {
-                Button("Studio guide", systemImage: "info.circle") {
-                    playback.pause()
-                    showInfo = true
-                }
-                if !editing {
-                    Button("Replay diagnostics", systemImage: "chart.bar") {
-                        showResults = true
-                    }
-                }
-                if editing {
-                    Menu {
-                        Button("Choose model folder", systemImage: "folder") { chooseModel() }
-                        if let embedded = playback.embedded, playback.configuration.model != embedded {
-                            Button("Use embedded model", systemImage: "iphone") {
-                                playback.selectModel(embedded.directory)
-                            }
-                        }
-                        if playback.configuration.model?.usesMetal == true {
-                            Picker("Search", selection: $playback.configuration.beam) {
-                                Text("Greedy").tag(1)
-                                Text("Beam-3").tag(3)
-                            }
-                        }
-                        if let value = playback.configuration.model?.calibratedLabel {
-                            Toggle("Calibrated gate · \(value)", isOn: Binding(
-                                get: { !playback.configuration.useFixedGate },
-                                set: { playback.configuration.useFixedGate = !$0 }
-                            ))
-                        } else {
-                            Label("Fixed 0.35 · No audited calibration", systemImage: "lock")
-                                .foregroundStyle(.secondary)
-                        }
-                        Toggle("Long pause hold (3.84 s)", isOn: $playback.configuration.extendedHold)
-                    } label: {
-                        Label("Decoder", systemImage: "slider.horizontal.3")
-                        Text(playback.configuration.modeLabel)
-                    }
-                    Section("Tools") {
-                        Button("Causal-v2d validation", systemImage: "gauge.with.dots.needle.67percent") {
-                            Task {
-                                await playback.close()
-                                showV2dBench = true
-                            }
-                        }
-                        Button("Legacy Core ML baseline (Whisper-Base)", systemImage: "waveform") {
-                            Task {
-                                await playback.close()
-                                showLegacy = true
-                            }
-                        }
-                    }
-                }
+            Button {
+                playback.pause()
+                showSettings = true
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 15, weight: .medium))
@@ -288,6 +261,96 @@ private struct StudioSession: View {
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("Studio settings and benchmarks")
+        }
+    }
+
+    private var decoderSettings: some View {
+        NavigationStack {
+            List {
+                Section {
+                    LabeledContent("Model", value: playback.configuration.model?.source ?? "Choose model")
+                    if editing {
+                        Button("Choose model folder", systemImage: "folder") { selectTool(.folder) }
+                        if let embedded = playback.embedded, playback.configuration.model != embedded {
+                            Button("Use embedded model", systemImage: "iphone") {
+                                playback.selectModel(embedded.directory)
+                            }
+                        }
+                    }
+                } header: { Text("Speech BCI") } footer: {
+                    Text(playback.modelName)
+                }
+
+                Section {
+                    if playback.configuration.model?.usesMetal == true {
+                        Picker("Search", selection: settings.beam) {
+                            Text("Greedy").tag(1)
+                            Text("Beam-3").tag(3)
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                    if let value = playback.configuration.model?.calibratedLabel {
+                        Toggle("Calibrated gate · \(value)", isOn: Binding(
+                            get: { !playback.configuration.useFixedGate },
+                            set: { settings.useFixedGate.wrappedValue = !$0 }
+                        ))
+                    }
+                    Toggle("Long pause hold", isOn: settings.extendedHold)
+                } header: { Text("Decoder") } footer: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(playback.configuration.modeLabel)
+                        Text(playback.configuration.extendedHold ?
+                             "12 stable EOS updates (3.84 s) or 24 inactive updates (7.68 s) with the last 12 stable. A single word with only one active update gets twice the quiet time." :
+                             "5 stable EOS updates (1.60 s) or 8 stable quiet updates (2.56 s). A hesitation may split a turn.")
+                        if !playback.configuration.useFixedGate {
+                            Text("A more sensitive gate can wake during rest or delay a quiet release.")
+                        }
+                        if !editing { Text("Return to Studio to change settings between takes.") }
+                    }
+                }
+                .disabled(!editing)
+
+                Section("Tools") {
+                    Button("Studio guide", systemImage: "info.circle") { selectTool(.guide) }
+                    if editing {
+                        Button("Causal-v2d validation", systemImage: "gauge.with.dots.needle.67percent") {
+                            selectTool(.benchmark)
+                        }
+                        Button("Legacy Core ML baseline (Whisper-Base)", systemImage: "waveform") {
+                            selectTool(.legacy)
+                        }
+                    } else {
+                        Button("Replay diagnostics", systemImage: "chart.bar") { selectTool(.results) }
+                    }
+                }
+            }
+            .navigationTitle("Studio Settings").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done") { showSettings = false } }
+        }
+        .tint(StudioInk.speech)
+    }
+
+    // Dismiss the current presentation before opening another. In
+    // particular, a folder picker must not race a closing settings sheet.
+    private func selectTool(_ tool: Tool) {
+        nextTool = tool
+        showSettings = false
+    }
+
+    private func openTool() {
+        defer { nextTool = nil }
+        switch nextTool {
+        case .guide: showInfo = true
+        case .results: showResults = true
+        case .folder: chooseModel()
+        case .benchmark, .legacy:
+            let benchmark = nextTool == .benchmark
+            Task {
+                await playback.close()
+                guard editing else { return }
+                if benchmark { showV2dBench = true } else { showLegacy = true }
+            }
+        case nil: break
         }
     }
 
@@ -411,13 +474,16 @@ private struct StudioGuide: View {
                     } else {
                         Text("This build has historical spikes only. Run scripts/export_demo_conversation_pack.py --val-only with the two April 7 MAT files, then rebuild to add partner trials.")
                     }
-                    Text("Pauses use guarded pre-onset recordings from the same day or April 7 inter-trial rest. Longer pauses may join donors. Short donor loops are marked. Presets illustrate selected examples. They do not estimate overall accuracy.")
+                    Text("Pauses use same-day pre-onset recordings or April 7 inter-trial rest. Joined pre-onset clips leave an extra 800 ms before each splice. Short loops are marked.")
+                    Text("The dice pairs two sentences with partner recordings from a separate task. The order is illustrative. Solo plays the complete original trial. In the browser, tap a selected date again to show all sessions.")
+                    Text("Presets illustrate selected examples. They do not estimate overall accuracy. Return to Studio between takes to change search, gate or hold settings.")
                 }
                 Section("Live decoding") {
                     LabeledContent("Model", value: playback.modelName)
                     LabeledContent("Lookahead", value: playback.lookahead)
                     LabeledContent("Operating mode", value: playback.configuration.modeLabel)
-                    Text("The app sends up to 16 observed frames per update. Only a CTC wake opens a turn. The meter uses the second-highest nonblank probability in the last 32 frames. The encoder keeps up to 144 idle frames and the wake day’s calibration while speaking.")
+                    Text("Each update uses up to 16 observed frames. Only a CTC wake opens a turn. The meter uses the second-highest nonblank probability in the last 32 frames. The encoder keeps up to 144 idle frames.")
+                    Text("During a turn, the first full update from a new recording day uses that day’s calibration. When the context fills, the app keeps the visible words and replays up to 192 recent frames.")
                     if let model = playback.configuration.model, let value = model.calibratedLabel {
                         Text(playback.configuration.useFixedGate
                              ? "The fixed gate opens at 0.35. This checkpoint also has a training-calibrated threshold of \(value)."
@@ -426,13 +492,14 @@ private struct StudioGuide: View {
                         Text("The gate stays fixed at 0.35 unless a checkpoint with an audited calibration is selected.")
                     }
                     Text(playback.configuration.extendedHold ?
-                        "Long hold requires 12 stable EOS or 12 quiet WAIT/EOS updates (3.84 s). The editable trailing pauses give the model time to release." :
+                        "Long hold requires 12 stable EOS updates (3.84 s), or 24 inactive updates (7.68 s) with stable text and WAIT or EOS for the last 12. A single word with just one active update gets 48 inactive updates (15.36 s) in case speech resumes." :
                         "Standard hold requires 5 stable EOS or 8 quiet WAIT/EOS updates. No clip ending forces a release.")
                     Text("A word can become stable once another word follows it, three updates agree and confidence reaches 75%. No second pass or external language model runs.")
                 }
                 Section("Reading the numbers") {
                     Text("A listening leak requires a new turn to wake and display words in the same partner clip. Details count late words from an earlier turn separately. Pause words include all new displays. A retraction does not erase an event. The last frame of each update determines its clip.")
-                    Text("Stream WER updates when a turn releases. Details also compare the current draft with speech references whose word ends have passed. The final released score counts undelivered words as missed speech. These numbers describe this demo sample.")
+                    Text("During playback, WER updates at each release. At the end, Displayed WER includes any unreleased words still on screen. Released WER counts only autonomous endpoints. The recording ending never forces a release. These numbers describe this demo sample.")
+                    Text("If a take ends with unreleased speech, you can add 10 seconds of recorded rest from the last session and replay from the start. The added pause stays in the timeline until you remove it. To separate turns that ran together, return to Studio and lengthen the pause between them.")
                 }
                 Section("Model folder") {
                     Text(playback.configuration.model?.source ?? "No trained model selected")

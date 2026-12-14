@@ -17,6 +17,7 @@ struct DemoView: View {
     @AppStorage(EncoderMode.benchmarkKey) private var benchmarkEncoder = EncoderMode.prefixReencode
     @State private var showBenchmark = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scene
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalSize
 
@@ -32,6 +33,13 @@ struct DemoView: View {
         .background(StudioInk.canvas.ignoresSafeArea())
         .foregroundStyle(StudioInk.primary)
         .task(id: demo.selected) { await demo.loadPreview() }
+        .onChange(of: scene) { _, phase in
+            guard phase != .active else { return }
+            // A paced replay can't catch up in the background. Stop before
+            // the next Core ML request and leave completed messages intact.
+            demo.stop()
+            benchmark.run?.cancel()
+        }
         .onDisappear { Task { await demo.prepareBenchmark() } }
         .sheet(isPresented: $showBenchmark) {
             BenchmarkSheet(

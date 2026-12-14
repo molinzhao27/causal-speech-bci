@@ -46,6 +46,7 @@ targets:
         CODE_SIGN_IDENTITY: "Apple Development"
         PRODUCT_BUNDLE_IDENTIFIER: org.bitexperiments.CausalBCIBench
         GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: "Speech BCI"
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         TARGETED_DEVICE_FAMILY: "1"

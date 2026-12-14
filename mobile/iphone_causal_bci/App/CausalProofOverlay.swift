@@ -45,30 +45,46 @@ struct CausalProofOverlay: View {
     let blocks: [ConversationBlock]
     let total: Int
     let hidden: Bool
+    let replayWithRest: (() -> Void)?
     @Binding var showResults: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var verticalSize
 
     var body: some View {
         GeometryReader { geo in
             let compact = geo.size.height < 520
-            VStack(spacing: 0) {
-                scrubber
-                    .padding(.bottom, compact ? 8 : 12)
-                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-
-                transcript
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                if !hidden {
-                    targets
-                        .padding(.top, 8)
+            if verticalSize == .compact && !typeSize.isAccessibilitySize {
+                // A stacked raster and controls can consume the entire
+                // transcript when the phone turns sideways during a take.
+                HStack(alignment: .top, spacing: 18) {
+                    conversation(compact: true)
+                    signals(compact: true).frame(width: geo.size.width * 0.46)
                 }
-
-                neuralDock(compact: compact)
-                    .padding(.top, compact ? 8 : 12)
-                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            } else {
+                VStack(spacing: 0) {
+                    conversation(compact: compact)
+                    signals(compact: compact)
+                }
             }
+        }
+    }
+
+    private func conversation(compact: Bool) -> some View {
+        VStack(spacing: 0) {
+            scrubber
+                .padding(.bottom, compact ? 8 : 12)
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            transcript.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func signals(compact: Bool) -> some View {
+        VStack(spacing: 0) {
+            if !hidden { targets.padding(.top, 8) }
+            neuralDock(compact: compact)
+                .padding(.top, compact ? 8 : 12)
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         }
     }
 
@@ -122,22 +138,33 @@ struct CausalProofOverlay: View {
 
             if playback.phase == .finished {
                 HStack(spacing: 8) {
-                    Text("\(playback.transcript.releases) \(playback.transcript.releases == 1 ? "turn" : "turns") released")
+                    Text(playback.transcript.finishSummary)
                         .font(.caption)
                         .foregroundStyle(StudioInk.subtle)
-                    Spacer()
+                        .lineLimit(2)
+                    Spacer(minLength: 4)
                     Button {
-                        showResults = true
+                        if let replayWithRest { replayWithRest() }
+                        else { showResults = true }
                     } label: {
                         HStack(spacing: 4) {
-                            Text("View results")
-                            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                            if replayWithRest != nil {
+                                Image(systemName: "arrow.counterclockwise")
+                                Text("Replay + 10 s recorded rest")
+                            } else {
+                                Text("View results")
+                                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                            }
                         }
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(StudioInk.speech)
+                        .lineLimit(2)
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                     }
+                    .accessibilityLabel(replayWithRest == nil ? "View results" : "Replay with 10 seconds of recorded rest")
+                    .accessibilityHint(replayWithRest == nil ? "Opens replay diagnostics" :
+                        "Adds a same-day pause to the timeline and starts a new take.")
                 }
                 .padding(.top, 2)
             }
@@ -183,13 +210,6 @@ struct CausalProofOverlay: View {
                     ForEach(feed.messages) { message in
                         bubble(message)
                     }
-                    if playback.phase == .finished && feed.pending {
-                        Text("Draft still open — add a trailing pause to allow an autonomous endpoint.")
-                            .font(.caption)
-                            .foregroundStyle(StudioInk.listening)
-                            .frame(maxWidth: .infinity, alignment: .trailing)
-                            .padding(.top, 2)
-                    }
                     Color.clear.frame(height: 2).id("last")
                 }
                 .padding(.vertical, 8)
@@ -202,7 +222,10 @@ struct CausalProofOverlay: View {
                 }
             }
             .onChange(of: playback.phase) { _, phase in
-                if phase == .finished && feed.pending { reader.scrollTo("last", anchor: .bottom) }
+                if phase == .finished { reader.scrollTo("last", anchor: .bottom) }
+            }
+            .onChange(of: hidden) { _, _ in
+                reader.scrollTo("last", anchor: .bottom)
             }
             .overlay {
                 if feed.messages.isEmpty {
@@ -231,7 +254,8 @@ struct CausalProofOverlay: View {
 
     private func bubble(_ message: ConversationMessage) -> some View {
         let incoming = message.isPartner
-        let live = message.endpoint == nil && !incoming
+        let finished = playback.phase == .finished
+        let live = !finished && message.endpoint == nil && !incoming
         let stable = live ? min(message.stable, message.words.count) : message.words.count
         let base = message.words.prefix(stable).joined(separator: " ")
         let tail = message.words.dropFirst(stable).joined(separator: " ")
@@ -282,20 +306,12 @@ struct CausalProofOverlay: View {
 
             if !incoming {
                 HStack(spacing: 5) {
-                    if live {
-                        Circle().fill(StudioInk.speech).frame(width: 5, height: 5)
-                        if let result = playback.prediction, result.hold > 0 {
-                            Text("Releasing \(result.hold)/\(result.holdGoal)")
-                                .monospacedDigit()
-                        } else {
-                            Text("Live")
-                        }
-                    } else if let endpoint = message.endpoint {
-                        Text("Released · \(endpoint.rawValue)")
-                    }
+                    if live { Circle().fill(StudioInk.speech).frame(width: 5, height: 5) }
+                    Text(message.status(finished: finished, prediction: playback.prediction))
+                        .monospacedDigit()
                 }
                 .font(.caption2)
-                .foregroundStyle(live ? StudioInk.subtle : StudioInk.tertiary)
+                .foregroundStyle(StudioInk.subtle)
                 .padding(.horizontal, 4)
             }
         }
@@ -306,7 +322,7 @@ struct CausalProofOverlay: View {
 
     private func neuralDock(compact: Bool) -> some View {
         let result = playback.prediction
-        let on = result?.fired == true
+        let on = playback.phase != .finished && result?.fired == true
         let score = playback.configuration.meterPosition(result?.score ?? 0)
         let marker = playback.configuration.meterPosition(playback.threshold)
 
@@ -358,7 +374,9 @@ struct CausalProofOverlay: View {
     }
 
     private func gateStatus(_ result: ConversationPrediction?) -> String {
+        if playback.phase == .finished { return "Final sample" }
         guard let result else { return "Idle" }
+        if result.endpoint != nil { return "Released" }
         if result.hold > 0 { return "Hold \(result.hold)/\(result.holdGoal)" }
         if result.fired { return "Active" }
         if result.awake { return "Decoding" }
@@ -367,8 +385,7 @@ struct CausalProofOverlay: View {
 
     private var telemetryBar: some View {
         let feed = playback.transcript
-        let done = playback.phase == .finished
-        let wer = done ? feed.deliveredWER : feed.werAtLastRelease
+        let headline = feed.headline(finished: playback.phase == .finished)
         let chunkWarn = (playback.latency ?? 0) > playback.lastBudgetMs
         let leakWarn = feed.leakedBlocks > 0
         let falseWarn = feed.silenceFalseWords > 0
@@ -382,9 +399,8 @@ struct CausalProofOverlay: View {
                         .font(.caption2.weight(.medium).monospacedDigit())
                         .foregroundStyle(StudioInk.primary)
                     Spacer(minLength: 0)
-                    if let wer {
-                        metric(done ? "Released WER (demo sample)" : "Stream WER (demo sample)",
-                               String(format: "%.1f%%", wer * 100))
+                    if let wer = headline.wer {
+                        metric(headline.label, String(format: "%.1f%%", wer * 100))
                     }
                 }
                 HStack(spacing: 10) {
@@ -448,17 +464,24 @@ struct ReplayResults: View {
                     LabeledContent("Model", value: playback.modelName)
                     LabeledContent("Operating mode", value: playback.configuration.modeLabel)
                     LabeledContent("CTC wake threshold", value: String(playback.threshold))
-                    LabeledContent("EOS / quiet hold", value: playback.configuration.extendedHold
-                        ? "12 / 12 chunks" : "5 / 8 chunks")
+                    LabeledContent("EOS / inactive chunks", value: playback.configuration.extendedHold
+                        ? "12 / 24" : "5 / 8")
+                    LabeledContent("Stable quiet chunks", value: playback.configuration.extendedHold ? "12" : "8")
+                    if playback.configuration.extendedHold {
+                        LabeledContent("One word with one CTC hit", value: "48 quiet chunks")
+                    }
+                    LabeledContent("Window rollovers", value: "\(feed.rollovers)")
+                    LabeledContent("Context resets after pauses", value: "\(feed.refreshes)")
                 } header: { Text("Causal guarantee & decoder") }
 
                 Section {
                     LabeledContent("Released turns", value: "\(feed.releases)")
-                    LabeledContent("Pending draft", value: feed.pending ? "Yes" : "No")
-                    LabeledContent("Stream WER, including draft", value: errors(feed.liveEdits, feed.referenceCount))
+                    LabeledContent(playback.phase == .finished ? "Unreleased at end" : "Pending draft",
+                                   value: feed.pending ? "Yes" : "No")
+                    LabeledContent("Displayed WER", value: errors(feed.liveEdits, feed.referenceCount))
                     LabeledContent("Released WER", value: errors(feed.deliveredEdits, feed.referenceCount))
                 } header: { Text("Attempted speech · demo sample") } footer: {
-                    Text("Edit counts include insertions. A draft still on screen at the end does not count as released.")
+                    Text("Displayed WER includes the last visible words. Released WER only counts autonomous endpoints. Any words still unreleased at the end count as missed. To allow more time for an endpoint, append a recorded pause in Studio.")
                 }
 
                 Section {
@@ -486,12 +509,34 @@ struct ReplayResults: View {
                     LabeledContent("Median chunk", value: milliseconds(chunks.p50))
                     LabeledContent("95th percentile", value: milliseconds(chunks.p95))
                     LabeledContent("Over playback budget", value: "\(playback.overBudget) / \(chunks.count)")
-                    LabeledContent("Current chunk budget", value: milliseconds(320 / playback.speed))
+                    LabeledContent("Last chunk budget", value: milliseconds(playback.lastBudgetMs))
                     LabeledContent("Median word lag", value: milliseconds(lag.p50))
                     LabeledContent("Aligned correct words", value: "\(lag.count)")
-                } header: { Text("On-device timing") } footer: {
-                    Text("Chunk time measures inference. Each arrival gets 320 ms divided by playback speed. Word lag uses the first surviving display of each correct, released sentence word at 1× recording time, plus chunk compute, minus its aligned end. It excludes scheduling delays, pauses in playback and isolated word trials.")
+                } header: {
+                    #if targetEnvironment(simulator)
+                    Text("Simulator timing")
+                    #else
+                    Text("On-device timing")
+                    #endif
+                } footer: {
+                    Text("Chunk time measures inference. The budget is 20 ms per recorded frame divided by playback speed, up to 320 ms at 1×. Word lag uses the first surviving display of each correct, released sentence word at 1× recording time, plus chunk compute, minus its aligned end. It excludes scheduling delays, pauses in playback and isolated word trials.")
                 }
+
+                Section {
+                    // Read system counters only while diagnostics are open.
+                    TimelineView(.periodic(from: .now, by: 2)) { _ in
+                        let memory = footprint()
+                        VStack(spacing: 10) {
+                            LabeledContent("Thermal state", value: thermalName(ProcessInfo.processInfo.thermalState).capitalized)
+                            if memory.current > 0 {
+                                LabeledContent("App footprint", value: String(format: "%.1f MB", memory.current))
+                            }
+                            if memory.peak > 0 {
+                                LabeledContent("Peak since launch", value: String(format: "%.1f MB", memory.peak))
+                            }
+                        }
+                    }
+                } header: { Text("Current conditions") }
             }
             .monospacedDigit()
             .navigationTitle("Replay Diagnostics")

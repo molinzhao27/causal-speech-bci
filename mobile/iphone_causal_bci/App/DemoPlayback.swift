@@ -202,7 +202,8 @@ actor StudioInference {
 
     func invalidate() { decoder?.rewind() }
 
-    func prepare(_ settings: StudioConfiguration, index: String, prewarming: Bool = false) throws {
+    func prepare(_ settings: StudioConfiguration, index: String, prewarming: Bool = false,
+                 after quiet: ConversationDecoder.QuietContext? = nil) throws {
         try Task.checkCancellation()
         guard let model = settings.model else {
             throw BenchError("Select the trained CausalV2d model folder to decode this session.")
@@ -228,18 +229,19 @@ actor StudioInference {
         }
         decoder.updateGate(fixedThreshold: settings.useFixedGate, extendedHold: settings.extendedHold)
         try decoder.selectBeam(settings.beam)
-        decoder.rewind()
+        decoder.rewind(after: quiet)
         if prewarming {
             try Task.checkCancellation()
             try autoreleasepool { try decoder.warmUp() }
         }
     }
 
-    func consume(_ data: Data, day: Int, dayStart: Int) throws -> (ConversationPrediction, Double) {
+    func consume(_ data: Data, day: Int, dayStart: Int) throws
+        -> (ConversationPrediction, Double, ConversationDecoder.QuietContext?) {
         guard let decoder else { throw BenchError("No active decoder") }
         let start = clockMs()
         let prediction = try autoreleasepool { try decoder.consume(data, day: day, dayStart: dayStart) }
-        return (prediction, clockMs() - start)
+        return (prediction, clockMs() - start, prediction.endpoint == .quiet ? decoder.quietContext : nil)
     }
 }
 
@@ -247,7 +249,7 @@ actor StudioInference {
 final class StudioPlayback: ObservableObject {
     enum Phase { case editing, loading, playing, paused, finished }
 
-    @Published var configuration: StudioConfiguration
+    @Published private(set) var configuration: StudioConfiguration
     @Published var speed = 1.0
     @Published var error: String?
     private(set) var modelError = false
@@ -278,6 +280,7 @@ final class StudioPlayback: ObservableObject {
     private var token: UUID?
     private var cursor: ConversationFrameStream?
     private var lastRelease: ConversationFrameStream?
+    private var lastQuiet: ConversationDecoder.QuietContext?
     private var predicting = false
     private var pauseRequested = false
     private var arrivalStart: ContinuousClock.Instant?
@@ -291,8 +294,16 @@ final class StudioPlayback: ObservableObject {
         embedded = settings.model?.isEmbedded == true ? settings.model : nil
     }
 
+    // A paused replay retains the exact decoder that produced its prefix.
+    // Reject stale menu callbacks as well as folder changes during a take.
+    func configure(_ settings: StudioConfiguration) {
+        guard phase == .editing, configuration.model == settings.model else { return }
+        configuration = settings
+    }
+
     @discardableResult
     func selectModel(_ url: URL) -> Bool {
+        guard phase == .editing else { return false }
         do {
             let model = try StudioModel.inspect(url, index: index)
             configuration.model = model
@@ -337,7 +348,9 @@ final class StudioPlayback: ObservableObject {
 
     func start(_ timeline: ConversationTimelineModel, step: Bool = false) {
         guard !timeline.blocks.isEmpty, phase != .playing && phase != .loading else { return }
-        let resume = phase == .paused
+        // A delayed editor action may replace the timeline while paused.
+        // Never run the old cursor against the new recording's duration.
+        let resume = phase == .paused && cursor?.timeline.blocks == timeline.blocks
         if !resume {
             reset()
             cursor = ConversationFrameStream(timeline)
@@ -357,7 +370,8 @@ final class StudioPlayback: ObservableObject {
             var loadingModel = !resume
             do {
                 if !resume || needsRecovery {
-                    try await worker.prepare(settings, index: timeline.library.valIndexSha256)
+                    try await worker.prepare(settings, index: timeline.library.valIndexSha256,
+                                             after: needsRecovery ? lastQuiet : nil)
                     try Task.checkCancellation()
                     loadingModel = false
                     // After a denied submission the GPU may have advanced only
@@ -394,16 +408,21 @@ final class StudioPlayback: ObservableObject {
                     // Advance the cursor only after a successful GPU return.
                     guard var next = cursor, let packet = try next.next() else { throw BenchError("Recording ended early") }
                     predicting = true
-                    let (result, ms) = try await worker.consume(packet.samples, day: packet.arrival.clip.day,
-                                                                dayStart: packet.dayStart)
+                    let (result, ms, quiet) = try await worker.consume(packet.samples, day: packet.arrival.clip.day,
+                                                                       dayStart: packet.dayStart)
                     try Task.checkCancellation()
                     predicting = false
                     cursor = next
-                    if result.endpoint != nil { lastRelease = next }
+                    if result.endpoint != nil {
+                        lastRelease = next
+                        lastQuiet = quiet
+                    }
                     latency = ms
                     chunks += 1
                     timings.append(ms)
-                    lastBudgetMs = 320 / replaySpeed
+                    // A final partial quantum arrives on the recording
+                    // clock. It doesn't have a full 320 ms of headroom.
+                    lastBudgetMs = Double(packet.count * 20) / replaySpeed
                     if ms > lastBudgetMs { overBudget += 1 }
                     current = packet.arrival
                     consumedInBlock = packet.slices.last?.local.upperBound ?? 0
@@ -460,6 +479,7 @@ final class StudioPlayback: ObservableObject {
         predicting = false
         cursor = nil
         lastRelease = nil
+        lastQuiet = nil
         needsRecovery = false
         phase = .editing
         transcript = ConversationTranscript()
@@ -478,6 +498,15 @@ final class StudioPlayback: ObservableObject {
     func close() async {
         reset()
         await job?.value
+        guard phase == .editing else { return }
+        await worker.unload()
+    }
+
+    func releaseIdleModel() async {
+        // Reclaim the KV pages on a system memory warning. Recovery, if
+        // needed, uses exactly the same observed-prefix path as suspension.
+        guard phase != .loading && phase != .playing else { return }
+        if phase == .paused { needsRecovery = true }
         await worker.unload()
     }
 }

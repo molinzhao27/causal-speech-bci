@@ -20,7 +20,7 @@ struct StudioModel: Equatable {
     var calibratedLabel: String? { calibratedThreshold.map { String(format: "%.3g", $0) } }
     var isEmbedded: Bool { directory.standardizedFileURL == Bundle.main.resourceURL?.standardizedFileURL }
     var source: String {
-        let label = isEmbedded ? "Embedded Model" : directory.lastPathComponent
+        let label = isEmbedded ? "Embedded Model" : "Selected Model"
         return Self.calibrations[checkpoint].map { "\(label) (\($0.name))" } ?? label
     }
 

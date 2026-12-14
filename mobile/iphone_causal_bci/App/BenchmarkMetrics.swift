@@ -64,38 +64,47 @@ func prefixCount<T: Equatable>(_ a: [T], _ b: [T]) -> Int {
 func align(_ ref: [String], _ hyp: [String], partial: Bool = false) -> (
     edits: Int, pairs: [(Int, Int)]
 ) {
-    struct Cell { var edits = 0, hits = 0, op = 0 }
+    // Only the traceback needs the full grid. Keep one byte per direction
+    // so opening word-lag details on a long take doesn't allocate three
+    // machine integers for each reference/hypothesis pair.
+    struct Cell { var edits = 0, hits = 0 }
     let width = hyp.count + 1
-    var dp = Array(repeating: Cell(), count: (ref.count + 1) * width)
-    for i in 0...ref.count { dp[i * width] = Cell(edits: i, op: 1) }
-    for j in 0...hyp.count { dp[j] = Cell(edits: j, op: 2) }
+    var direction = Array(repeating: UInt8(2), count: (ref.count + 1) * width)
+    var row = (0...hyp.count).map { Cell(edits: $0) }
+    var best = row[hyp.count], i = 0
     for (ri, r) in ref.enumerated() {
+        let offset = (ri + 1) * width
+        var diagonal = row[0]
+        row[0] = Cell(edits: ri + 1)
+        direction[offset] = 1
         for (hj, h) in hyp.enumerated() {
-            let ix = (ri + 1) * width + hj + 1
-            let diagonal = dp[ix - width - 1]
-            let up = dp[ix - width]
-            let left = dp[ix - 1]
-            let candidates = [
-                Cell(
-                    edits: diagonal.edits + (r == h ? 0 : 1), hits: diagonal.hits + (r == h ? 1 : 0), op: 0),
-                Cell(edits: up.edits + 1, hits: up.hits, op: 1),
-                Cell(edits: left.edits + 1, hits: left.hits, op: 2),
-            ]
-            dp[ix] = candidates.min { ($0.edits, -$0.hits, $0.op) < ($1.edits, -$1.hits, $1.op) }!
+            let up = row[hj + 1], left = row[hj]
+            let match = r == h
+            var cell = Cell(edits: diagonal.edits + (match ? 0 : 1), hits: diagonal.hits + (match ? 1 : 0))
+            var op: UInt8 = 0
+            // A strict improvement leaves ties in diagonal, up, left order.
+            if (up.edits + 1, -up.hits) < (cell.edits, -cell.hits) {
+                cell = Cell(edits: up.edits + 1, hits: up.hits)
+                op = 1
+            }
+            if (left.edits + 1, -left.hits) < (cell.edits, -cell.hits) {
+                cell = Cell(edits: left.edits + 1, hits: left.hits)
+                op = 2
+            }
+            direction[offset + hj + 1] = op
+            diagonal = up
+            row[hj + 1] = cell
+        }
+        let end = row[hyp.count]
+        if !partial || (end.edits, -end.hits, abs(ri + 1 - hyp.count)) < (best.edits, -best.hits, abs(i - hyp.count)) {
+            i = ri + 1
+            best = end
         }
     }
-    var i =
-        partial
-        ? (0...ref.count).min { a, b in
-            let x = dp[a * width + hyp.count]
-            let y = dp[b * width + hyp.count]
-            return (x.edits, -x.hits, abs(a - hyp.count)) < (y.edits, -y.hits, abs(b - hyp.count))
-        }! : ref.count
     var j = hyp.count
-    let edits = dp[i * width + j].edits
     var pairs = [(Int, Int)]()
     while i > 0 || j > 0 {
-        switch dp[i * width + j].op {
+        switch direction[i * width + j] {
         case 0:
             i -= 1
             j -= 1
@@ -104,7 +113,7 @@ func align(_ ref: [String], _ hyp: [String], partial: Bool = false) -> (
         default: j -= 1
         }
     }
-    return (edits, pairs.reversed())
+    return (best.edits, pairs.reversed())
 }
 
 struct BPETokenizer {

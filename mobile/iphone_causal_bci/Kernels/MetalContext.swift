@@ -77,7 +77,7 @@ private func mapWeights(_ url: URL, device: MTLDevice, spec: MetalSpec) throws -
     sha.update(
       bufferPointer: UnsafeRawBufferPointer(start: ptr.advanced(by: hashed - start), count: end - hashed))
     hashed = end
-    buffer.label = "SIRLOIN packed weights"
+    buffer.label = "Speech BCI packed weights"
     for (name, t) in entries[i..<j] {
       result[name] = MetalWeight(buffer: buffer, offset: t.offset - start, spec: t)
     }

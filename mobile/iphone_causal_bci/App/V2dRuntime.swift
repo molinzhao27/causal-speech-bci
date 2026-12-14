@@ -407,7 +407,7 @@ extension CausalStreamingEngine {
           kernels = try MetalSession(m, directory: directory, meta: meta, positions: decPositions,
                                       day: dayInputs, encoderPositions: metalPositions)
         #else
-          throw BenchError("This pack requires the SIRLOIN Metal build.")
+          throw BenchError("This pack requires the Metal build.")
         #endif
       } else {
         prompt = try bundle.load("prefill", units: units)
@@ -500,10 +500,17 @@ extension CausalStreamingEngine {
       nextPosition = nil
       neuralSlots = offset..<offset
       ctcBlankCount = 0
+      bindRecordingDay(day)
+      crossMask()
+    }
+
+    // Only a calibration from this model's immutable table. The Studio
+    // owner calls between synchronous arrivals, with no GPU work in flight.
+    // An external affine override still requires a fresh reset.
+    func bindRecordingDay(_ day: Int) {
       affines.fill(
         day: day, blocks: dayInputs["day_blocks"]!.halves,
         bias: dayInputs["day_bias"]!.halves)
-      crossMask()
     }
 
     private func resetState(_ existing: MLState?, function: V2dFunction, seedSinks: Bool = false)

@@ -7,8 +7,8 @@ xcrun --sdk macosx metal -std=metal3.0 -mmacosx-version-min=15.0 -fno-fast-math 
 xcrun --sdk macosx metallib Verification/build/Sirloin.air -o Verification/build/Sirloin.metallib
 swift=(xcrun --sdk macosx swiftc -O -D SIRLOIN_METAL -parse-as-library -target "$(uname -m)-apple-macosx15.0")
 runtime=(Kernels/*.swift Verification/build/MetalApp/{BenchmarkMetrics,RunConditions,CausalStreamingEngine,V2dBundle,V2dRuntime,V2dSearch,V2dBenchmark}.swift)
-studio=(Verification/build/MetalApp/{DemoClipLibrary,ConversationTimelineModel,StudioModel,ConversationDecoder,ConversationTranscript}.swift)
+studio=(Verification/ConversationSeed.swift Verification/build/MetalApp/{DemoClipLibrary,ConversationTimelineModel,StudioModel,ConversationDecoder,ConversationTranscript}.swift)
 "${swift[@]}" "${runtime[@]}" Verification/{Replay,V2dReplay,V2dSelfTest,MetalProbe,KernelChecks}.swift -o Verification/build/Replay
 "${swift[@]}" "${runtime[@]}" "${studio[@]}" Verification/ConversationComposerTests.swift -o Verification/build/ConversationComposerTests
 "${swift[@]}" "${runtime[@]}" "${studio[@]}" Verification/build/MetalApp/{NeuralRasterView,DemoPlayback}.swift \
-  Verification/ConversationMetalTests.swift -o Verification/build/ConversationMetalTests
+  Verification/{ConversationStress,ConversationMetalTests}.swift -o Verification/build/ConversationMetalTests

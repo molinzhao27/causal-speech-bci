@@ -8,7 +8,7 @@ enum StudioInk {
     static let lineStrong = Color.white.opacity(0.16)
     static let primary = Color(white: 0.96)
     static let subtle = Color(white: 0.56)
-    static let tertiary = Color(white: 0.36)
+    static let tertiary = Color(white: 0.48)
 
     // Single disciplined primary accent + restrained semantic tones.
     static let speech = Color(red: 0.14, green: 0.52, blue: 1.0)
@@ -79,7 +79,8 @@ private extension ConversationBlock {
         case .speech: return "\(clip.source) · \(words.count) \(words.count == 1 ? "word" : "words")"
         case .listening: return "Partner · \(clip.source)"
         case .silence:
-            let note = repeatsDonor ? "looped" : clip.day == -1 ? "rest" : "pre-onset"
+            let note = repeatsDonor ? "looped" : clip.day == -1 ? "rest" :
+                clip.isContinuous ? "pre-onset" : "joined pre-onset"
             return "\(clip.source) · \(note)"
         }
     }
@@ -100,13 +101,25 @@ struct ConversationComposerView: View {
     @State private var browsingAll = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var verticalSize
     private var enlarged: Bool { typeSize >= .xxLarge }
 
     var body: some View {
         VStack(spacing: compact ? 4 : 8) {
-            presetStrip
-            rail
-            clipTray
+            if verticalSize == .compact && !typeSize.isAccessibilitySize {
+                HStack(alignment: .top, spacing: 18) {
+                    VStack(spacing: 4) {
+                        presetStrip
+                        rail
+                    }
+                    .frame(maxWidth: .infinity)
+                    clipTray.frame(maxWidth: .infinity)
+                }
+            } else {
+                presetStrip
+                rail
+                clipTray
+            }
         }
         .sheet(item: $splitBlock) { block in
             SplitEditor(block: block, hidden: hideTargets) { count, duration in
@@ -117,15 +130,14 @@ struct ConversationComposerView: View {
         }
         .sheet(isPresented: $browsingAll) {
             TrialBrowserSheet(
-                clips: timeline.library.t15Speech,
+                index: TrialBrowserIndex(timeline.library.t15Speech),
                 hidden: hideTargets,
                 onAdd: { clip in
                     _ = drop(["studio.add.\(clip.id)"], gap: insertBefore.flatMap(timeline.index) ?? timeline.blocks.count)
                 },
                 onSolo: { clip in
-                    timeline.clear()
+                    guard timeline.solo(clip) else { return }
                     insertBefore = nil
-                    timeline.insert(clip, at: 0)
                     lastAdded = timeline.blocks.first?.id
                     browsingAll = false
                 }
@@ -316,8 +328,7 @@ struct ConversationComposerView: View {
                 Button("Move down", systemImage: "arrow.down") { timeline.move(block.id, toGap: i + 2) }
                     .disabled(i + 1 == timeline.blocks.count)
                 Button("Duplicate", systemImage: "plus.square.on.square") {
-                    timeline.duplicate(block.id)
-                    lastAdded = timeline.blocks[i + 1].id
+                    lastAdded = timeline.duplicate(block.id)
                 }
                 Button("Delete", systemImage: "trash", role: .destructive) {
                     if insertBefore == block.id { insertBefore = nil }
@@ -361,15 +372,39 @@ struct ConversationComposerView: View {
         }
     }
 
+    private var browseButton: some View {
+        Button {
+            browsingAll = true
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "magnifyingglass")
+                if insertBefore == nil {
+                    Text("\(timeline.library.t15Speech.count)").monospacedDigit()
+                }
+            }
+            .font(.caption.weight(.medium))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(StudioInk.panel, in: Capsule())
+            .overlay { Capsule().strokeBorder(StudioInk.line, lineWidth: 0.5) }
+            .foregroundStyle(StudioInk.primary)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Browse all \(timeline.library.t15Speech.count) validation trials")
+    }
+
     private var clipTray: some View {
         VStack(spacing: compact ? 7 : 9) {
-            HStack(spacing: 10) {
+            HStack(spacing: 6) {
                 if let insertBefore, let i = timeline.index(insertBefore) {
                     Button {
                         self.insertBefore = nil
                     } label: {
                         HStack(spacing: 5) {
-                            Text("Before #\(i + 1)")
+                            Text("Before #\(i + 1)").lineLimit(1).minimumScaleFactor(0.75)
                             Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
                         }
                         .font(.caption.weight(.semibold))
@@ -381,6 +416,7 @@ struct ConversationComposerView: View {
                         .contentShape(Rectangle())
                     }
                     .accessibilityLabel("Cancel insert before clip \(i + 1)")
+                    if tray == .speech && timeline.library.t15Speech.count > 10 { browseButton }
                 } else {
                     HStack(spacing: 6) {
                         Text(tray == .speech && timeline.library.t15Speech.count > 10 ? "Clips" : "Add clip")
@@ -388,27 +424,7 @@ struct ConversationComposerView: View {
                             .foregroundStyle(StudioInk.primary)
                             .fixedSize(horizontal: true, vertical: false)
                         if tray == .speech && timeline.library.t15Speech.count > 10 {
-                            Button {
-                                browsingAll = true
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "magnifyingglass")
-                                    Text("\(timeline.library.t15Speech.count)")
-                                        .monospacedDigit()
-                                }
-                                .font(.caption.weight(.medium))
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(StudioInk.panel, in: Capsule())
-                                .overlay { Capsule().strokeBorder(StudioInk.line, lineWidth: 0.5) }
-                                .foregroundStyle(StudioInk.primary)
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
-                            }
-                            .accessibilityLabel("Browse all \(timeline.library.t15Speech.count) validation trials")
-
+                            browseButton
                             Button {
                                 if timeline.loadRandomConversation() {
                                     insertBefore = nil
@@ -430,7 +446,7 @@ struct ConversationComposerView: View {
                     }
                 }
 
-                Spacer()
+                Spacer(minLength: 0)
 
                 HStack(spacing: 2) {
                     ForEach(ClipKind.allCases, id: \.self) { kind in
@@ -440,7 +456,9 @@ struct ConversationComposerView: View {
                         } label: {
                             Text(kind == .speech ? "Speak" : kind == .listening ? "Hear" : "Pause")
                                 .font(.caption.weight(selected ? .semibold : .medium))
-                                .padding(.horizontal, 11)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .padding(.horizontal, 8)
                                 .padding(.vertical, 6)
                                 .background(selected ? StudioInk.elevated : .clear, in: Capsule())
                                 .foregroundStyle(selected ? StudioInk.primary : StudioInk.subtle)
@@ -451,6 +469,7 @@ struct ConversationComposerView: View {
                         .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }
+                .layoutPriority(1)
                 .padding(.horizontal, 2)
                 .background {
                     Capsule().fill(StudioInk.panel)
@@ -550,15 +569,15 @@ struct ConversationComposerView: View {
         case "add":
             guard let clip = timeline.library.clips.first(where: { $0.id == value && $0.kind != .silence })
             else { return false }
-            timeline.insert(clip, at: gap)
-            lastAdded = timeline.blocks[gap].id
+            guard let id = timeline.insert(clip, at: gap) else { return false }
+            lastAdded = id
         case "pause":
             guard let bins = Int(value), ConversationTimelineModel.pauseBins.contains(bins),
                 let clip = timeline.pauseSource(at: gap)
             else { return false }
             if !split(bins) {
-                timeline.insert(clip, at: gap, pause: bins)
-                lastAdded = timeline.blocks[gap].id
+                guard let id = timeline.insert(clip, at: gap, pause: bins) else { return false }
+                lastAdded = id
             }
         case "move":
             guard let id = UUID(uuidString: value), let i = timeline.index(id) else { return false }
@@ -607,12 +626,16 @@ private struct SplitEditor: View {
                         Text(hidden ? "Word \(count)" : "\(count) · \(block.words[count - 1].text)").tag(count)
                     }
                 }
-                Section("Duration") {
+                Section {
                     Picker("Duration", selection: $duration) {
                         ForEach(ConversationTimelineModel.pauseBins, id: \.self) { bins in
                             Text(String(format: "%.1f s", Double(bins) / 50)).tag(bins)
                         }
                     }.pickerStyle(.segmented)
+                } header: {
+                    Text("Duration")
+                } footer: {
+                    Text("A long pause can end the turn. Start with 1.5 s for a hesitation.")
                 }
                 Button("Insert thinking pause") { insert(after, duration); dismiss() }
             }
@@ -625,7 +648,7 @@ private struct SplitEditor: View {
 }
 
 private struct TrialBrowserSheet: View {
-    let clips: [DemoClip]
+    let index: TrialBrowserIndex
     let hidden: Bool
     let onAdd: (DemoClip) -> Void
     let onSolo: (DemoClip) -> Void
@@ -633,61 +656,37 @@ private struct TrialBrowserSheet: View {
     @State private var selectedDate: String?
     @Environment(\.dismiss) private var dismiss
 
-    private var ordered: [DemoClip] {
-        clips.sorted {
-            let a = $0.segments.first?.trial ?? Int.max
-            let b = $1.segments.first?.trial ?? Int.max
-            return a != b ? a < b : $0.id < $1.id
-        }
-    }
-
-    private var dates: [String] {
-        Array(Set(clips.compactMap(\.date))).sorted()
-    }
-
-    private var filtered: [DemoClip] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return ordered.filter { clip in
-            if let selectedDate, clip.date != selectedDate { return false }
-            guard !trimmed.isEmpty else { return true }
-            let trialText = clip.segments.first.map { "trial \($0.trial) \($0.trial)" } ?? ""
-            if trialText.contains(trimmed) { return true }
-            if let d = clip.date, d.lowercased().contains(trimmed) { return true }
-            if !hidden && clip.cue.lowercased().contains(trimmed) { return true }
-            return false
-        }
-    }
-
     var body: some View {
-        NavigationStack {
+        let filtered = index.matches(query: query, date: selectedDate, hidden: hidden)
+        return NavigationStack {
             VStack(spacing: 0) {
-                if dates.count > 1 {
+                if index.dates.count > 1 {
                     ScrollView(.horizontal) {
                         LazyHStack(spacing: 6) {
-                            dateChip(label: "All (\(clips.count))", value: nil)
-                            ForEach(dates, id: \.self) { d in
+                            dateChip(label: "All (\(index.ordered.count))", value: nil)
+                            ForEach(index.dates, id: \.self) { d in
                                 dateChip(label: d, value: d)
                             }
                         }
                         .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
                     }
                     .scrollIndicators(.hidden)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
 
                 List(filtered) { clip in
                     let trialNum = clip.segments.first?.trial ?? 0
                     let seconds = String(format: "%.1f s", Double(clip.bins) / 50)
-                    HStack(spacing: 12) {
+                    HStack(spacing: 6) {
                         VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 6) {
+                            VStack(alignment: .leading, spacing: 3) {
                                 Text("Trial \(trialNum)")
                                     .font(.subheadline.weight(.semibold).monospacedDigit())
                                     .foregroundStyle(StudioInk.primary)
-                                Text("\(clip.source) · \(seconds) · \(clip.words.count) words")
+                                Text("\(clip.source) · \(seconds) · \(clip.words.count) \(clip.words.count == 1 ? "word" : "words")")
                                     .font(.caption.monospacedDigit())
                                     .foregroundStyle(StudioInk.subtle)
-                                    .lineLimit(1)
+                                    .lineLimit(2)
                             }
                             if !hidden {
                                 Text(clip.cue)
@@ -697,12 +696,15 @@ private struct TrialBrowserSheet: View {
                             }
                         }
                         Spacer(minLength: 8)
-                        Button("Solo") {
+                        Button {
                             onSolo(clip)
+                        } label: {
+                            Text("Solo").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .tint(StudioInk.speech)
+                        .buttonStyle(.plain)
+                        .foregroundStyle(StudioInk.speech)
+                        .accessibilityLabel("Solo Trial \(trialNum)")
+                        .accessibilityHint("Replaces the timeline with this recording")
 
                         Button {
                             onAdd(clip)
@@ -711,15 +713,23 @@ private struct TrialBrowserSheet: View {
                             Image(systemName: "plus.circle.fill")
                                 .font(.title3)
                                 .foregroundStyle(StudioInk.speech)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .frame(minWidth: 44, minHeight: 44)
                         .accessibilityLabel("Add Trial \(trialNum)")
                     }
                     .listRowBackground(StudioInk.panel)
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
+                .scrollDismissesKeyboard(.immediately)
+                .overlay {
+                    if filtered.isEmpty {
+                        ContentUnavailableView("No matching trials", systemImage: "magnifyingglass",
+                            description: Text(hidden ? "Search by number or date. Reveal cues in Studio to search words." : "Try another number, date or phrase."))
+                    }
+                }
             }
             .background(StudioInk.canvas.ignoresSafeArea())
             .navigationTitle("Validation Trials (\(filtered.count))")
@@ -729,6 +739,8 @@ private struct TrialBrowserSheet: View {
                 placement: .navigationBarDrawer(displayMode: .always),
                 prompt: hidden ? "Trial # or session date" : "Trial #, date, or words"
             )
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
@@ -739,6 +751,7 @@ private struct TrialBrowserSheet: View {
                         Label("Random", systemImage: "dice")
                     }
                     .disabled(filtered.isEmpty)
+                    .accessibilityLabel("Random solo trial")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
@@ -752,7 +765,9 @@ private struct TrialBrowserSheet: View {
     private func dateChip(label: String, value: String?) -> some View {
         let active = selectedDate == value
         return Button {
-            selectedDate = value
+            // The All chip can be 40 sessions offscreen. Tap a selected
+            // date again to clear just that filter and keep the search.
+            selectedDate = active ? nil : value
         } label: {
             Text(label)
                 .font(.caption.weight(active ? .semibold : .medium).monospacedDigit())
@@ -763,7 +778,11 @@ private struct TrialBrowserSheet: View {
                     Capsule().strokeBorder(active ? StudioInk.lineStrong : StudioInk.line, lineWidth: 0.5)
                 }
                 .foregroundStyle(active ? StudioInk.primary : StudioInk.subtle)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityHint(active && value != nil ? "Shows all sessions" : "")
     }
 }
