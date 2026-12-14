@@ -167,7 +167,7 @@ final class ConversationDecoder {
         #endif
         try runtime.prepareBenchmarkMode(beam == 3 ? .beam3 : .greedy)
         budget = min(m.metal == nil ? 96 : 48, m.cacheSize - runtime.meta.prefixTokens.count)
-        capacity = min(1488, m.neuralCapacity / 16 * 16)
+        capacity = m.neuralCapacity / 16 * 16
         gate = ConversationGate(extendedHold: extendedHold)
         threshold = fixedThreshold ? 0.35 : (model.calibratedThreshold ?? 0.35)
     }

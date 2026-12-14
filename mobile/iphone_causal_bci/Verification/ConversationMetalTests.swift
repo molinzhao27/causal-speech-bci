@@ -406,6 +406,18 @@ struct ConversationMetalTests {
         }
     }
 
+    private static func longSentence(_ decoder: ConversationDecoder, _ library: DemoClipLibrary) throws {
+        guard let clip = library.clips.first(where: { $0.id == "val-231" }) else { return }
+        try decoder.selectBeam(1)
+        var timeline = ConversationTimelineModel(library: library)
+        timeline.clear()
+        timeline.insert(clip)
+        let take = try replay(timeline, decoder)
+        try check(take.predictions.allSatisfy { $0.endpoint != .rollover }, "long trial avoids legacy 1488 rollover")
+        try check(take.words.count == 1 && take.words[0].contains("depletion"), "val-231 keeps tail words intact")
+        print("Long trial · \(clip.id) (\(clip.bins) bins) · \(take.transcript.deliveredEdits)/\(take.transcript.referenceCount) edits · no rollover")
+    }
+
     private static func run(_ library: DemoClipLibrary, _ url: URL) throws -> [ConversationPrediction] {
         let decoder = try ConversationDecoder(directory: url, valIndexSha256: library.valIndexSha256)
         let runtime = decoder.verificationRuntime
@@ -420,6 +432,7 @@ struct ConversationMetalTests {
         try probabilities(session)
         try stops(session)
         try daySwitches(decoder, library)
+        try longSentence(decoder, library)
         try controls(decoder, library)
         let baseline = try presets(library, decoder, session)
         try calibratedPresets(decoder, library)
