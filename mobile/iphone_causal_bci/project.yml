@@ -22,7 +22,6 @@ targets:
         includes:
           - CausalV2dEncoder.mlpackage
           - WhisperV2dDecoder.mlpackage
-          - metal_weights.bin
           - tokenizer_meta.json
           - bundle_manifest.json
           - day_affines.bin

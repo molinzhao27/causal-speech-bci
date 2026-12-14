@@ -102,7 +102,7 @@ struct ConversationComposerView: View {
     private var enlarged: Bool { typeSize >= .xxLarge }
 
     var body: some View {
-        VStack(spacing: compact ? 10 : 14) {
+        VStack(spacing: compact ? 4 : 8) {
             presetStrip
             rail
             clipTray
@@ -136,13 +136,15 @@ struct ConversationComposerView: View {
                         Text(preset.short)
                             .font(.subheadline.weight(active ? .semibold : .regular))
                             .lineLimit(1)
-                            .padding(.horizontal, 13)
+                            .padding(.horizontal, 10)
                             .padding(.vertical, compact ? 6 : 7)
                             .background(active ? Color.white.opacity(0.14) : StudioInk.panel, in: Capsule())
                             .overlay {
                                 Capsule().strokeBorder(active ? StudioInk.lineStrong : StudioInk.line, lineWidth: 0.5)
                             }
                             .foregroundStyle(active ? StudioInk.primary : StudioInk.subtle)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .disabled(!available)
                     .opacity(available ? 1 : 0.35)
@@ -165,11 +167,14 @@ struct ConversationComposerView: View {
                     .foregroundStyle(StudioInk.subtle)
                 Spacer()
                 if !timeline.blocks.isEmpty {
-                    Button("Clear") { confirmClear = true }
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(StudioInk.subtle)
-                        .frame(minHeight: 32)
-                        .accessibilityLabel("Clear timeline")
+                    Button { confirmClear = true } label: {
+                        Text("Clear")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(StudioInk.subtle)
+                            .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Clear timeline")
                 }
             }
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -268,7 +273,8 @@ struct ConversationComposerView: View {
                         .padding(.horizontal, 8)
                         .padding(.vertical, 5)
                         .background(StudioInk.elevated, in: Capsule())
-                        .frame(minHeight: 36)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                     }
                     .accessibilityLabel("Pause duration, " + block.duration)
                 } else {
@@ -302,14 +308,14 @@ struct ConversationComposerView: View {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(StudioInk.tertiary)
-                    .frame(width: 32, height: 40)
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel("Edit clip \(i + 1)")
         }
         .padding(.leading, 12)
         .padding(.trailing, 6)
-        .padding(.vertical, compact ? 5 : 8)
+        .padding(.vertical, compact ? 3 : 6)
         .background(highlight ? StudioInk.speech.opacity(0.12) : Color.clear)
         .overlay {
             if highlight {
@@ -352,6 +358,8 @@ struct ConversationComposerView: View {
                         .padding(.horizontal, 9)
                         .padding(.vertical, 5)
                         .background(StudioInk.speech.opacity(0.14), in: Capsule())
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                     }
                     .accessibilityLabel("Cancel insert before clip \(i + 1)")
                 } else {
@@ -374,14 +382,19 @@ struct ConversationComposerView: View {
                                 .padding(.vertical, 6)
                                 .background(selected ? StudioInk.elevated : .clear, in: Capsule())
                                 .foregroundStyle(selected ? StudioInk.primary : StudioInk.subtle)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
                         .accessibilityLabel(kind.label + " clips")
                         .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }
-                .padding(2)
-                .background(StudioInk.panel, in: Capsule())
-                .overlay { Capsule().strokeBorder(StudioInk.line, lineWidth: 0.5) }
+                .padding(.horizontal, 2)
+                .background {
+                    Capsule().fill(StudioInk.panel)
+                        .overlay { Capsule().strokeBorder(StudioInk.line, lineWidth: 0.5) }
+                        .padding(.vertical, 5)
+                }
             }
             .dynamicTypeSize(...DynamicTypeSize.xxLarge)
 

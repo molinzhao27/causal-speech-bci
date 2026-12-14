@@ -9,10 +9,8 @@ from pathlib import Path
 from compare_metal import FILES, digest
 
 
-def stage(export, corpus, destination):
-    manifest = json.loads((export / FILES[0]).read_bytes())
-    source = corpus / "iphone_benchmark_bundle.json"
-    index = json.loads(source.read_bytes())
+def validation_signals(manifest, index, corpus):
+    """Check each recording against the exact model that will decode it."""
     if (
         manifest["split"] != "val"
         or index["split"] != "val"
@@ -45,6 +43,13 @@ def stage(export, corpus, destination):
         if path.is_symlink() or not path.is_file() or path.stat().st_size != stride * bins:
             raise ValueError("Missing or invalid validation signal")
         selected[name] = path
+    return selected
+
+
+def stage(export, corpus, destination):
+    manifest = json.loads((export / FILES[0]).read_bytes())
+    source = corpus / "iphone_benchmark_bundle.json"
+    selected = validation_signals(manifest, json.loads(source.read_bytes()), corpus)
 
     # A fresh private directory prevents stale compiled models and extra
     # recordings from an earlier run entering the payload.

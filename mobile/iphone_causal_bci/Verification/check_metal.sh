@@ -1,8 +1,9 @@
 #!/bin/bash
-# Exercise all packed kernels without a checkpoint or recorded neural data.
+# Default and --simulator use synthetic inputs. --studio uses the trained
+# soup3 export and the local T15 conversation validation pack.
 set -euo pipefail
-if [[ ${1:-} != --val-only || $# -gt 2 || ( $# -eq 2 && $2 != --simulator ) ]]; then
-  echo "Usage: $0 --val-only [--simulator]" >&2
+if [[ ${1:-} != --val-only || $# -gt 2 || ( $# -eq 2 && $2 != --simulator && $2 != --studio ) ]]; then
+  echo "Usage: $0 --val-only [--simulator | --studio]" >&2
   exit 2
 fi
 cd "$(dirname "$0")/.."
@@ -20,7 +21,14 @@ cleanup_sirloin_fixture() {
 trap cleanup_sirloin_fixture EXIT
 
 Verification/build.sh
-Verification/check_public_apis.sh "$cli"
+Verification/check_public_apis.sh "$cli" Verification/build/{ConversationComposerTests,ConversationMetalTests}
+if [[ ${2:-} == --studio ]]; then
+  Verification/build/ConversationComposerTests --val-only Resources .inputs/CausalV2d
+  # An unrelated process option must never install a second gate in Studio.
+  Verification/build/ConversationMetalTests --val-only --ctc-gated
+  exit 0
+fi
+Verification/build/ConversationComposerTests --val-only
 for arch in odd asymmetric wrapped; do
   fixture="$scratch/$arch"
   "$python" Verification/make_metal_fixture.py --val-only --arch "$arch" --bins 111 \

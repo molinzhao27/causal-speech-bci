@@ -1,6 +1,6 @@
 // From mobile/iphone_causal_bci (same headless pattern as Verification/build.sh):
 // xcrun --sdk macosx swiftc -O -parse-as-library -target arm64-apple-macosx15.0 \
-//   App/{BenchmarkMetrics,RunConditions,CausalStreamingEngine,V2dBundle,V2dRuntime,V2dSearch,V2dBenchmark,DemoClipLibrary,ConversationTimelineModel,ConversationDecoder,ConversationTranscript}.swift \
+//   App/{BenchmarkMetrics,RunConditions,CausalStreamingEngine,V2dBundle,V2dRuntime,V2dSearch,V2dBenchmark,DemoClipLibrary,ConversationTimelineModel,StudioModel,ConversationDecoder,ConversationTranscript}.swift \
 //   Verification/ConversationComposerTests.swift -o /tmp/ConversationComposerTests
 // /tmp/ConversationComposerTests --val-only [Resources [TRAINED_V2D_DIRECTORY]]
 import CryptoKit
@@ -184,7 +184,10 @@ struct ConversationComposerTests {
             gate.observe(score: value, threshold: 0.35, words: words, stable: 0, stop: stop)
         }
         try check(step(0.2, ["never"], .eos).words.isEmpty, "a quiet gate stays idle")
-        for _ in 0..<3 { try check(step(0.35, [], .wait).awake, "awake at threshold") }
+        for i in 0..<3 {
+            let opened = step(0.35, [], .wait)
+            try check(opened.awake && opened.woke == (i == 0), "only the first threshold hit wakes")
+        }
         try check(!step(0.36, [], .wait).awake, "abort fourth empty observation")
         _ = step(0.75, ["a"], .wait)
         for _ in 0..<7 { try check(step(0, ["a"], .wait).endpoint == nil, "hold through a pause") }
@@ -272,6 +275,39 @@ struct ConversationComposerTests {
         try send(["day"], true)
         try check(transcript.deliveredWER == 0 && transcript.correctWordLagsMs.isEmpty,
                   "go interval is not a neural word alignment")
+
+        // A continuing turn is not a listening leak, even when words first
+        // appear in the partner clip. An empty wake can leak on a later update.
+        t.clear()
+        t.insert(lib.clips[0])
+        t.insert(partner)
+        cursor = ConversationFrameStream(t)
+        transcript = ConversationTranscript()
+        while cursor.position < 208 { try send(["one"]) }
+        try send(["one", "late"])
+        try check(transcript.listeningCarryoverWords == 1 && transcript.listeningFalseWords == 0 &&
+                  transcript.listeningWakes == 0 && transcript.leakedBlocks == 0, "carryover isolated from listening leaks")
+        try send(["one", "late"], true)
+        try send([])
+        try check(transcript.listeningWakes == 1 && transcript.leakedBlocks == 0, "empty partner wake is not a leak")
+        try send(["echo"])
+        try send([])
+        try check(transcript.listeningFalseWords == 1 && transcript.leakedBlocks == 1 &&
+                  transcript.listeningCarryoverWords == 1, "an erased partner-woken display still counts once")
+
+        t.clear()
+        t.insert(lib.clips[0])
+        t.insert(lib.clips[0])
+        cursor = ConversationFrameStream(t)
+        transcript = ConversationTranscript()
+        let sentence = ["one", "two", "three", "four", "five", "six"]
+        while cursor.position < 192 { try send(sentence) }
+        try check(transcript.werAtLastRelease == nil, "no headline score during a first draft")
+        try send(sentence, true)
+        try check(transcript.werAtLastRelease == 0, "first release snapshots its elapsed references")
+        while cursor.position < 288 { try send(["wrong"]) }
+        try check(transcript.werAtLastRelease == 0 && transcript.liveWER! > 0 && transcript.deliveredWER! > 0,
+                  "second incomplete sentence changes only detailed WER")
     }
 
     static func presets(_ lib: DemoClipLibrary, model: URL?) throws {
@@ -304,7 +340,9 @@ struct ConversationComposerTests {
             while let chunk = try stream.next() {
                 guard let decoder else { continue }
                 let start = clockMs()
-                let result = try autoreleasepool { try decoder.consume(chunk.samples, day: chunk.arrival.clip.day) }
+                let result = try autoreleasepool {
+                    try decoder.consume(chunk.samples, day: chunk.arrival.clip.day, dayStart: chunk.dayStart)
+                }
                 times.append(clockMs() - start)
                 transcript.observe(chunk, result, computeMs: times.last!)
             }
@@ -332,7 +370,9 @@ struct ConversationComposerTests {
                 var stream = ConversationFrameStream(timeline)
                 var observed = [ConversationPrediction]()
                 while stream.position < stop, let q = try stream.next(limit: min(16, stop - stream.position)) {
-                    observed.append(try autoreleasepool { try decoder.consume(q.samples, day: q.arrival.clip.day) })
+                    observed.append(try autoreleasepool {
+                        try decoder.consume(q.samples, day: q.arrival.clip.day, dayStart: q.dayStart)
+                    })
                 }
                 return observed
             }
@@ -362,6 +402,13 @@ struct ConversationComposerTests {
             let legacy = try DemoClipLibrary(historical: resources)
             try check(!legacy.hasPartner && legacy.valIndexSha256 == real.valIndexSha256, "historical bundle and validation index")
             try presets(legacy, model: nil)
+            #if !SIRLOIN_METAL
+            let staged = resources.deletingLastPathComponent().appendingPathComponent(".inputs/CausalV2d")
+            if FileManager.default.fileExists(atPath: staged.appendingPathComponent("metal_weights.bin").path) {
+                try check((try? StudioModel.inspect(staged, index: real.valIndexSha256)) == nil,
+                          "plain build rejects a Metal pack during discovery")
+            }
+            #endif
         }
         print("Conversation composer passed \(checks) checks")
     }

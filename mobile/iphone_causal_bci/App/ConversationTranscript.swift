@@ -34,11 +34,14 @@ struct ConversationTranscript {
     private var draftTimes = [Double]()
     private var releasedTimes = [Double]()
     private var heard = Set<UUID>(), leaked = Set<UUID>()
-    private(set) var listeningFalseWords = 0, silenceFalseWords = 0
+    private var wakeBlock: UUID?
+    private(set) var listeningFalseWords = 0, listeningCarryoverWords = 0, silenceFalseWords = 0
+    private(set) var listeningWakes = 0, silenceWakes = 0
     private(set) var listeningGateHits = 0, silenceGateHits = 0
     private(set) var silenceBins = 0
     private(set) var liveEdits = 0, deliveredEdits = 0
     private(set) var releases = 0
+    private(set) var werAtLastRelease: Double?
     var pending: Bool { !draft.isEmpty }
     var referenceCount: Int { references.count }
     var heardBlocks: Int { heard.count }
@@ -83,6 +86,13 @@ struct ConversationTranscript {
             }
             offset += slice.local.count
         }
+        // A threshold hit inside an open turn is not another wake. Preserve
+        // the origin across empty drafts, revisions and endpoint holds.
+        if result.woke || (wakeBlock == nil && result.awake) {
+            wakeBlock = chunk.arrival.id
+            if chunk.arrival.clip.kind == .listening { listeningWakes += 1 }
+            if chunk.arrival.clip.kind == .silence { silenceWakes += 1 }
+        }
         if result.fired {
             if chunk.arrival.clip.kind == .listening { listeningGateHits += 1 }
             if chunk.arrival.clip.kind == .silence { silenceGateHits += 1 }
@@ -97,8 +107,12 @@ struct ConversationTranscript {
             if added > 0 {
                 switch chunk.arrival.clip.kind {
                 case .listening:
-                    listeningFalseWords += added
-                    leaked.insert(chunk.arrival.id)
+                    if wakeBlock == chunk.arrival.id {
+                        listeningFalseWords += added
+                        leaked.insert(chunk.arrival.id)
+                    } else {
+                        listeningCarryoverWords += added
+                    }
                 case .silence:
                     silenceFalseWords += added
                 case .speech:
@@ -115,7 +129,8 @@ struct ConversationTranscript {
         } else if let index {
             messages.remove(at: index)
         }
-        if result.endpoint != nil, !draft.isEmpty {
+        let released = result.endpoint != nil && !draft.isEmpty
+        if released {
             releases += 1
             delivered += draft
             releasedTimes += draftTimes
@@ -123,11 +138,14 @@ struct ConversationTranscript {
             draft = []
             activeID = UUID()
         }
+        if !result.awake || result.endpoint != nil { wakeBlock = nil }
         if previousCount != referenceCount || result.endpoint != nil || changed {
             if previousCount != referenceCount || result.endpoint != nil {
                 deliveredEdits = align(references, delivered).edits
             }
             liveEdits = draft.isEmpty ? deliveredEdits : align(references, delivered + draft).edits
         }
+        // A later unfinished sentence must not change the headline WER.
+        if released { werAtLastRelease = deliveredWER }
     }
 }

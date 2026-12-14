@@ -51,21 +51,24 @@ struct DemoView: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Button("Done") {
+            Button {
                 demo.stop()
                 dismiss()
+            } label: {
+                Text("Done")
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .font(.subheadline.weight(.medium))
             .foregroundStyle(StudioInk.speech)
-            .frame(minHeight: 40)
 
             Spacer(minLength: 4)
 
             VStack(spacing: 1) {
-                Text("Single-Trial Replay")
+                Text("Legacy Core ML baseline")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(StudioInk.primary)
-                Text("T15 validation")
+                Text("Whisper-Base · T15 validation")
                     .font(.caption2)
                     .foregroundStyle(StudioInk.tertiary)
             }
@@ -78,7 +81,8 @@ struct DemoView: View {
                         Image(systemName: "trash")
                             .font(.system(size: 15, weight: .regular))
                             .foregroundStyle(StudioInk.subtle)
-                            .frame(width: 36, height: 40)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     .accessibilityLabel("Clear transcript")
                 }
@@ -89,7 +93,8 @@ struct DemoView: View {
                     Image(systemName: "gauge.with.dots.needle.67percent")
                         .font(.system(size: 16, weight: .regular))
                         .foregroundStyle(StudioInk.subtle)
-                        .frame(width: 36, height: 40)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel("Benchmark")
             }
@@ -113,7 +118,8 @@ struct DemoView: View {
                                 .overlay {
                                     Capsule().strokeBorder(selected ? StudioInk.lineStrong : StudioInk.line, lineWidth: 0.5)
                                 }
-                                .frame(minHeight: 40)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                         }
                         .accessibilityAddTraits(selected ? .isSelected : [])
                     }
@@ -147,7 +153,8 @@ struct DemoView: View {
                 .padding(.horizontal, 10).padding(.vertical, 7)
                 .background(StudioInk.panel, in: Capsule())
                 .overlay { Capsule().strokeBorder(StudioInk.line, lineWidth: 0.5) }
-                .frame(minHeight: 40)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
             }
             .accessibilityLabel("Decoder, " + demo.policy.shortTitle)
             .padding(.trailing, 16)
@@ -194,7 +201,7 @@ struct DemoView: View {
     }
 
     private func transcript(_ message: DemoMessage) -> Text {
-        var result = Text("")
+        var result = AttributedString()
         var prefix = ""
         for (i, ch) in message.text.enumerated() {
             prefix.append(ch)
@@ -202,9 +209,11 @@ struct DemoView: View {
             let low = ch.isLetter && message.confidence.indices.contains(word) && message.confidence[word] < 0.75
             let committed = i < message.committed.count
             let color: Color = low ? StudioInk.listening : committed ? .white : StudioInk.draftTail
-            result = result + Text(verbatim: String(ch)).foregroundColor(color)
+            var character = AttributedString(String(ch))
+            character.foregroundColor = color
+            result.append(character)
         }
-        return result
+        return Text(result)
     }
 
     private func bubble(_ message: DemoMessage, live: Bool, width: CGFloat) -> some View {
@@ -217,6 +226,11 @@ struct DemoView: View {
         )
         let fill: Color = live ? Color(red: 0.068, green: 0.098, blue: 0.145) : StudioInk.panel
         let stroke: Color = live ? StudioInk.speech.opacity(0.45) : StudioInk.line
+        var caption = AttributedString(message.caption)
+        var measurement = AttributedString(message.measurement)
+        measurement.foregroundColor = StudioInk.primary.opacity(0.85)
+        caption.append(measurement)
+        caption.append(AttributedString(message.detail))
 
         return VStack(alignment: .trailing, spacing: 5) {
             transcript(message)
@@ -227,9 +241,7 @@ struct DemoView: View {
                 .overlay { shape.strokeBorder(stroke, lineWidth: live ? 0.75 : 0.5) }
                 .frame(maxWidth: width * 0.82, alignment: .trailing)
 
-            (Text(verbatim: message.caption)
-                + Text(verbatim: message.measurement).foregroundColor(StudioInk.primary.opacity(0.85))
-                + Text(verbatim: message.detail))
+            Text(caption)
                 .font(.caption2).monospacedDigit().foregroundStyle(StudioInk.tertiary)
                 .multilineTextAlignment(.trailing)
                 .padding(.trailing, 4)
@@ -268,7 +280,8 @@ struct DemoView: View {
                             .frame(width: 32, height: 32)
                             .background(StudioInk.panel, in: Circle())
                             .overlay { Circle().strokeBorder(StudioInk.line, lineWidth: 0.5) }
-                            .frame(width: 40, height: 40)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     .accessibilityLabel(demo.isPlaying ? "Stop playback" : "Play selected trial")
                 }

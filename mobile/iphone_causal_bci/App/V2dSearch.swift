@@ -2,8 +2,11 @@ import Accelerate
 import Foundation
 
 public struct V2dHypothesis {
+  public enum Stop { case wait, eos }
   public let ids: [Int]
   public let logProbs: [Double]
+  /// Stop evidence for the winning path only. A length cap has no terminal.
+  public internal(set) var stop: Stop? = nil
 }
 
 // Fixed workspace for vocabulary reduction and beam ancestry. Slots 0...2 and 3...5
@@ -94,11 +97,11 @@ final class V2dSearchSpace {
     path[slot * cache + index] = token
     probabilities[slot * cache + index] = lp
   }
-  func result(committed: [Int], slot: Int, length: Int) -> V2dHypothesis {
+  func result(committed: [Int], slot: Int, length: Int, stop: V2dHypothesis.Stop? = nil) -> V2dHypothesis {
     let range = (slot * cache)..<(slot * cache + length)
     return V2dHypothesis(
       ids: committed + path[range],
-      logProbs: Array(repeating: 0, count: committed.count) + probabilities[range])
+      logProbs: Array(repeating: 0, count: committed.count) + probabilities[range], stop: stop)
   }
 }
 
@@ -138,7 +141,9 @@ extension V2dLogits {
       for t in 0..<count {
         try w.prepare(logits)
         let id = w.greedy(first: t == 0 && committed.isEmpty, eos: eos, wait: wait)
-        if id == eos || id == wait { return w.result(committed: committed, slot: 0, length: t) }
+        if id == eos || id == wait {
+          return w.result(committed: committed, slot: 0, length: t, stop: id == eos ? .eos : .wait)
+        }
         w.put(slot: 0, index: t, token: id, lp: w.lp(id))
         if t + 1 < count { logits = try step(SIMD3(repeating: Int32(id)), parents: .zero, beam: 1) }
       }
@@ -148,6 +153,7 @@ extension V2dLogits {
     var bank = 0
     var live = 1
     var bestLength = 0
+    var bestStop: V2dHypothesis.Stop?
     var scores = SIMD3<Double>.zero
     var best = -Double.infinity
     let bound = pow(Double(count), 0.2)
@@ -158,12 +164,14 @@ extension V2dLogits {
       var ids = SIMD3<Int32>.zero
       var parents = SIMD3<Int32>.zero
       for parent in 0..<live {
-        try w.prepare(logits.advanced(by: parent * w.vocab))
+        let row = logits.advanced(by: parent * w.vocab)
+        try w.prepare(row)
         let stop = max(w.lp(eos), wait.map(w.lp) ?? -.infinity)
         let terminal = (scores[parent] + stop) / penalty
         if terminal > best {
           best = terminal
           bestLength = t
+          bestStop = wait.map { row[$0] > row[eos] } == true ? .wait : .eos
           w.copy(from: bank + parent, to: 6, length: t)
         }
         let top = w.topThree(first: t == 0 && committed.isEmpty)
@@ -207,7 +215,7 @@ extension V2dLogits {
       bank = next
       scores = ranked
     }
-    return w.result(committed: committed, slot: 6, length: bestLength)
+    return w.result(committed: committed, slot: 6, length: bestLength, stop: bestStop)
   }
 
   func scoreTail(committed: [Int], tail: ArraySlice<Int>, beam: Int = 1) throws -> Double {
@@ -233,6 +241,14 @@ extension V2dLogits {
 enum V2dPolicy: String, CaseIterable, Codable {
   case confidence = "confla3_075_hyst015"
   case la3, unconstrained
+
+  var displayName: String {
+    switch self {
+    case .confidence: "Confidence LA-3"
+    case .la3: "LA-3"
+    case .unconstrained: "Unconstrained"
+    }
+  }
 }
 
 struct V2dDisplay {

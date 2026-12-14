@@ -1,3 +1,4 @@
+import CoreML
 import Foundation
 
 enum V2dSelfTest {
@@ -292,6 +293,15 @@ enum V2dSelfTest {
     let src: [Float] = [-100, -100, -100.001, -100, 3, -2]
     let recording = try V2dRecording(
       src.withUnsafeBytes { Data($0) }, frames: 3, channels: 2, dtype: .fp32)
+    let retained = try autoreleasepool { () throws -> MLMultiArray in
+      let buffer = try V2dBuffer(.init(shape: [4097], dtype: "int32"))
+      try check(Int(bitPattern: buffer.raw).isMultiple(of: Int(getpagesize())) &&
+                UnsafeBufferPointer(start: buffer.ints, count: 4097).allSatisfy { $0 == 0 },
+                "dedicated input pages are aligned and zero-filled")
+      buffer.ints[4096] = 42
+      return buffer.array
+    }
+    try check(retained[4096].intValue == 42, "Core ML owns the mapping after the Swift wrapper leaves scope")
     let spikes = try V2dBuffer(.init(shape: [1, 2, 1, 16], dtype: "float16"))
     let valid = try V2dBuffer(.init(shape: [1, 1, 1, 16], dtype: "float16"))
     recording.fill(from: 0, count: 4, width: 16, bc: true, spikes: spikes, valid: valid)
@@ -352,6 +362,10 @@ enum V2dSelfTest {
       "batched path reordering")
     let forced = try source.search(committed: [5], beam: 3, final: false, maxTokens: 6)
     try check(forced.ids == [5, 9] && forced.logProbs.first == 0, "committed prefix")
+    try check(greedy.stop == nil && beam.stop == .eos && forced.stop == .wait, "CPU search returns the winning stop")
+    let live = try source.search(committed: [9], beam: 1, final: false, maxTokens: 6)
+    let flush = try source.search(committed: [9], beam: 1, final: true, maxTokens: 6)
+    try check(live.stop == .wait && flush.stop == .eos, "greedy WAIT before a forced EOS")
     let waitScore = try source.scoreTail(committed: [], tail: [5, 9][...])
     try check(waitScore.isFinite && waitScore < 0, "forced tail and WAIT probability")
     source.ancestry.removeAll()
@@ -370,6 +384,9 @@ enum V2dSelfTest {
       source.searchSpace.greedy(first: true, eos: 20, wait: 23) == 23
         && source.searchSpace.greedy(first: true, eos: 20, wait: nil) == 3,
       "WAIT suppression at flush")
+    source.output[20] = source.output[23]
+    try source.searchSpace.prepare(UnsafePointer(source.output))
+    try check(source.searchSpace.greedy(first: true, eos: 20, wait: 23) == 20, "CPU resolves a stop tie to EOS")
 
     let t12 = MetalSpec.channelOrder(256), t15 = MetalSpec.channelOrder(512)
     try check(Array(t12.prefix(64)) == Array(32..<96)

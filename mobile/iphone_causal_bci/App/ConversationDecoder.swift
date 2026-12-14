@@ -4,13 +4,14 @@ import Foundation
 enum ConversationEndpoint: String {
     case eos = "EOS"
     case quiet = "Quiet tail"
-    case rollover = "Window limit"
+    case rollover = "max length"
 }
 
 struct ConversationPrediction: Equatable {
     var score: Double
     var fired: Bool
     var awake: Bool
+    var woke = false
     var words = [String]()
     var stable = 0
     var endpoint: ConversationEndpoint?
@@ -18,7 +19,7 @@ struct ConversationPrediction: Equatable {
     var holdGoal = 0
 }
 
-/// A rollover replays exactly four neural quanta. Suppress only duplicates
+/// A rollover replays up to four same-day quanta. Suppress only duplicates
 /// already visible in that replay, never a later repetition of the same word.
 struct ConversationWindow {
     private(set) var carry = [String]()
@@ -55,26 +56,27 @@ struct ConversationWindow {
 /// Same right-edge, trailing-32 CTC statistic and autonomous transitions as
 /// ConversationalRollingController. No clip kind, text or duration enters the gate.
 struct ConversationGate {
-    enum Stop { case wait, eos }
+    typealias Stop = V2dHypothesis.Stop
     private(set) var speaking = false
     private var eos = 0, quiet = 0, empty = 0
     private var previous = [String](), previousDisplay = [String]()
-    let eosHold: Int
-    let quietHold: Int
+    var extendedHold = false
+    var eosHold: Int { extendedHold ? 12 : 5 }
+    var quietHold: Int { extendedHold ? 12 : 8 }
 
-    init(extendedHold: Bool = false) {
-        eosHold = extendedHold ? 12 : 5
-        quietHold = extendedHold ? 12 : 8
-    }
+    init(extendedHold: Bool = false) { self.extendedHold = extendedHold }
 
     static func score(_ blanks: [Float16]) throws -> Double {
-        var first = 0.0, second = 0.0
-        for blank in blanks.suffix(32) {
-            guard blank.isFinite, blank >= 0, blank <= 1 else { throw BenchError("Invalid CTC output") }
-            let value = 1 - Double(blank)
+        try score(nonblank: blanks.suffix(32).map { 1 - Float($0) })
+    }
+
+    static func score(nonblank: [Float]) throws -> Double {
+        var first: Float = 0, second: Float = 0
+        for value in nonblank.suffix(32) {
+            guard value.isFinite, (0...1).contains(value) else { throw BenchError("Invalid CTC output") }
             if value >= first { second = first; first = value } else { second = max(second, value) }
         }
-        return second
+        return Double(second)
     }
 
     mutating func rollover(replay: [String], display: [String]) {
@@ -90,6 +92,7 @@ struct ConversationGate {
         let fired = score >= threshold
         var result = ConversationPrediction(score: score, fired: fired, awake: speaking || fired)
         guard result.awake else { return result }
+        result.woke = !speaking
         let unchanged = !words.isEmpty && words == previous
         eos = unchanged && stop == .eos ? eos + 1 : 0
         let visible = displayed ?? words
@@ -121,127 +124,183 @@ struct ConversationGate {
     }
 }
 
-/// One synchronous owner per replay. The Core ML API takes neural frames plus
-/// the recording day only. Transcript, targets and block annotations stay in the UI.
+/// One synchronous owner per replay. Only neural frames and their recording
+/// day reach the model. Cues and block annotations stay in the observer.
 final class ConversationDecoder {
     private let runtime: CausalStreamingEngine.V2d
     private let capacity, budget: Int
-    private let extendedHold: Bool
     private var gate: ConversationGate
-    private var history = [V2dRecording]()
-    private var blanks = [Float16]()
+    private var history = [(day: Int, recording: V2dRecording, dayStart: Int)]()
+    private var nonblank = [Float]()
     private var display = V2dDisplay(.confidence)
     private var day: Int?
     private var encoded = 0
     private var window = ConversationWindow()
-    let threshold: Double
-    let modelName: String
+    private(set) var threshold: Double
+    private(set) var beam: Int
+    let model: StudioModel
 
-    // Training-only CTC calibrations for audited T15 checkpoints.
-    private static let calibratedThresholds: [String: Double] = [
-        "6f2126fcc51a9522b9393a40cb71d2f60a2855d5dc4b1a571c55df3db0562c8b": 0.0006946921348571778,
-        "de1ec049977a1040403bc26a1a8bda082ed725f8d427dba1d3470174fa6bf49b": 0.0013289451599121096,
-    ]
+    #if os(macOS)
+    // The verification executable can independently rescore every winning
+    // prefix. There is no probe, re-prefill or metrics collection on iOS.
+    var verifySearch: ((V2dHypothesis) throws -> Void)?
+    var verificationRuntime: CausalStreamingEngine.V2d { runtime }
+    var verificationState: (day: Int?, frames: Int, hold: Int, budget: Int) {
+        (day, encoded, gate.eosHold, budget)
+    }
+    #endif
 
     init(directory: URL, valIndexSha256: String, compute: Compute = .ane,
-         fixedThreshold: Bool = true, extendedHold: Bool = true) throws {
-        let m = try v2dJSON(V2dManifest.self, directory.appendingPathComponent("bundle_manifest.json"))
-        try m.validate()
-        guard !m.isArchitectureStub, m.inChannels == 512, m.valIndexSha256 == valIndexSha256,
-            m.neuralCapacity >= 160, !m.dayAffines.dayIds.contains(-1)
-        else { throw BenchError("Choose a trained, validation-matched 512-channel T15 export.") }
+         fixedThreshold: Bool = true, extendedHold: Bool = true, beam: Int = 1) throws {
+        let m = try StudioModel.manifest(at: directory, index: valIndexSha256)
+        model = StudioModel(directory: directory, manifest: m)
         let bundle = try V2dCompiledBundle(directory: directory, validatedManifest: m)
+        guard beam == 1 || beam == 3 else { throw BenchError("Expected greedy or Beam-3 search.") }
+        self.beam = beam
+        #if SIRLOIN_METAL
+        // ConversationGate is the only wake controller. Never inherit CLI
+        // gating or draft flags, even when this decoder runs inside a probe.
+        let configuration = m.metal == nil ? nil : SirloinMetalConfiguration(gpuSearch: true, wake: .always)
+        runtime = try CausalStreamingEngine.V2d(bundle: bundle, compute: compute, metalConfiguration: configuration)
+        #else
         runtime = try CausalStreamingEngine.V2d(bundle: bundle, compute: compute)
-        try runtime.prepareBenchmarkMode(.greedy)
-        self.extendedHold = extendedHold
-        budget = min(96, m.cacheSize - runtime.meta.prefixTokens.count)
+        #endif
+        try runtime.prepareBenchmarkMode(beam == 3 ? .beam3 : .greedy)
+        budget = min(m.metal == nil ? 96 : 48, m.cacheSize - runtime.meta.prefixTokens.count)
         capacity = min(1488, m.neuralCapacity / 16 * 16)
         gate = ConversationGate(extendedHold: extendedHold)
-        threshold = !fixedThreshold ? (Self.calibratedThresholds[m.checkpointSha256] ?? 0.35) : 0.35
-        let name = m.dModel == 1024 ? "Medium" : m.dModel == 768 ? "Small" : m.dModel == 512 ? "Base" : "\(m.dModel)d"
-        modelName = m.pureMetal ? "\(name) · \(m.quant.uppercased()) Metal" : "\(name) · \(m.quant.uppercased())"
+        threshold = fixedThreshold ? 0.35 : (model.calibratedThreshold ?? 0.35)
     }
 
-    // Retain compiled functions across takes. The next arrival reseeds both states.
+    func updateGate(fixedThreshold: Bool, extendedHold: Bool) {
+        threshold = fixedThreshold ? 0.35 : (model.calibratedThreshold ?? 0.35)
+        gate.extendedHold = extendedHold
+    }
+
+    func selectBeam(_ width: Int) throws {
+        guard width == 1 || width == 3 else { throw BenchError("Expected greedy or Beam-3 search.") }
+        if width == beam { return }
+        try runtime.prepareBenchmarkMode(width == 3 ? .beam3 : .greedy)
+        beam = width
+    }
+
+    // Exercise both the encoder and the indirect search once. The editor
+    // never sees a synthetic prediction and the next arrival reseeds the KV.
+    func warmUp() throws {
+        #if SIRLOIN_METAL
+        guard model.pureMetal, let firstDay = runtime.manifest.dayAffines.dayIds.first else { return }
+        defer { rewind() }
+        try runtime.reset(day: firstDay)
+        let input = try V2dRecording(Data(count: 16 * DemoClipLibrary.frameBytes), frames: 16, channels: 512, dtype: .fp16)
+        _ = try runtime.appendAndDecode(input, start: 0, count: 16, beam: beam, final: false, maxTokens: budget)
+        #endif
+    }
+
     func rewind() {
         day = nil
-        gate = ConversationGate(extendedHold: extendedHold)
-        history.removeAll()
+        encoded = 0
+        display = V2dDisplay(.confidence)
+        gate = ConversationGate(extendedHold: gate.extendedHold)
+        history.removeAll(keepingCapacity: true)
+        nonblank.removeAll(keepingCapacity: true)
         window = ConversationWindow()
         runtime.encoderMs.removeAll(keepingCapacity: true)
+        runtime.ingestMs.removeAll(keepingCapacity: true)
+        runtime.prefillMs.removeAll(keepingCapacity: true)
         runtime.step1Ms.removeAll(keepingCapacity: true)
+        runtime.step3Ms.removeAll(keepingCapacity: true)
     }
 
-    private func append(_ part: V2dRecording) throws {
+    private func append(_ part: V2dRecording, decoding: Bool = false, dayStart: Int = 0) throws -> V2dHypothesis? {
+        var hypothesis: V2dHypothesis?
+        #if SIRLOIN_METAL
+        if decoding && model.pureMetal {
+            // The turn is already awake. Join the encoder and search without
+            // an intervening CPU wait. The gate still observes every frame.
+            hypothesis = try runtime.appendAndDecode(part, start: 0, count: part.frames,
+                committed: display.committed, beam: beam, final: false, maxTokens: budget)
+        } else {
+            try runtime.append(part, start: 0, count: part.frames)
+        }
+        #else
         try runtime.append(part, start: 0, count: part.frames)
+        #endif
         encoded += part.frames
-        // The runtime lends its output only until the next append/reset.
-        blanks.append(contentsOf: runtime.ctcBlankProb)
-        if blanks.count > 32 { blanks.removeFirst(blanks.count - 32) }
+        // Both buffers are borrowed until the next append or reset.
+        if let values = runtime.ctcNonblankProb {
+            nonblank.append(contentsOf: values.dropFirst(dayStart))
+        } else {
+            nonblank.append(contentsOf: runtime.ctcBlankProb.dropFirst(dayStart).lazy.map { 1 - Float($0) })
+        }
+        if nonblank.count > 32 { nonblank.removeFirst(nonblank.count - 32) }
+        return hypothesis
     }
 
-    private func restart(day: Int, tail: [V2dRecording]) throws {
+    private func restart(day: Int, limit: Int) throws {
         try runtime.reset(day: day)
         self.day = day
         encoded = 0
         display = V2dDisplay(.confidence)
-        blanks.removeAll(keepingCapacity: true)
-        for part in tail {
+        nonblank.removeAll(keepingCapacity: true)
+        // Filtering the entire history by day would join discontiguous runs
+        // of A across A -> B -> A. Only the most recent run is eligible.
+        let tail = history.suffix(limit).reversed().prefix { $0.day == day }
+        for entry in tail.reversed() {
             try Task.checkCancellation()
-            try append(part)
+            _ = try append(entry.recording, dayStart: entry.dayStart)
         }
     }
 
-    private func propose() throws -> (words: [String], stable: Int, stop: ConversationGate.Stop?) {
+    private func propose(_ joined: V2dHypothesis? = nil) throws -> (words: [String], stable: Int, stop: ConversationGate.Stop?) {
         let prefix = display.committed
-        let hyp = try runtime.decode(committed: prefix, beam: 1, final: false, maxTokens: budget)
+        let hyp = try joined ?? runtime.decode(committed: prefix, beam: beam, final: false, maxTokens: budget)
+        #if os(macOS)
+        try verifySearch?(hyp)
+        #endif
         try display.update(hyp, final: false, tokenizer: runtime.tokenizer) {
-            try runtime.scoreTail(committed: prefix, tail: $0)
+            try runtime.scoreTail(committed: prefix, tail: $0, beam: beam)
         }
         let words = normalizedWords(runtime.tokenizer.text(display.display))
         let stable = normalizedWords(runtime.tokenizer.text(display.committed)).count
-        // V2dHypothesis omits the terminal. Re-score the chosen prefix against the
-        // same occupied cache to distinguish WAIT from EOS. A rejected rewrite or
-        // length cap carries no stop evidence. Never ask for a forced final decode.
-        var stop: ConversationGate.Stop?
-        if !words.isEmpty, display.display == hyp.ids, hyp.ids.count < budget {
-            let meta = runtime.meta
-            #if SIRLOIN_METAL
-            if let metal = runtime.kernels as? MetalSession {
-                stop = try metal.stopPrefersWait(committed: hyp.ids) ? .wait : .eos
-            } else {
-                let scores = try runtime.prefill(meta.prefixTokens + hyp.ids, beam: 1)
-                stop = scores[meta.waitId] > scores[meta.eosId] ? .wait : .eos
-            }
-            #else
-            let scores = try runtime.prefill(meta.prefixTokens + hyp.ids, beam: 1)
-            stop = scores[meta.waitId] > scores[meta.eosId] ? .wait : .eos
-            #endif
-        }
+        // A rejected rewrite, empty proposal or length cap supplies no stop
+        // evidence. In particular, never force a final decode at an edit.
+        let stop = !words.isEmpty && display.display == hyp.ids && hyp.ids.count < budget ? hyp.stop : nil
         return (words, stable, stop)
     }
 
-    func consume(_ samples: Data, day recordingDay: Int) throws -> ConversationPrediction {
+    func consume(_ samples: Data, day recordingDay: Int, dayStart: Int = 0) throws -> ConversationPrediction {
         let count = samples.count / DemoClipLibrary.frameBytes
-        guard (1...16).contains(count),
+        guard (1...16).contains(count), (0..<count).contains(dayStart),
             recordingDay == -1 || runtime.manifest.dayAffines.dayIds.contains(recordingDay)
         else { throw BenchError("Unexpected neural quantum or recording day") }
         let part = try V2dRecording(samples, frames: count, channels: 512, dtype: .fp16)
-        history.append(part)
-        if history.count > 9 { history.removeFirst() }
-        // Idle uses the exact 144-bin moving preroll. Rebuild only on eviction
-        // or a new recording day. Speaking retains the wake day's transform and
-        // uninterrupted decoder state through all edits, including pauses.
-        if !gate.speaking && (day != recordingDay || encoded + count > 144) {
-            try restart(day: recordingDay, tail: history)
-        } else {
-            try append(part)
+        var preroll = part
+        if dayStart > 0 {
+            // Preserve the acquisition grid without replaying any other day's
+            // signal. V2dRecording masks a row when every channel is -100.
+            // A currently open turn still observes the unmodified arrival.
+            var isolated = samples
+            isolated.withUnsafeMutableBytes { bytes in
+                bytes.bindMemory(to: Float16.self).baseAddress!.update(repeating: -100, count: dayStart * part.channels)
+            }
+            preroll = try V2dRecording(isolated, frames: count, channels: part.channels, dtype: .fp16)
+            history.removeAll(keepingCapacity: true)
         }
-        let score = try ConversationGate.score(blanks)
+        history.append((recordingDay, preroll, dayStart))
+        if history.count > 9 { history.removeFirst() }
+        // Idle uses at most 144 bins. Speaking keeps the wake day's transform
+        // until a release or rollover, including through a thinking pause.
+        var joined: V2dHypothesis?
+        if !gate.speaking && (dayStart > 0 || day != recordingDay || encoded + count > 144) {
+            try restart(day: recordingDay, limit: 9)
+        } else {
+            joined = try append(part, decoding: gate.speaking)
+        }
+        let score = try ConversationGate.score(nonblank: nonblank)
         guard gate.speaking || score >= threshold else {
             return ConversationPrediction(score: score, fired: false, awake: false)
         }
-        let proposal = try propose()
+        let proposal = try propose(joined)
         let visible = window.merge(proposal.words, stable: proposal.stable)
         var result = gate.observe(score: score, threshold: threshold, words: proposal.words,
                                   stable: visible.stable, stop: proposal.stop, displayed: visible.words,
@@ -251,9 +310,9 @@ final class ConversationDecoder {
             if result.endpoint != nil { history.removeAll(keepingCapacity: true) }
             window = ConversationWindow()
         } else if encoded >= capacity && count == 16 {
-            // A long monologue can exceed the encoder. Preserve the text and
-            // identify only word overlap actually decoded in the replayed 64 bins.
-            try restart(day: day ?? recordingDay, tail: Array(history.suffix(4)))
+            // A rollover preserves text and deduplicates only the words
+            // actually decoded in up to 64 trailing same-day bins.
+            try restart(day: recordingDay, limit: 4)
             let replay = try propose().words
             result.stable = result.words.count
             result.words = window.roll(result.words, replay: replay)

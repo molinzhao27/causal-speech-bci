@@ -185,6 +185,17 @@ struct ConversationChunk {
     var count: Int { samples.count / DemoClipLibrary.frameBytes }
     // Events use right endpoints, e.g. a word at end=16 belongs to frame 15.
     var arrival: ConversationBlock { slices[slices.count - 1].block }
+    // A splice can fall inside an arrival. Only the contiguous suffix from
+    // the final recording day may enter a new day's preroll.
+    var dayStart: Int {
+        let day = arrival.clip.day
+        var start = count
+        for slice in slices.reversed() {
+            guard slice.block.clip.day == day else { break }
+            start -= slice.local.count
+        }
+        return start
+    }
 }
 
 struct ConversationFrameStream {

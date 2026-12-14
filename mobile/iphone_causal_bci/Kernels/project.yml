@@ -7,6 +7,10 @@ targets:
     sources:
       - path: Kernels
         includes: ["*.swift", "*.metal"]
+      - path: .inputs/CausalV2d/metal_weights.bin
+        type: file
+        optional: true
+        buildPhase: resources
     settings:
       base:
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) SIRLOIN_METAL"

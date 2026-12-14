@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 struct ConversationStudioView: View {
@@ -16,7 +17,7 @@ struct ConversationStudioView: View {
                 } description: {
                     Text(failure)
                 } actions: {
-                    Button("Open single-trial demo") { showLegacy = true }
+                    Button("Legacy Core ML baseline (Whisper-Base)") { showLegacy = true }
                 }
             } else {
                 ProgressView("Opening T15 validation clips…")
@@ -25,6 +26,8 @@ struct ConversationStudioView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(StudioInk.canvas.ignoresSafeArea())
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .task {
             guard library == nil, let url = Bundle.main.resourceURL else { return }
             do {
@@ -60,6 +63,9 @@ private struct StudioSession: View {
 
     private var editing: Bool { playback.phase == .editing }
     private var playing: Bool { playback.phase == .playing }
+    private var warmupDirectory: URL? {
+        scene == .active && !showLegacy && !showV2dBench ? playback.configuration.directory : nil
+    }
 
     private var executionHost: String {
         #if targetEnvironment(simulator)
@@ -100,6 +106,9 @@ private struct StudioSession: View {
         .foregroundStyle(StudioInk.primary)
         .buttonStyle(.plain)
         .background(StudioInk.canvas.ignoresSafeArea())
+        .task(id: warmupDirectory) {
+            if warmupDirectory != nil { await playback.prewarm() }
+        }
         .onChange(of: scene) { _, phase in if phase != .active { playback.pause() } }
         .onDisappear { Task { await playback.close() } }
         .sheet(isPresented: $showLegacy) { DemoView().presentationDragIndicator(.visible) }
@@ -123,17 +132,16 @@ private struct StudioSession: View {
         }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
             if case .success(let url) = result {
-                playback.configuration.directory = url
-                if pendingPlay { playback.start(timeline, step: pendingStep) }
+                if playback.selectModel(url) && pendingPlay { playback.start(timeline, step: pendingStep) }
             } else if case .failure(let error) = result {
-                playback.error = error.localizedDescription
+                playback.report(error, model: true)
             }
             pendingPlay = false
         }
         .alert("Playback unavailable", isPresented: Binding(
             get: { playback.error != nil }, set: { if !$0 { playback.error = nil } }
         )) {
-            Button("Choose model folder") { chooseModel() }
+            if playback.modelError { Button("Choose model folder") { chooseModel() } }
             Button("OK", role: .cancel) { playback.error = nil }
         } message: { Text(playback.error ?? "") }
     }
@@ -154,17 +162,23 @@ private struct StudioSession: View {
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 4) {
             if editing {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("SIRLOIN")
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(StudioInk.primary)
-                    Text("T15 validation · 0 ms lookahead")
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                        Text("SIRLOIN")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(StudioInk.primary)
+                        Text(playback.configuration.model == nil ? "T15 validation" : "T15 validation · \(playback.lookahead) lookahead")
+                            .font(.caption)
+                            .foregroundStyle(StudioInk.subtle)
+                    }
+                    Text(playback.modelName)
                         .font(.caption)
-                        .foregroundStyle(StudioInk.tertiary)
+                        .foregroundStyle(StudioInk.subtle)
                 }
                 .lineLimit(1)
+                .minimumScaleFactor(0.75)
             } else {
                 Button { playback.reset() } label: {
                     HStack(spacing: 4) {
@@ -174,15 +188,15 @@ private struct StudioSession: View {
                             .font(.subheadline.weight(.medium))
                     }
                     .foregroundStyle(StudioInk.speech)
-                    .frame(minHeight: 40)
+                    .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
                 .accessibilityLabel("Back to composer")
 
                 Spacer(minLength: 4)
 
-                Text(playback.modelName.isEmpty ? "Live Replay" : playback.modelName)
-                    .font(.subheadline.weight(.semibold))
+                Text("T15 validation")
+                    .font(.footnote.weight(.medium))
                     .foregroundStyle(StudioInk.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
@@ -194,7 +208,7 @@ private struct StudioSession: View {
                 Image(systemName: hidden ? "eye.slash" : "eye")
                     .font(.system(size: 16, weight: .regular))
                     .foregroundStyle(hidden ? StudioInk.subtle : StudioInk.speech)
-                    .frame(width: 36, height: 40)
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel(hidden ? "Reveal attempted cues" : "Hide attempted cues")
@@ -204,7 +218,7 @@ private struct StudioSession: View {
                     Image(systemName: "chart.bar")
                         .font(.system(size: 15, weight: .regular))
                         .foregroundStyle(StudioInk.subtle)
-                        .frame(width: 36, height: 40)
+                        .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel("Replay diagnostics")
@@ -221,10 +235,32 @@ private struct StudioSession: View {
                     }
                 }
                 if editing {
-                    Section("Decoder") {
-                        Button("Choose trained V2d folder", systemImage: "folder") { chooseModel() }
-                        Toggle("Fixed 0.35 wake threshold", isOn: $playback.configuration.useFixedGate)
+                    Menu {
+                        Button("Choose model folder", systemImage: "folder") { chooseModel() }
+                        if let embedded = playback.embedded, playback.configuration.model != embedded {
+                            Button("Use embedded model", systemImage: "iphone") {
+                                playback.selectModel(embedded.directory)
+                            }
+                        }
+                        if playback.configuration.model?.usesMetal == true {
+                            Picker("Search", selection: $playback.configuration.beam) {
+                                Text("Greedy").tag(1)
+                                Text("Beam-3").tag(3)
+                            }
+                        }
+                        if let value = playback.configuration.model?.calibratedLabel {
+                            Toggle("Calibrated gate · \(value)", isOn: Binding(
+                                get: { !playback.configuration.useFixedGate },
+                                set: { playback.configuration.useFixedGate = !$0 }
+                            ))
+                        } else {
+                            Label("Fixed 0.35 · No audited calibration", systemImage: "lock")
+                                .foregroundStyle(.secondary)
+                        }
                         Toggle("Long pause hold (3.84 s)", isOn: $playback.configuration.extendedHold)
+                    } label: {
+                        Label("Decoder", systemImage: "slider.horizontal.3")
+                        Text(playback.configuration.modeLabel)
                     }
                     Section("Tools") {
                         Button("Causal-v2d validation", systemImage: "gauge.with.dots.needle.67percent") {
@@ -233,7 +269,7 @@ private struct StudioSession: View {
                                 showV2dBench = true
                             }
                         }
-                        Button("Single-trial replay", systemImage: "waveform") {
+                        Button("Legacy Core ML baseline (Whisper-Base)", systemImage: "waveform") {
                             Task {
                                 await playback.close()
                                 showLegacy = true
@@ -248,7 +284,8 @@ private struct StudioSession: View {
                     .frame(width: 34, height: 34)
                     .background(StudioInk.panel, in: Circle())
                     .overlay { Circle().strokeBorder(StudioInk.line, lineWidth: 0.5) }
-                    .frame(height: 40)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("Studio settings and benchmarks")
         }
@@ -317,8 +354,8 @@ private struct StudioSession: View {
             .padding(.top, 4)
 
             if !editing {
-                Text(playback.modelName.isEmpty
-                     ? "Preparing Core ML…"
+                Text(playback.phase == .loading
+                     ? playback.warmingLabel
                      : "\(playback.modelName) · \(executionHost) · 320 ms chunks")
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(StudioInk.tertiary)
@@ -377,21 +414,29 @@ private struct StudioGuide: View {
                     Text("Pauses use guarded pre-onset recordings from the same day or April 7 inter-trial rest. Longer pauses may join donors. Short donor loops are marked. Presets illustrate selected examples. They do not estimate overall accuracy.")
                 }
                 Section("Live decoding") {
+                    LabeledContent("Model", value: playback.modelName)
+                    LabeledContent("Lookahead", value: playback.lookahead)
+                    LabeledContent("Operating mode", value: playback.configuration.modeLabel)
                     Text("The app sends up to 16 observed frames per update. Only a CTC wake opens a turn. The meter uses the second-highest nonblank probability in the last 32 frames. The encoder keeps up to 144 idle frames and the wake day’s calibration while speaking.")
-                    Text(playback.configuration.useFixedGate ? "The fixed gate opens at 0.35." :
-                        "Small Conv-FT uses its training-calibrated threshold of 0.000695. Other exports use 0.35.")
+                    if let model = playback.configuration.model, let value = model.calibratedLabel {
+                        Text(playback.configuration.useFixedGate
+                             ? "The fixed gate opens at 0.35. This checkpoint also has a training-calibrated threshold of \(value)."
+                             : "The training-calibrated gate opens at \(value). The meter uses a log scale from 0.000001 to 1.")
+                    } else {
+                        Text("The gate stays fixed at 0.35 unless a checkpoint with an audited calibration is selected.")
+                    }
                     Text(playback.configuration.extendedHold ?
                         "Long hold requires 12 stable EOS or 12 quiet WAIT/EOS updates (3.84 s). The editable trailing pauses give the model time to release." :
                         "Standard hold requires 5 stable EOS or 8 quiet WAIT/EOS updates. No clip ending forces a release.")
-                    Text("The live path uses greedy decoding and confidence-gated agreement across three hypotheses. No second pass or external language model runs.")
+                    Text("A word can become stable once another word follows it, three updates agree and confidence reaches 75%. No second pass or external language model runs.")
                 }
                 Section("Reading the numbers") {
-                    Text("Chunk measures inference time. A listening leak is a partner block with a new displayed word. False words count new words displayed during pauses. Both include revisions and delayed words from the previous clip, attributed to the last frame of the update.")
-                    Text("Live WER compares displayed words with elapsed speech references. Final WER uses only released words. A pending draft can count as missed speech. A dash means there has been no exposure yet.")
+                    Text("A listening leak requires a new turn to wake and display words in the same partner clip. Details count late words from an earlier turn separately. Pause words include all new displays. A retraction does not erase an event. The last frame of each update determines its clip.")
+                    Text("Stream WER updates when a turn releases. Details also compare the current draft with speech references whose word ends have passed. The final released score counts undelivered words as missed speech. These numbers describe this demo sample.")
                 }
                 Section("Model folder") {
-                    Text(playback.configuration.directory?.lastPathComponent ?? "No trained model selected")
-                    Text("Choose a trained T15 V2d export in settings, or place it in Documents/CausalV2d. The app checks the validation index and rejects architecture stubs.")
+                    Text(playback.configuration.model?.source ?? "No trained model selected")
+                    Text("The app prefers its embedded model. You can choose a trained T15 folder in settings. The app checks the validation index and rejects architecture stubs.")
                 }
             }
             .navigationTitle("Studio Guide").navigationBarTitleDisplayMode(.inline)

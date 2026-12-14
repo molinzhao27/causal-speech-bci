@@ -161,7 +161,7 @@ struct LiveRaster {
 struct LiveNeuralRaster: View {
     let raster: LiveRaster
     let withheld: Double
-    private let names = ["i6v", "M1", "55b", "s6v"]
+    private let names = ["v6v", "4", "55b", "d6v"]
 
     var body: some View {
         HStack(spacing: 7) {

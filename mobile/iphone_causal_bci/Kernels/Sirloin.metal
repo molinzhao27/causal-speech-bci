@@ -1309,7 +1309,8 @@ kernel void saveEntry(device const float *neural [[buffer(0)]], device const hal
 }
 
 kernel void blankProb(device const float *logits [[buffer(0)]], device half *blank [[buffer(1)]],
-                      constant uint2 &a [[buffer(2)]], uint t [[threadgroup_position_in_grid]],
+                      constant uint2 &a [[buffer(2)]], device float *nonblank [[buffer(3)]],
+                      uint t [[threadgroup_position_in_grid]],
                       uint lane [[thread_index_in_simdgroup]]) {
     logits += t*a.x;
     float maximum=-INFINITY, sum=0;
@@ -1317,7 +1318,13 @@ kernel void blankProb(device const float *logits [[buffer(0)]], device half *bla
     maximum=simd_max(maximum);
     for (uint i=lane;i<a.x;i+=32) sum+=exp(logits[i]-maximum);
     sum=simd_sum(sum);
-    if (!lane) blank[t]=half(exp(logits[a.y]-maximum)/sum);
+    if (!lane) {
+        float probability=exp(logits[a.y]-maximum)/sum;
+        // Preserve the historical blank trace. The live wake threshold needs
+        // the complement before rounding a near-one probability to half.
+        nonblank[t]=1.f-probability;
+        blank[t]=half(probability);
+    }
 }
 
 // Lexical constraints affect selection only. The confidence denominator includes
@@ -1327,7 +1334,7 @@ struct Search {
     float penalty, bound;
 };
 struct Candidates {
-    float peak, sum;
+    float peak, sum; // After reduceTop: terminal log probability and token ID.
     uint ids[8];
     float scores[8];
 };
@@ -1552,9 +1559,10 @@ kernel void reduceTop(device const float *logits [[buffer(0)]], device const uch
     if (tied) breakTie(logits,mask,s,tiles,out,lane,b);
     if (!lane) {
         if (!tied) for (uint k=0;k<s.beam;++k) {out.ids[k]=winners[k];out.scores[k]=values[k];}
-        float stop=s.finalStep ? logits[s.eos] : max(logits[s.eos],logits[s.wait]);
-        out.peak=(stop-peak)-logsum;
-        out.sum=stop;
+        // A tied WAIT and EOS is EOS. All vocabulary IDs fit exactly in FP32.
+        uint stop=!s.finalStep && logits[s.wait]>logits[s.eos] ? s.wait : s.eos;
+        out.peak=(logits[stop]-peak)-logsum;
+        out.sum=float(stop);
         for (uint k=0;k<s.beam;++k) out.scores[k]=(out.scores[k]-peak)-logsum;
     }
 }
@@ -1589,6 +1597,9 @@ inline void advance(device const Candidates *rows, device uint *slots,
         if (s.beam>1 && terminal>state.best) {
             state.best=terminal; state.bestLength=step;
             for (uint i=0;i<step;++i) path[16*s.cache+i]=path[(from+p)*s.cache+i];
+            // Save the stop with its winning ancestor, even if a later row
+            // triggers the bound. This slot is outside the lexical prefix.
+            path[16*s.cache+step]=Word{uint(row.sum),row.peak};
         }
         for (uint k=0;k<s.beam;++k) {
             float sum=state.sums[p]+row.scores[k];
@@ -1603,6 +1614,7 @@ inline void advance(device const Candidates *rows, device uint *slots,
     // Greedy lexical ID wins a tie with either stop. Beam search uses the
     // optimistic maximum-length bound and preserves the best stopped path.
     if (s.beam==1 && rows[0].scores[0]<rows[0].peak) {
+        path[from*s.cache+step]=Word{uint(rows[0].sum),rows[0].peak};
         state.done=1;state.resultSlot=from;state.resultLength=step;return;
     }
     if (s.beam>1 && scores[0]/s.bound<=state.best) {

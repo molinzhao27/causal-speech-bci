@@ -3,6 +3,30 @@ import Darwin
 import Foundation
 import Metal
 
+extension MetalBackgroundError {
+  // Access revoked, timeouts and GPU faults are real failures. Only retry an
+  // explicit permission refusal, including one wrapped by the driver.
+  static func matches(_ error: Error?) -> Bool {
+    var cause = error as NSError?
+    for _ in 0..<8 {
+      guard let current = cause else { break }
+      if current.domain == MTLCommandBufferErrorDomain {
+        if current.code == MTLCommandBufferError.notPermitted.rawValue { return true }
+        if current.code == MTLCommandBufferError.internal.rawValue {
+          let message = current.localizedDescription.lowercased().filter(\.isLetter)
+          if message.contains("backgroundexecution") ||
+             (message.contains("background") &&
+              (message.contains("insufficientpermission") || message.contains("notpermitted"))) {
+            return true
+          }
+        }
+      }
+      cause = current.userInfo[NSUnderlyingErrorKey] as? NSError
+    }
+    return false
+  }
+}
+
 struct MetalWeight {
   let buffer: MTLBuffer
   let offset: Int
@@ -80,7 +104,7 @@ final class MetalContext {
   var scaleBytes: Int { 2 * blocksPerHead }
   let q11: Bool
   private let partials: MTLBuffer
-  let programs: [String: MTLComputePipelineState]
+  private(set) var programs: [String: MTLComputePipelineState]
   let projection: [MTLComputePipelineState]
   private struct Products {
     let mv, alignedMV: [MTLComputePipelineState]
@@ -89,11 +113,13 @@ final class MetalContext {
   }
   private let products: [Int: Products]
   private let cacheProjection: [Int: MTLComputePipelineState]
-  let projectTurn: MTLComputePipelineState?
+  private(set) var projectTurn: MTLComputePipelineState?
+  private var revisionBuilder: (() throws -> [String: MTLComputePipelineState])?
   var projectsIntoCache: Bool { !cacheProjection.isEmpty }
   private let halfMM: MTLComputePipelineState
 
-  init(_ m: V2dManifest, directory: URL, kv: MetalKVMode, indirect: Bool, beamDraft: Bool = false, revisionDraft: Bool = false) throws {
+  init(_ m: V2dManifest, directory: URL, options: MetalOptions) throws {
+    let kv = options.kv, beamDraft = options.beamDraft, revisionDraft = options.revisionDraft
     guard let spec = m.metal, let device = MTLCreateSystemDefaultDevice(),
       let queue = device.makeCommandQueue(),
       let partials = device.makeBuffer(length: 4 * 16 * 1024 * 4, options: .storageModePrivate),
@@ -171,7 +197,7 @@ final class MetalContext {
         // bidirectional revision run directly. Their wider tiles should
         // never set the temporary storage requirement of a beam program.
         descriptor.supportIndirectCommandBuffers =
-          indirect && name != "gemmLong" && name != "ingestANE" && name != "projectCache"
+          options.gpuSearch && name != "gemmLong" && name != "ingestANE" && name != "projectCache"
           && !name.hasPrefix("revision")
       #endif
       let p = try device.makeComputePipelineState(descriptor: descriptor, options: [], reflection: nil)
@@ -214,11 +240,19 @@ final class MetalContext {
       }
     }
     cacheProjection = packs
-    if !packs.isEmpty && m.pass2MaxBins > 0, let cross = spec.tensors["cross_kv"] {
-      let p = try pipeline("revisionCross", cross.bits, packed: kv.packsCross)
-      projectTurn = p.maxTotalThreadsPerThreadgroup >= 128 ? p : nil
-    } else {
-      projectTurn = nil
+    if m.pureMetal && m.pass2MaxBins > 0 {
+      let direct = !packs.isEmpty ? spec.tensors["cross_kv"] : nil
+      revisionBuilder = {
+        var revision = [String: MTLComputePipelineState]()
+        for name in ["revisionSmooth", "revisionAffine", "revisionWindows", "revisionEntry",
+                     m.dModel / m.nHeads == 64 ? "revisionFlash" : "revisionGeneric"] {
+          revision[name] = try pipeline(name)
+        }
+        if options.reuseFrontend { revision["revisionSaved"] = try pipeline("revisionSaved") }
+        if let direct { revision["revisionCross"] = try pipeline("revisionCross", direct.bits, packed: kv.packsCross) }
+        if revisionDraft { revision["followGreedy"] = try pipeline("followGreedy") }
+        return revision
+      }
     }
     products = table
     halfMM = try pipeline("gemm", 16)
@@ -226,14 +260,9 @@ final class MetalContext {
     for name in [
       "norm", "reduceLinear", "residualNorm", "normWindows", "reduceEntry", "appendKV", "flash", "mergeFlash", "flashMatrix", "mergeMatrix", "localTop",
       "reduceTop", "expandBeam",
-      "smoothCausal", "dayAffine", "windows", "positioned", "saveEntry", "revisionSaved", "blankProb", "ingest", "ingestANE",
-      "revisionSmooth", "revisionAffine", "revisionWindows", "revisionEntry", "revisionFlash", "revisionGeneric",
+      "smoothCausal", "dayAffine", "windows", "positioned", "saveEntry", "blankProb", "ingest", "ingestANE",
     ] {
-      if name.hasPrefix("revision") {
-        if !m.pureMetal || m.pass2MaxBins == 0 { continue }
-        if (name == "revisionFlash" || name == "revisionGeneric")
-          && (name == "revisionFlash") != (m.dModel / m.nHeads == 64) { continue }
-      }
+      if name == "saveEntry" && !options.reuseFrontend { continue }
       if name == "ingestANE" && m.pureMetal { continue }
       if ["flash", "flashMatrix", "appendKV", "ingest", "ingestANE"].contains(name) {
         if kv != .q8 && kv != .q11 { all[name] = try pipeline(name) }
@@ -242,9 +271,18 @@ final class MetalContext {
         all[name] = try pipeline(name)
       }
     }
-    if revisionDraft { all["followGreedy"] = try pipeline("followGreedy") }
     all["embed"] = try pipeline("embed", weightBits)
     programs = all
+  }
+
+  // A session is serialized. Publish only a completely compiled set, so a
+  // failed first attempt never leaves a partially initialized revision graph.
+  func prepareRevision() throws {
+    guard let revisionBuilder else { return }
+    let pipelines = try revisionBuilder()
+    projectTurn = pipelines["revisionCross"]
+    programs.merge(pipelines) { _, revision in revision }
+    self.revisionBuilder = nil
   }
 
   func buffer(_ bytes: Int, _ label: String, shared: Bool = false) throws -> MTLBuffer {
@@ -286,6 +324,7 @@ final class MetalContext {
       cmd.commit()
       cmd.waitUntilCompleted()
       guard cmd.status == .completed else {
+        if MetalBackgroundError.matches(cmd.error) { throw MetalBackgroundError() }
         throw BenchError(label + " failed. " + (cmd.error?.localizedDescription ?? "GPU error"))
       }
       let gpuMs = (cmd.gpuEndTime - cmd.gpuStartTime) * 1000

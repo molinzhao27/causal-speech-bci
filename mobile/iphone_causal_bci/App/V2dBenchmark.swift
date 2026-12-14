@@ -4,6 +4,15 @@ import Foundation
 enum V2dMode: String, CaseIterable, Codable {
   case greedy, beam3, pass2, beam8
 
+  var displayName: String {
+    switch self {
+    case .greedy: "Greedy"
+    case .beam3: "Beam-3"
+    case .beam8: "Beam-8"
+    case .pass2: "Pass-2 revision (non-causal)"
+    }
+  }
+
   var beamWidth: Int { self == .beam8 ? 8 : (self == .beam3 ? 3 : 1) }
 
   func executionMode(bins: Int, pass2MaxBins: Int) -> Self {
@@ -343,11 +352,11 @@ extension CausalStreamingEngine {
         }
         guard !outputs.isEmpty else { continue }
         if !prepared {
-          await progress("Loading " + mode.rawValue)
+          await progress("Loading " + mode.displayName)
           try autoreleasepool { try runtime.prepareBenchmarkMode(mode) }
           prepared = true
         }
-        await progress("\(index + 1)/\(corpus.trials.count) · Trial \(trial.trialId) · \(mode.rawValue)")
+        await progress("\(index + 1)/\(corpus.trials.count) · Trial \(trial.trialId) · \(mode.displayName)")
         let url = corpusURL.deletingLastPathComponent().appendingPathComponent(trial.spikesFile)
         let recording = try V2dRecording(
           Data(contentsOf: url, options: .mappedIfSafe), frames: trial.bins,

@@ -1,7 +1,29 @@
 import CoreML
 import Foundation
 
-// Owned, page-aligned, row-major storage. The model and Swift see the same allocation.
+/// A suspension is recoverable. Discard the unfinished GPU turn before retrying.
+struct MetalBackgroundError: LocalizedError {
+  var errorDescription: String? { "GPU access paused while the app was in the background." }
+}
+
+// Dedicated zero-filled pages can be shared with Metal without exposing
+// adjoining malloc storage. Release them even if MLMultiArray creation fails.
+private final class V2dPages {
+  let address: UnsafeMutableRawPointer
+  let length: Int
+
+  init(bytes: Int) throws {
+    let page = Int(getpagesize())
+    length = ((bytes + page - 1) / page) * page
+    guard let storage = mmap(nil, length, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0),
+      storage != MAP_FAILED else { throw BenchError("Cannot map model input pages") }
+    address = storage
+  }
+
+  deinit { munmap(address, length) }
+}
+
+// The model and Swift see the same row-major allocation.
 final class V2dBuffer {
   let array: MLMultiArray
   let raw: UnsafeMutableRawPointer
@@ -21,26 +43,12 @@ final class V2dBuffer {
     }
     let type: MLMultiArrayDataType = spec.dtype == "int32" ? .int32 : .float16
     let size = count * (type == .int32 ? 4 : 2)
-    let page = Int(getpagesize())
-    let length = ((size + page - 1) / page) * page
-    #if targetEnvironment(simulator)
-      // Simulator Metal shares these pages with a separate driver process.
-      // A page-aligned slice of a malloc zone cannot be exported via XPC.
-      guard let storage = mmap(nil, length, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0),
-        storage != MAP_FAILED else { throw BenchError("Cannot map simulator input pages") }
-      let release: (UnsafeMutableRawPointer) -> Void = { munmap($0, length) }
-    #else
-      var memory: UnsafeMutableRawPointer?
-      guard posix_memalign(&memory, page, length) == 0, let storage = memory else {
-        throw BenchError("Core ML buffer allocation failed")
-      }
-      memset(storage, 0, size)
-      let release: (UnsafeMutableRawPointer) -> Void = { free($0) }
-    #endif
-    raw = storage
+    let pages = try V2dPages(bytes: size)
+    raw = pages.address
     array = try MLMultiArray(
-      dataPointer: storage, shape: spec.shape.map(NSNumber.init),
-      dataType: type, strides: strides.map(NSNumber.init), deallocator: release)
+      dataPointer: pages.address, shape: spec.shape.map(NSNumber.init),
+      dataType: type, strides: strides.map(NSNumber.init),
+      deallocator: { [pages] _ in withExtendedLifetime(pages) {} })
   }
 }
 
@@ -278,6 +286,7 @@ protocol V2dKernelSession: AnyObject {
   var allocatedBytes: Int { get }
   var selfKVBytes: Int { get }
   var blank: UnsafePointer<Float16> { get }
+  var nonblank: UnsafePointer<Float> { get }
   var stepsPerSubmission: Int { get set }
   func reset(sinks: [String: NumpyTensor], revisionOnly: Bool) throws
   func append(_ recording: V2dRecording, start: Int, count: Int) throws
@@ -320,6 +329,11 @@ extension CausalStreamingEngine {
     public var ctcBlankProb: UnsafeBufferPointer<Float16> {
       if manifest.pureMetal, let kernels { return UnsafeBufferPointer(start: kernels.blank, count: ctcBlankCount) }
       return UnsafeBufferPointer(start: stream?.encoder.outputs["ctc_blank_prob"]?.halves, count: ctcBlankCount)
+    }
+    /// Borrowed until the next append or reset. Core ML exposes only FP16 blanks.
+    public var ctcNonblankProb: UnsafeBufferPointer<Float>? {
+      guard manifest.pureMetal, let kernels else { return nil }
+      return UnsafeBufferPointer(start: kernels.nonblank, count: ctcBlankCount)
     }
     var encoderMs = [Double](), step1Ms = [Double](), step3Ms = [Double]()
     var ingestMs = [Double](), prefillMs = [Double]()

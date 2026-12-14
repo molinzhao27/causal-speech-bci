@@ -1,8 +1,31 @@
 # Measure neural speech decoding latency on iPhone
 
+## SIRLOIN Conversation Studio
+
+The Metal app opens on the conversation composer. It checks the embedded model first, then compatible folders in Documents. Open **… → Decoder** to change search, gate or hold settings, choose a trained folder or return to the embedded model. The header and guide show the selected checkpoint and lookahead. The app prewarms the Metal session while you edit. Changing settings keeps the weights loaded.
+
+Start with **Greedy**, **Fixed 0.35** and the long hold. Beam-3 uses the same 48-token GPU search budget. The calibrated option uses the full checkpoint digest to select a training threshold, displayed as 0.00133 for soup3 or 0.000695 for v2g. Other checkpoints use the fixed gate. A calibrated meter uses a log scale. The long hold requires 12 updates, or 3.84 seconds at recording speed. Backgrounding pauses the take. Tap **Resume** to continue from the last received data.
+
+These presets illustrate selected validation recordings. Causality starts at prepared inputs. The headline WER changes at releases and counts any undelivered words at the end. **Details** includes the current draft and distinguishes words from a new wake during a partner clip from additions to an earlier turn. The 15-second silence preset continues into attempted speech.
+
+With the trained soup3 pack in `.inputs/CausalV2d/` and local recordings in `Resources/`, run these commands from this directory. The Studio check runs both Mac suites with the same patched Swift sources as the app. The full build checks the embedded hashes, validation files, arm64 architecture and public API scan. Signing also verifies the final app signature.
+
+```sh
+Verification/check_metal.sh --val-only --studio
+Verification/build_metal_ios.sh
+Verification/build_metal_ios.sh --signed DEVELOPMENT_TEAM=YOUR_APPLE_TEAM_ID
+```
+
+To install the signed Release, set `DEVICE_ID` to the paired phone’s identifier from `xcrun devicectl list devices` and run
+
+```sh
+xcrun devicectl device install app --device "$DEVICE_ID" \
+  Verification/build/ios-device/DerivedData/Build/Products/Release-iphoneos/CausalBCIBench.app
+```
+
 ## Causal-v2d validation
 
-On iOS 18+, open **Benchmark → Causal-v2d validation replay** and choose the directory containing the exported `bundle_manifest.json`. The app accepts either a pair of `.mlpackage` directories or their device-compatible `.mlmodelc` counterparts beside the original sidecars. It selects Base or Small from the manifest. **CPU + Neural Engine** is the default for this screen. **All** permits Core ML to schedule GPU work. Select **Run validation** to replay greedy, beam-3 and Pass-2. Share the JSON from the results screen.
+On iOS 18+, open **… → Causal-v2d validation**. Check the model and sample size before selecting **Run validation**. A pure Metal model uses the GPU. For a Core ML export, place the two `.mlpackage` directories or device-compatible `.mlmodelc` counterparts beside the original manifest and sidecars. **CPU + Neural Engine** is the default for Core ML. **All** also permits GPU scheduling. The screen reports greedy, Beam-3 and, when available, Beam-8 and non-causal Pass-2 revision. Share the JSON from the results screen.
 
 The default corpus contains the app’s 12 historical T15 validation trials. To use the Python benchmark’s exact ordered cohort, put its prepared `iphone_benchmark_bundle.json` and `Spikes/` next to the model manifest. The loader checks the validation split, index fingerprint, recording day and spike dimensions. Each run saves an incomplete snapshot before replay and after each trial in each execution mode, then saves the completed report.
 

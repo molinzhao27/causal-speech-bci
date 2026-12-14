@@ -21,10 +21,11 @@ final class BenchmarkSession: ObservableObject {
         message = "Loading models and warming up…"
         run = Task {
             await prepare()
+            let wasDisabled = UIApplication.shared.isIdleTimerDisabled
             UIApplication.shared.isIdleTimerDisabled = true
             defer {
                 run = nil
-                UIApplication.shared.isIdleTimerDisabled = false
+                UIApplication.shared.isIdleTimerDisabled = wasDisabled
             }
             do {
                 try Task.checkCancellation()

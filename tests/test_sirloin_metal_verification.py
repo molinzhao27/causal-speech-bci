@@ -335,6 +335,53 @@ def transfer_fixture(tmp_path, schema, variant):
     return folder
 
 
+def test_studio_checks_the_actual_app_payload_and_both_staged_manifests(tmp_path):
+    from verify_embedded_pack import verify
+
+    source = transfer_fixture(tmp_path, 3, "metal")
+    path = source / "bundle_manifest.json"
+    model = json.loads(path.read_text())
+    model.update(in_channels=512, is_architecture_stub=False, checkpoint_sha256="a" * 64)
+    model["metal"]["lookahead_bins"] = 0
+    (source / "Spikes/trial_4.bin").write_bytes(bytes(2 * 16 * 512))
+    path.write_text(json.dumps(model))
+    clips = {
+        "split": "val",
+        "participant": "T15",
+        "val_index_sha256": "index",
+        "file": "conversation_pack.bin",
+        "sha256": hashlib.sha256(b"clips").hexdigest(),
+    }
+    (source / "conversation_pack.json").write_text(json.dumps(clips))
+    (source / "conversation_pack.bin").write_bytes(b"clips")
+    (source / "default.metallib").write_bytes(b"MTLBfixture")
+    app = shutil.copytree(source, tmp_path / "Studio.app")
+    verify(app, source, source)
+    for name in (
+        "metal_weights.bin", "bundle_manifest.json", "day_affines.bin", "sink_states.npz",
+        "tokenizer_meta.json", "conversation_pack.bin", "conversation_pack.json", "default.metallib",
+        "iphone_benchmark_bundle.json",
+    ):
+        payload = app / name
+        original = payload.read_bytes()
+        payload.unlink()
+        with pytest.raises(ValueError, match="Missing"):
+            verify(app, source, source)
+        # A same-size change must fail even when the staged original is intact.
+        if name != "iphone_benchmark_bundle.json":
+            payload.write_bytes(b"!" + original[1:])
+            with pytest.raises(ValueError, match="SHA-256|manifest|metallib"):
+                verify(app, source, source)
+        payload.write_bytes(original)
+    (app / "Spikes/trial_4.bin").write_bytes(b"short")
+    with pytest.raises(ValueError, match="validation signal"):
+        verify(app, source, source)
+    sample = app / "iphone_benchmark_bundle.json"
+    sample.write_text(json.dumps(dict(model, val_index_sha256="stale")))
+    with pytest.raises(ValueError, match="validation index"):
+        verify(app, source, source)
+
+
 @pytest.mark.parametrize("bad", ["split", "index", "size", "day", "duplicate", "path", "sidecar", "symlink"])
 def test_staging_rejects_invalid_recording_or_pack(tmp_path, bad):
     folder = transfer_fixture(tmp_path, 3, "metal")

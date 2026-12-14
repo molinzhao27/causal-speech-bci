@@ -30,6 +30,7 @@ struct V2dManifest: Decodable {
   let functions: [String: Function]
   let dayAffines: Affines
   var metal: MetalSpec? = nil
+  var lookaheadBins: Int? = nil
   var fifo: Bool { schemaVersion >= 2 }
   var pureMetal: Bool { archVariant == "metal" }
   var decoderLayers: Int { metal?.nDecLayers ?? nLayers }
@@ -39,7 +40,7 @@ struct V2dManifest: Decodable {
     guard !(bc && attnImpl == "sdpa") else {
       throw BenchError("ane_bc1s with sdpa fails hardware causality validation. Use matmul4d.")
     }
-    guard split == "val", [1, 2, 3].contains(schemaVersion),
+    guard split == "val", (lookaheadBins ?? 0) == 0, [1, 2, 3].contains(schemaVersion),
       (schemaVersion == 3) == (metal != nil),
       bc || archVariant == "stateful_rank3" || (schemaVersion == 3 && pureMetal),
       dModel > 0, dModel <= 2048, nHeads > 0, dModel % nHeads == 0, dModel % 2 == 0,

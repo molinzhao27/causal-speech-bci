@@ -82,6 +82,7 @@ struct CausalProofOverlay: View {
 
     private var statusTitle: String {
         if playback.phase == .loading { return "Loading decoder…" }
+        if playback.needsRecovery { return "Paused · tap Resume" }
         if playback.phase == .finished { return "Replay complete" }
         if let current = playback.current { return current.clip.kind.label }
         return "Waiting for frames"
@@ -107,7 +108,7 @@ struct CausalProofOverlay: View {
                 Text(StudioInk.time(playback.position) + " / " + StudioInk.time(total))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(StudioInk.subtle)
-                Text("L=0")
+                Text("\(playback.lookahead) lookahead")
                     .font(.caption2.weight(.medium).monospacedDigit())
                     .foregroundStyle(StudioInk.tertiary)
             }
@@ -134,6 +135,8 @@ struct CausalProofOverlay: View {
                         }
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(StudioInk.speech)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
                 }
                 .padding(.top, 2)
@@ -198,6 +201,9 @@ struct CausalProofOverlay: View {
                     reader.scrollTo("last", anchor: .bottom)
                 }
             }
+            .onChange(of: playback.phase) { _, phase in
+                if phase == .finished && feed.pending { reader.scrollTo("last", anchor: .bottom) }
+            }
             .overlay {
                 if feed.messages.isEmpty {
                     VStack(spacing: 5) {
@@ -229,6 +235,13 @@ struct CausalProofOverlay: View {
         let stable = live ? min(message.stable, message.words.count) : message.words.count
         let base = message.words.prefix(stable).joined(separator: " ")
         let tail = message.words.dropFirst(stable).joined(separator: " ")
+        var text = AttributedString(base)
+        text.foregroundColor = incoming ? StudioInk.primary.opacity(0.9) : .white
+        if !tail.isEmpty {
+            var draft = AttributedString((base.isEmpty ? "" : " ") + tail)
+            draft.foregroundColor = StudioInk.draftTail
+            text.append(draft)
+        }
 
         let fill: Color = incoming
             ? Color(red: 0.094, green: 0.084, blue: 0.068)
@@ -258,9 +271,7 @@ struct CausalProofOverlay: View {
                     .padding(.horizontal, 4)
             }
 
-            (Text(verbatim: base).foregroundColor(incoming ? StudioInk.primary.opacity(0.9) : .white) +
-                Text(verbatim: (base.isEmpty || tail.isEmpty ? "" : " ") + tail)
-                    .foregroundColor(StudioInk.draftTail))
+            Text(text)
                 .font(.system(size: 20, weight: .regular))
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
@@ -296,7 +307,8 @@ struct CausalProofOverlay: View {
     private func neuralDock(compact: Bool) -> some View {
         let result = playback.prediction
         let on = result?.fired == true
-        let score = min(1, max(0, result?.score ?? 0))
+        let score = playback.configuration.meterPosition(result?.score ?? 0)
+        let marker = playback.configuration.meterPosition(playback.threshold)
 
         return VStack(spacing: compact ? 6 : 8) {
             Rectangle().fill(StudioInk.line).frame(height: 0.5)
@@ -322,11 +334,13 @@ struct CausalProofOverlay: View {
                             Capsule().fill(on ? StudioInk.speech : StudioInk.subtle)
                                 .frame(width: geo.size.width * score, height: 3.5)
                             Rectangle().fill(Color.white.opacity(0.75)).frame(width: 1, height: 9)
-                                .offset(x: geo.size.width * min(1, max(0, playback.threshold)))
+                                .offset(x: (geo.size.width - 1) * marker)
                         }
                         .frame(maxHeight: .infinity)
                     }
-                    .frame(width: 40, height: 10)
+                    .frame(width: 52, height: 10)
+                    .accessibilityLabel(playback.threshold < 0.01 ? "CTC gate, log scale" : "CTC gate")
+                    .accessibilityValue(String(format: "%.4g, threshold %.4g", result?.score ?? 0, playback.threshold))
                 }
             }
             .lineLimit(1)
@@ -354,46 +368,55 @@ struct CausalProofOverlay: View {
     private var telemetryBar: some View {
         let feed = playback.transcript
         let done = playback.phase == .finished
-        let wer = done ? feed.deliveredWER : feed.liveWER
-        let chunkWarn = (playback.latency ?? 0) > 320
+        let wer = done ? feed.deliveredWER : feed.werAtLastRelease
+        let chunkWarn = (playback.latency ?? 0) > playback.lastBudgetMs
         let leakWarn = feed.leakedBlocks > 0
         let falseWarn = feed.silenceFalseWords > 0
 
         return Button {
             showResults = true
         } label: {
-            HStack(spacing: 10) {
-                metric("Chunk", playback.latency.map { String(format: "%.0f ms", $0) } ?? "—", warn: chunkWarn)
-                if feed.heardBlocks > 0 {
-                    metric("Leaks", "\(feed.leakedBlocks)/\(feed.heardBlocks)", warn: leakWarn)
+            VStack(spacing: 5) {
+                HStack(spacing: 6) {
+                    Text(playback.configuration.modeLabel)
+                        .font(.caption2.weight(.medium).monospacedDigit())
+                        .foregroundStyle(StudioInk.primary)
+                    Spacer(minLength: 0)
+                    if let wer {
+                        metric(done ? "Released WER (demo sample)" : "Stream WER (demo sample)",
+                               String(format: "%.1f%%", wer * 100))
+                    }
                 }
-                if feed.silenceBins > 0 {
-                    metric("False", "\(feed.silenceFalseWords)", warn: falseWarn)
+                HStack(spacing: 10) {
+                    metric("Chunk", playback.latency.map { String(format: "%.1f ms", $0) } ?? "—", warn: chunkWarn)
+                    if feed.heardBlocks > 0 {
+                        metric("Leaks", "\(feed.leakedBlocks)/\(feed.heardBlocks)", warn: leakWarn)
+                    }
+                    if feed.silenceBins > 0 {
+                        metric("Pause words", "\(feed.silenceFalseWords)", warn: falseWarn)
+                    }
+                    Spacer(minLength: 4)
+                    HStack(spacing: 3) {
+                        Text("Details")
+                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                    }
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(StudioInk.subtle)
                 }
-                if let wer {
-                    metric(done ? "Final WER" : "WER", String(format: "%.1f%%", wer * 100))
-                }
-                Spacer(minLength: 4)
-                HStack(spacing: 3) {
-                    Text("Details")
-                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
-                }
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(StudioInk.tertiary)
             }
             .lineLimit(1)
             .minimumScaleFactor(0.8)
-            .padding(.vertical, 4)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
-        .accessibilityLabel("Open replay diagnostics and causal metrics")
+        .accessibilityHint("Opens replay diagnostics")
     }
 
     private func metric(_ label: String, _ value: String, warn: Bool = false) -> some View {
         HStack(spacing: 4) {
-            Text(label).foregroundStyle(StudioInk.tertiary)
+            Text(label).foregroundStyle(StudioInk.subtle)
             Text(value)
-                .foregroundStyle(warn ? StudioInk.warning : StudioInk.subtle)
+                .foregroundStyle(warn ? StudioInk.warning : StudioInk.primary)
                 .monospacedDigit()
         }
         .font(.caption2)
@@ -420,10 +443,11 @@ struct ReplayResults: View {
         return NavigationStack {
             List {
                 Section {
-                    LabeledContent("Causal lookahead", value: "0 ms")
-                    LabeledContent("Chunk cadence", value: "320 ms (16 bins)")
-                    LabeledContent("Model", value: playback.modelName.isEmpty ? "Not loaded" : playback.modelName)
-                    LabeledContent("CTC wake threshold", value: String(format: "%.6g", playback.threshold))
+                    LabeledContent("Causal lookahead", value: playback.lookahead)
+                    LabeledContent("Recorded chunk", value: "320 ms (16 bins)")
+                    LabeledContent("Model", value: playback.modelName)
+                    LabeledContent("Operating mode", value: playback.configuration.modeLabel)
+                    LabeledContent("CTC wake threshold", value: String(playback.threshold))
                     LabeledContent("EOS / quiet hold", value: playback.configuration.extendedHold
                         ? "12 / 12 chunks" : "5 / 8 chunks")
                 } header: { Text("Causal guarantee & decoder") }
@@ -431,17 +455,23 @@ struct ReplayResults: View {
                 Section {
                     LabeledContent("Released turns", value: "\(feed.releases)")
                     LabeledContent("Pending draft", value: feed.pending ? "Yes" : "No")
-                    LabeledContent("Displayed WER", value: errors(feed.liveEdits, feed.referenceCount))
+                    LabeledContent("Stream WER, including draft", value: errors(feed.liveEdits, feed.referenceCount))
                     LabeledContent("Released WER", value: errors(feed.deliveredEdits, feed.referenceCount))
-                } header: { Text("Attempted speech") } footer: {
+                } header: { Text("Attempted speech · demo sample") } footer: {
                     Text("Edit counts include insertions. A draft still on screen at the end does not count as released.")
                 }
 
                 Section {
                     LabeledContent("Heard clips with leaks", value: feed.heardBlocks > 0
                         ? "\(feed.leakedBlocks) / \(feed.heardBlocks)" : "—")
-                    LabeledContent("New words while listening", value: feed.heardBlocks > 0
+                    LabeledContent("New wakes while listening", value: feed.heardBlocks > 0
+                        ? "\(feed.listeningWakes)" : "—")
+                    LabeledContent("Words from those wakes", value: feed.heardBlocks > 0
                         ? "\(feed.listeningFalseWords)" : "—")
+                    LabeledContent("Carryover words while listening", value: feed.heardBlocks > 0
+                        ? "\(feed.listeningCarryoverWords)" : "—")
+                    LabeledContent("New wakes in pauses", value: feed.silenceBins > 0
+                        ? "\(feed.silenceWakes)" : "—")
                     LabeledContent("New words in pauses", value: feed.silenceBins > 0
                         ? "\(feed.silenceFalseWords)" : "—")
                     LabeledContent("Gate open while listening", value: feed.heardBlocks > 0
@@ -449,17 +479,18 @@ struct ReplayResults: View {
                     LabeledContent("Gate open in pauses", value: feed.silenceBins > 0
                         ? "\(feed.silenceGateHits) chunks" : "—")
                 } header: { Text("Listening & quiet discipline") } footer: {
-                    Text("Gate activity alone adds no words. New displays count even if retracted. Each update belongs to the clip at its last recorded frame.")
+                    Text("A leak requires a wake and a new display within the same partner clip. Late additions to a previous turn are carryover. Retractions remain counted. Each update belongs to the clip at its last recorded frame.")
                 }
 
                 Section {
                     LabeledContent("Median chunk", value: milliseconds(chunks.p50))
                     LabeledContent("95th percentile", value: milliseconds(chunks.p95))
-                    LabeledContent("Over 320 ms", value: "\(playback.overBudget) / \(chunks.count)")
+                    LabeledContent("Over playback budget", value: "\(playback.overBudget) / \(chunks.count)")
+                    LabeledContent("Current chunk budget", value: milliseconds(320 / playback.speed))
                     LabeledContent("Median word lag", value: milliseconds(lag.p50))
                     LabeledContent("Aligned correct words", value: "\(lag.count)")
                 } header: { Text("On-device timing") } footer: {
-                    Text("Chunk time measures inference. Word lag uses the first surviving display of each correct, released sentence word at 1× recording time, plus chunk compute, minus its aligned end. It excludes scheduling delays, pauses in playback and isolated word trials.")
+                    Text("Chunk time measures inference. Each arrival gets 320 ms divided by playback speed. Word lag uses the first surviving display of each correct, released sentence word at 1× recording time, plus chunk compute, minus its aligned end. It excludes scheduling delays, pauses in playback and isolated word trials.")
                 }
             }
             .monospacedDigit()

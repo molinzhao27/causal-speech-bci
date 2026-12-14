@@ -32,7 +32,7 @@ final class MetalSession: V2dKernelSession {
   private let encoderKV: MetalCache?
   private let liveKV, selfKV: MetalCache
   private var revisionKV: MetalCache?
-  private let revisionInputs: MetalRevisionInputs?
+  private var revisionBuilder: (() throws -> MetalRevision)?
   private var revision: MetalRevision?
   private var savedEntries = [MTLBuffer]()
   private var peakEntryBytes = 0
@@ -76,6 +76,7 @@ final class MetalSession: V2dKernelSession {
   private var afterCommit = [Int]()
   private let prompt, positions, allowed, logits, tiles, top, targets, scores, ancestry, path: MTLBuffer
   var blank: UnsafePointer<Float16> { UnsafePointer(blanks.fp16) }
+  var nonblank: UnsafePointer<Float> { UnsafePointer(blanks.fp32 + 8) }
   private var tileCount: Int { (m.vocabSize + 127) / 128 }
 
   init(
@@ -97,11 +98,18 @@ final class MetalSession: V2dKernelSession {
     options = config
     telemetry = MetalTelemetry(enabled: config.gate != nil)
     gate = MetalGate(threshold: config.gate, minFrames: config.minFrames)
-    let g = try MetalContext(m, directory: directory, kv: config.kv, indirect: config.gpuSearch,
-                             beamDraft: config.beamDraft, revisionDraft: config.revisionDraft)
+    let g = try MetalContext(m, directory: directory, options: config)
     g.accounting.classifyGate = config.gate != nil
-    revisionInputs = m.pureMetal && m.pass2MaxBins > 0
-      ? try MetalRevisionInputs(m, archive: archive, day: day) : nil
+    if m.pureMetal && m.pass2MaxBins > 0 {
+      // Borrow only these three immutable tables. Live decoding already maps
+      // the position table. No revision-only conversion or buffers until use.
+      let tables = archive.filter { ["prefix_sink", "enc_embed_positions", "mode_embedding"].contains($0.key) }
+      revisionBuilder = {
+        let inputs = try MetalRevisionInputs(m, archive: tables, day: day)
+        try g.prepareRevision()
+        return try MetalRevision(g, m, inputs: inputs, compact: config.kv.packsCross)
+      }
+    }
     gpu = g
     // Prefill matrix loads round B up to 16. Padded scratch rows are never
     // written into KV, scored, normalized or mixed into a valid row.
@@ -150,7 +158,8 @@ final class MetalSession: V2dKernelSession {
       let probeCTC = false
     #endif
     ctc = try g.buffer(4 * 16 * spec.ctcClasses, "CTC", shared: probeCTC)
-    blanks = try g.buffer(32, "Blank probabilities", shared: true)
+    // First 16 FP16 blanks, then 16 FP32 complements from the same softmax.
+    blanks = try g.buffer(16 * (2 + 4), "CTC probabilities", shared: true)
     prompt = try g.buffer(4 * c, "Prompt", shared: true)
     positions = try g.buffer(2 * c * d, "Token positions", shared: true)
     let pos = positions.fp16
@@ -254,7 +263,7 @@ final class MetalSession: V2dKernelSession {
   }
 
   func beginRevision(_ recording: V2dRecording) throws {
-    guard revisionInputs != nil, revisionOnly || recording.frames <= offset - m.prefixSinkBins,
+    guard revisionOnly || recording.frames <= offset - m.prefixSinkBins,
       recording.frames <= m.revisionLimit, recording.channels == m.inChannels
     else { throw BenchError("Invalid native revision") }
     try encodeRevision(recording.frames, source: .recording(recording))
@@ -276,13 +285,17 @@ final class MetalSession: V2dKernelSession {
     try encodeRevision(frames, source: source)
   }
 
+  func prepareRevision() throws {
+    if revision != nil { return }
+    guard let revisionBuilder else { throw BenchError("Missing revision inputs") }
+    revision = try revisionBuilder()
+    self.revisionBuilder = nil
+  }
+
   private func encodeRevision(_ frames: Int, source: MetalRevision.Source) throws {
-    guard let revisionInputs else { throw BenchError("Missing revision inputs") }
+    try prepareRevision()
     let n = frames + m.prefixSinkBins
     let started = clockMs()
-    if revision == nil {
-      revision = try MetalRevision(gpu, m, inputs: revisionInputs, compact: options.kv.packsCross)
-    }
     let pass = revision!
     try pass.encode(frames, source: source)
     if metrics.enabled {
@@ -409,6 +422,7 @@ final class MetalSession: V2dKernelSession {
     e.bind(ctc, 0)
     e.bind(blanks, 1)
     e.args([spec.ctcClasses, spec.blankId], 2)
+    e.bind(blanks, 3, offset: 32)
     e.groups(16)
   }
 
@@ -718,7 +732,12 @@ final class MetalSession: V2dKernelSession {
     return sum / Double(count)
   }
 
+  #if os(macOS)
+  // Independent verification only. Live search already returns the selected stop.
   func stopPrefersWait(committed: [Int]) throws -> Bool {
+    guard committed.count <= m.cacheSize - meta.prefixTokens.count,
+      committed.allSatisfy({ (0..<m.vocabSize).contains($0) })
+    else { throw BenchError("Invalid stop prefix") }
     let t0 = telemetry.enabled ? clockMs() : 0
     defer { if telemetry.enabled { telemetry.decoderMs += clockMs() - t0 } }
     let ids = meta.prefixTokens + committed
@@ -742,6 +761,7 @@ final class MetalSession: V2dKernelSession {
     guard waitLP.isFinite, eosLP.isFinite else { throw BenchError("Nonfinite Metal stop score") }
     return waitLP > eosLP
   }
+  #endif
 
   // Indirect commands are valid only while their bound buffers and geometry
   // remain unchanged. A new source page, beam width or self slab rebuilds
@@ -975,7 +995,13 @@ final class MetalSession: V2dKernelSession {
       ids.append(id)
       lp.append(Double(score))
     }
-    return V2dHypothesis(ids: ids, logProbs: lp)
+    var stop: V2dHypothesis.Stop?
+    if length < budget {
+      let terminal = Int(path.u32[2 * (slot * m.cacheSize + length)])
+      guard terminal == meta.waitId || terminal == meta.eosId else { throw BenchError("Invalid Metal stop") }
+      stop = terminal == meta.waitId ? .wait : .eos
+    }
+    return V2dHypothesis(ids: ids, logProbs: lp, stop: stop)
   }
 }
 
