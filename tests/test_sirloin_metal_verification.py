@@ -268,6 +268,10 @@ def test_static_gate_distinguishes_linked_runtime_from_authored_apis(tmp_path):
     assert scan() == 0
     assert scan(links="/System/Library/PrivateFrameworks/Unknown.framework/Unknown") == 1
     assert scan(symbols="_IOReportCopyChannelsInGroup") == 1
+    header = tmp_path / "Kernels/TurnSearch.metalh"
+    header.write_text("void *p = dlsym(ptr, name);")
+    assert scan() == 1
+    header.write_text("")
     source.write_text("let lookup = dlsym(ptr, name)")
     assert scan() == 1
 
@@ -380,6 +384,133 @@ def test_studio_checks_the_actual_app_payload_and_both_staged_manifests(tmp_path
     sample.write_text(json.dumps(dict(model, val_index_sha256="stale")))
     with pytest.raises(ValueError, match="validation index"):
         verify(app, source, source)
+
+
+def test_optional_lm_resources_are_complete_and_do_not_include_neighboring_files(tmp_path):
+    from verify_embedded_pack import verify_qwen
+
+    app, source = tmp_path / "Studio.app", tmp_path / "pack"
+    verify_qwen(app, source)
+    source.mkdir()
+    data = {"schema": 1, "modelName": "Qwen/Qwen3.5-0.8B-Base", "weightBytes": 3}
+    for name, key in [("weights.bin", "weightSHA256"), ("tokenizer.json", "tokenizerSHA256")]:
+        payload = name[:3].encode()
+        (source / ("qwen35_" + name)).write_bytes(payload)
+        data[key] = hashlib.sha256(payload).hexdigest()
+    (source / "qwen35_manifest.json").write_text(json.dumps(data))
+    pack = shutil.copytree(source, app / "Qwen35")
+    verify_qwen(app, source)
+    with pytest.raises(ValueError, match="Unexpected embedded"):
+        verify_qwen(app, tmp_path / "absent")
+    extra = pack / "unrelated.txt"
+    extra.write_text("private")
+    with pytest.raises(ValueError, match="contents"):
+        verify_qwen(app, source)
+    extra.unlink()
+    (pack / "qwen35_weights.bin").write_bytes(b"bad")
+    with pytest.raises(ValueError, match="SHA-256"):
+        verify_qwen(app, source)
+
+
+def test_turn_lookup_requires_validation_provenance_and_only_completes_live_text(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import turn_rescore_lookup as lookup
+
+    def no_model_access(*args, **kwargs):
+        raise AssertionError("All live strings are already cached")
+
+    source = "pinned validation digest"
+    model = "Qwen/Qwen3.5-0.8B-Base"
+    fake = SimpleNamespace(NBEST=source, MODELS=(model, "other"), reference=no_model_access)
+    monkeypatch.setitem(sys.modules, "qwen35_reference", fake)
+    ref, capture, out = (tmp_path / name for name in ("ref", "capture", "lookup"))
+    ref.mkdir()
+    capture.mkdir()
+    provenance = dict(split="val", source=source)
+    rows = [dict(id="live-1-example", beam=8, texts=["a", "a", "b", ""]),
+            dict(id="val-1", beam=8, texts=["offline only"]),
+            dict(id="live-1-example", beam=16, texts=["different beam"])]
+    (capture / "turn_validation.json").write_text(json.dumps(dict(provenance, cases=rows)))
+    (ref / "candidates.json").write_text(json.dumps(dict(provenance, texts=["a", "b"], private="omit")))
+    scores = dict(provenance, scores=[-2.5, -3.75], model=model, format="spokenPrompt")
+    score_file = ref / "spokenPrompt.json"
+    score_file.write_text(json.dumps(scores))
+    argv = ["turn_rescore_lookup", "--capture", str(capture), "--reference", str(ref),
+            "--beam", "8", "--out", str(out)]
+    for flags in ([], ["--val"]):
+        monkeypatch.setattr(sys, "argv", [*argv, *flags])
+        with pytest.raises(SystemExit):
+            lookup.main()
+    assert not out.exists()
+    monkeypatch.setattr(sys, "argv", [*argv, "--val-only"])
+    lookup.main()
+    assert json.loads((out / "candidates.json").read_text()) == dict(provenance, texts=["a", "b"])
+    assert json.loads((out / "spokenPrompt.json").read_text()) == scores
+    assert json.loads((out / "live_scores.json").read_text()) == dict(scores, texts=[], scores=[])
+    for key, bad in [("source", "other"), ("split", "train"), ("model", "other"), ("format", "rawLower"),
+                     ("scores", [0, float("nan")])]:
+        score_file.write_text(json.dumps({**scores, key: bad}))
+        with pytest.raises(ValueError):
+            lookup.main()
+    score_file.write_text(json.dumps(scores))
+    monkeypatch.setattr(sys, "argv", [*argv[:-1], str(ref), "--val-only"])
+    with pytest.raises(ValueError, match="separate output"):
+        lookup.main()
+
+
+def test_turn_parity_requires_validation_flag_and_pinned_inputs(tmp_path, monkeypatch):
+    pytest.importorskip("transformers")
+    import turn_rescore_parity as parity
+
+    argv = ["turn_rescore_parity", "--capture", str(tmp_path), "--cache", str(tmp_path)]
+    for flags in ([], ["--val"]):
+        monkeypatch.setattr(sys, "argv", [*argv, *flags])
+        with pytest.raises(SystemExit):
+            parity.main()
+    path = tmp_path / "soup3_nbest_b16_val.json"
+    path.write_text("invalid")
+    monkeypatch.setattr(sys, "argv", [*argv, "--val-only"])
+    with pytest.raises(ValueError, match="Expected pinned"):
+        parity.main()
+    path.write_text('{"split":"val"}')
+    assert parity.pinned(path, hashlib.sha256(path.read_bytes()).hexdigest()) == dict(split="val")
+
+
+def test_turn_trace_separates_beam_rank_and_allowed_log_probs(tmp_path):
+    pytest.importorskip("transformers")
+    import turn_rescore_parity as parity
+
+    # The first decision has most of its mass on a special token and a
+    # begin-suppressed space. Both lexical parents must finish on step two.
+    probe = parity.projected(dict(eos_id=5, suppress_tokens=[2], begin_suppress_tokens=[3]))
+    base = tmp_path / "tiny"
+    logits = np.asarray([[6, 5, 0, 12, 0, -30, 15, -60],
+                         [-55, -50, -15, 1, -38, 30, 0, -50],
+                         [-20, -24, -10, 2, -30, 35, 0, -50]], dtype="<f4")
+    silence = np.asarray([[2, 3, 100, 70, 0, 4], [0, -4, 30, 4, -3, 5],
+                          [0, -4, 30, 3, -3, 6]], dtype="<f4")
+    logits.tofile(tmp_path / "tiny.beam.f32")
+    silence.tofile(tmp_path / "tiny.bg.f32")
+    (tmp_path / "tiny.prefixes.json").write_text(json.dumps([[6], [6, 0], [6, 1]]))
+    case = dict(beam=2, tokens=[[0], [1]])
+    neural, bg = parity.trace(probe, [6], base, case, 8)
+
+    def lp(row, token, allowed):
+        return float(row[token]) - np.logaddexp.reduce(row[allowed].astype(np.float64))
+
+    for actual, matrix in ((neural, logits), (bg, silence)):
+        expected = [lp(matrix[0], i, [0, 1, 4, 5]) + lp(matrix[1 + i], 5, [0, 1, 3, 4, 5])
+                    for i in (0, 1)]
+        np.testing.assert_allclose(actual, expected, atol=1e-6, rtol=0)
+    with pytest.raises(AssertionError, match="Ordered beam"):
+        parity.trace(probe, [6], base, dict(case, tokens=[[1], [0]]), 8)
+    logits[:2].tofile(tmp_path / "tiny.beam.f32")
+    with pytest.raises(ValueError, match="Truncated"):
+        parity.trace(probe, [6], base, case, 8)
+    logits[:1].tofile(tmp_path / "tiny.beam.f32")
+    with pytest.raises(AssertionError, match="Stopping bound"):
+        parity.trace(probe, [6], base, case, 8)
 
 
 @pytest.mark.parametrize("bad", ["split", "index", "size", "day", "duplicate", "path", "sidecar", "symlink"])

@@ -189,12 +189,60 @@ final class DemoPlayback: ObservableObject {
 /// The worker only receives observed neural bytes, the recording day and
 /// decoder settings. Model compilation and inference stay off the main actor.
 actor StudioInference {
+    struct LanguageModelError: LocalizedError {
+        let detail: String
+        var errorDescription: String? { detail + " You can still play with the speech model." }
+    }
+
     private(set) var decoder: ConversationDecoder?
     private var scoped: URL?
 
-    deinit { scoped?.stopAccessingSecurityScopedResource() }
+    private var scopedLM: URL?
+    private var activePack: Qwen35Pack?
+    private let loadLM: @Sendable (Qwen35Pack) throws -> ExternalTurnRescorer
+
+    init(loadLM: @escaping @Sendable (Qwen35Pack) throws -> ExternalTurnRescorer = { try $0.load() }) {
+        self.loadLM = loadLM
+    }
+
+    deinit {
+        scopedLM?.stopAccessingSecurityScopedResource()
+        scoped?.stopAccessingSecurityScopedResource()
+    }
+
+    func disableTurnRescore() {
+        decoder?.disableTurnRescore()
+        activePack = nil
+        scopedLM?.stopAccessingSecurityScopedResource()
+        scopedLM = nil
+    }
+
+    private func prepareTurnScorer(_ pack: Qwen35Pack?, decoder: ConversationDecoder) throws {
+        if activePack == pack { return }
+        disableTurnRescore()
+        guard let pack else { return }
+        if pack.directory.startAccessingSecurityScopedResource() { scopedLM = pack.directory }
+        do {
+            try Task.checkCancellation()
+            let lm = try loadLM(pack)
+            guard lm.modelName == pack.model.rawValue, lm.weightBytes == pack.weightBytes else {
+                throw BenchError("The Qwen3.5 pack has changed. Choose the folder again.")
+            }
+            try decoder.enableTurnRescore(lm: lm, config: pack.model.config)
+            try Task.checkCancellation()
+            activePack = pack
+        } catch {
+            disableTurnRescore()
+            if error is CancellationError || error is MetalBackgroundError { throw error }
+            #if SIRLOIN_METAL
+            if MetalBackgroundError.matches(error) { throw MetalBackgroundError() }
+            #endif
+            throw LanguageModelError(detail: error.localizedDescription)
+        }
+    }
 
     func unload() {
+        disableTurnRescore()
         decoder = nil
         scoped?.stopAccessingSecurityScopedResource()
         scoped = nil
@@ -209,7 +257,13 @@ actor StudioInference {
             throw BenchError("Select the trained CausalV2d model folder to decode this session.")
         }
         let url = model.directory
-        if decoder?.model.directory != url {
+        let requested = settings.activeTurnPack
+        guard !settings.useTurnRescore || requested != nil else {
+            disableTurnRescore()
+            throw BenchError("Choose a Metal speech model and a Qwen3.5 pack first.")
+        }
+        let newModel = decoder?.model.directory != url
+        if newModel {
             unload()
             if url.startAccessingSecurityScopedResource() { scoped = url }
             do {
@@ -219,7 +273,7 @@ actor StudioInference {
                 unload()
                 throw error
             }
-        } else if prewarming {
+        } else if prewarming && requested == activePack {
             // Never rewind an already prepared or playing take on foregrounding.
             return
         }
@@ -229,11 +283,15 @@ actor StudioInference {
         }
         decoder.updateGate(fixedThreshold: settings.useFixedGate, extendedHold: settings.extendedHold)
         try decoder.selectBeam(settings.beam)
-        decoder.rewind(after: quiet)
-        if prewarming {
+        if requested != activePack { decoder.rewind() }
+        if prewarming && newModel {
             try Task.checkCancellation()
             try autoreleasepool { try decoder.warmUp() }
         }
+        try autoreleasepool { try prepareTurnScorer(requested, decoder: decoder) }
+        // Preparing the silence cache resets the speech encoder. Reinstall
+        // the last quiet tail afterwards, including on memory-pressure recovery.
+        decoder.rewind(after: quiet)
     }
 
     func consume(_ data: Data, day: Int, dayStart: Int) throws
@@ -241,6 +299,7 @@ actor StudioInference {
         guard let decoder else { throw BenchError("No active decoder") }
         let start = clockMs()
         let prediction = try autoreleasepool { try decoder.consume(data, day: day, dayStart: dayStart) }
+        if prediction.turnOutcome == .unavailable { disableTurnRescore() }
         return (prediction, clockMs() - start, prediction.endpoint == .quiet ? decoder.quietContext : nil)
     }
 }
@@ -248,11 +307,12 @@ actor StudioInference {
 @MainActor
 final class StudioPlayback: ObservableObject {
     enum Phase { case editing, loading, playing, paused, finished }
+    enum ErrorSource { case speechModel, languageModel, playback }
 
     @Published private(set) var configuration: StudioConfiguration
     @Published var speed = 1.0
     @Published var error: String?
-    private(set) var modelError = false
+    private(set) var errorSource = ErrorSource.playback
     @Published private(set) var phase = Phase.editing
     @Published private(set) var transcript = ConversationTranscript()
     @Published private(set) var prediction: ConversationPrediction?
@@ -266,6 +326,7 @@ final class StudioPlayback: ObservableObject {
     var lookahead: String { configuration.model.map { "\($0.lookaheadMs) ms" } ?? "—" }
     var warmingLabel: String {
         if needsRecovery { return "Restoring observed frames…" }
+        if let pack = configuration.activeTurnPack { return "Preparing speech model and \(pack.model.label)…" }
         return configuration.model?.pureMetal == true ? "Warming Metal 3 decoder…" : "Preparing Core ML…"
     }
     let embedded: StudioModel?
@@ -275,7 +336,7 @@ final class StudioPlayback: ObservableObject {
     @Published private(set) var overBudget = 0
     @Published private(set) var chunks = 0
     private(set) var timings = [Double]()
-    let worker = StudioInference()
+    let worker: StudioInference
     private(set) var job: Task<Void, Never>?
     private var token: UUID?
     private var cursor: ConversationFrameStream?
@@ -287,7 +348,8 @@ final class StudioPlayback: ObservableObject {
     private var arriving = 0, heldFrames = 0
     private var frameRate = 50.0
 
-    init(index: String) {
+    init(index: String, worker: StudioInference = StudioInference()) {
+        self.worker = worker
         self.index = index
         let settings = StudioConfiguration.installed(index: index)
         configuration = settings
@@ -309,16 +371,42 @@ final class StudioPlayback: ObservableObject {
             configuration.model = model
             if model.calibratedThreshold == nil { configuration.useFixedGate = true }
             if !model.usesMetal { configuration.beam = 1 }
+            if !model.pureMetal && configuration.useTurnRescore { setTurnRescore(false) }
             error = nil
             return true
         } catch {
-            report(error, model: true)
+            report(error, source: .speechModel)
             return false
         }
     }
 
-    func report(_ error: Error, model: Bool) {
-        modelError = model
+    func setTurnRescore(_ enabled: Bool) {
+        guard phase == .editing else { return }
+        configuration.useTurnRescore = enabled && configuration.turnPack != nil && configuration.model?.pureMetal == true
+        if !configuration.useTurnRescore {
+            // Drop weights and endpoint scratch without waiting for another Play.
+            Task { [weak self, worker] in
+                guard self?.configuration.useTurnRescore != true else { return }
+                await worker.disableTurnRescore()
+            }
+        }
+    }
+
+    func selectTurnPack(_ url: URL, enable: Bool) {
+        guard phase == .editing, configuration.model?.pureMetal == true else { return }
+        do {
+            configuration.turnPack = try Qwen35Pack.inspect(url)
+            // Selecting a different folder while off only updates the header.
+            // The toggle owns the decision to load weights.
+            setTurnRescore(enable)
+            error = nil
+        } catch {
+            report(error, source: .languageModel)
+        }
+    }
+
+    func report(_ error: Error, source: ErrorSource) {
+        errorSource = source
         self.error = error.localizedDescription
     }
 
@@ -331,8 +419,10 @@ final class StudioPlayback: ObservableObject {
         } catch is MetalBackgroundError {
             // The warmup never published an arrival. Play will reseed the GPU.
         } catch {
-            guard !Task.isCancelled, phase == .editing, settings.directory == configuration.directory else { return }
-            report(error, model: true)
+            guard !Task.isCancelled, phase == .editing, settings == configuration else { return }
+            let lmFailed = error is StudioInference.LanguageModelError
+            if lmFailed { setTurnRescore(false) }
+            report(error, source: lmFailed ? .languageModel : .speechModel)
         }
     }
 
@@ -413,6 +503,7 @@ final class StudioPlayback: ObservableObject {
                     try Task.checkCancellation()
                     predicting = false
                     cursor = next
+                    if result.turnOutcome == .unavailable { configuration.useTurnRescore = false }
                     if result.endpoint != nil {
                         lastRelease = next
                         lastQuiet = quiet
@@ -445,10 +536,17 @@ final class StudioPlayback: ObservableObject {
                 needsRecovery = true
                 phase = .paused
                 await worker.invalidate()
+            } catch let error as StudioInference.LanguageModelError {
+                guard token == playID else { return }
+                // Loading is optional. Keep the warm speech model and, on
+                // recovery, the exact last published arrival.
+                configuration.useTurnRescore = false
+                if resume { phase = .paused } else { reset() }
+                report(error, source: .languageModel)
             } catch {
                 if token == playID {
                     reset()
-                    report(error, model: loadingModel)
+                    report(error, source: loadingModel ? .speechModel : .playback)
                     await worker.unload()
                 }
             }

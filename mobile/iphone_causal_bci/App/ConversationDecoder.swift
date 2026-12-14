@@ -18,6 +18,10 @@ struct ConversationPrediction: Equatable {
     var refreshed = false
     var hold = 0
     var holdGoal = 0
+    // Keep words, stable counts and the gate strictly live. Only a released
+    // message can display the optional second decision.
+    var turnOutcome: TurnRescoreOutcome?
+    var rescore: TurnRescoreResult? { turnOutcome?.result }
 }
 
 /// A rollover replays recent same-day quanta. Suppress only duplicates
@@ -193,6 +197,7 @@ final class ConversationDecoder {
     private(set) var threshold: Double
     private(set) var beam: Int
     let model: StudioModel
+    private(set) var turnRescorer: TurnRescorer?
 
     #if os(macOS)
     // The verification executable can independently rescore every winning
@@ -228,6 +233,22 @@ final class ConversationDecoder {
         gate = ConversationGate(extendedHold: extendedHold)
         threshold = fixedThreshold ? 0.35 : (model.calibratedThreshold ?? 0.35)
     }
+
+    /// Must run between takes. Silence preparation borrows the encoder once,
+    /// then rewind/restart reseeds the live stream from its own recording day.
+    func enableTurnRescore(lm: ExternalTurnRescorer, config: TurnRescoreConfig) throws {
+        guard day == nil, !gate.speaking else { throw BenchError("Finish the current take before changing the LM.") }
+        #if SIRLOIN_METAL
+        try config.validate()
+        defer { rewind() }
+        let scorer = try MetalTurnSearch(runtime: runtime, prepareBeam: config.beam)
+        turnRescorer = try TurnRescorer(config: config, whisper: scorer, lm: lm)
+        #else
+        throw BenchError("Turn-end scoring requires the Metal build.")
+        #endif
+    }
+
+    func disableTurnRescore() { turnRescorer = nil }
 
     func updateGate(fixedThreshold: Bool, extendedHold: Bool) {
         threshold = fixedThreshold ? 0.35 : (model.calibratedThreshold ?? 0.35)
@@ -349,6 +370,32 @@ final class ConversationDecoder {
         return check.ids == prefix ? check.stop : nil
     }
 
+    private func rescore(_ scorer: TurnRescorer, _ words: [String], displayed: [String]) throws -> TurnRescoreOutcome? {
+        do {
+            guard var score = try scorer.rescore(liveText: words.joined(separator: " ")) else { return nil }
+            if !window.carry.isEmpty {
+                // A continuation can revise only the last cache window.
+                func withCarry(_ text: String) -> String {
+                    var preview = window
+                    return preview.merge(normalizedWords(text), stable: 0).words.joined(separator: " ")
+                }
+                score.liveText = displayed.joined(separator: " ")
+                score.whisperTop1 = withCarry(score.whisperTop1)
+                score.winningText = withCarry(score.winningText)
+            }
+            return .scored(score)
+        } catch {
+            if error is CancellationError || error is MetalBackgroundError { throw error }
+            #if SIRLOIN_METAL
+            if MetalBackgroundError.matches(error) { throw MetalBackgroundError() }
+            #endif
+            // A failed optional pass must never erase a completed live turn
+            // or the preceding conversation.
+            disableTurnRescore()
+            return .unavailable
+        }
+    }
+
     func consume(_ samples: Data, day recordingDay: Int, dayStart: Int = 0) throws -> ConversationPrediction {
         let count = samples.count / DemoClipLibrary.frameBytes
         guard (1...16).contains(count), (0..<count).contains(dayStart),
@@ -407,6 +454,10 @@ final class ConversationDecoder {
                                   verifiedQuietStop: quietStop)
         result.refreshed = refreshed
         if !gate.speaking {
+            if let turnRescorer, result.endpoint == .eos || result.endpoint == .quiet {
+                // Score only the observed cross KV, before releasing this turn.
+                result.turnOutcome = try rescore(turnRescorer, proposal.words, displayed: result.words)
+            }
             day = nil
             if result.endpoint == .quiet {
                 // A fresh encoder with only one or two quiet arrivals can

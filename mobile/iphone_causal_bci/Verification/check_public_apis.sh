@@ -11,6 +11,9 @@ kit="$(cd "$(dirname "$0")/.." && pwd)"
 forbidden='PrivateFrameworks/|AppleNeuralEngine|ANEClient|_ANE[A-Z_]|_MGCopy|_IOReport|_IOSurfaceAccelerator|_syscall|_AMX[A-Z_]'
 lookup='IOKit|(^|[^[:alnum:]_])(dlopen|dlsym|syscall|NSClassFromString|MGCopyAnswer)[[:space:]]*\(|@_silgen_name'
 sources=("$kit"/App/*.swift "$kit"/Kernels/*.{swift,metal} "$kit"/Verification/*.swift)
+for header in "$kit"/Kernels/*.metalh; do
+  if [[ -f "$header" ]]; then sources+=("$header"); fi
+done
 if [[ -d "$kit/Verification/build/MetalApp" ]]; then
   sources+=("$kit"/Verification/build/MetalApp/*.swift)
 fi

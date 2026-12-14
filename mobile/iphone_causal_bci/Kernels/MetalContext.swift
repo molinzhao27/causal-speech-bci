@@ -118,6 +118,16 @@ final class MetalContext {
   var projectsIntoCache: Bool { !cacheProjection.isEmpty }
   private let halfMM: MTLComputePipelineState
 
+  static func library(_ device: MTLDevice) throws -> MTLLibrary {
+    #if os(macOS)
+      let url = Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent(
+        "Sirloin.metallib")
+      return try device.makeLibrary(URL: url)
+    #else
+      return try device.makeDefaultLibrary(bundle: .main)
+    #endif
+  }
+
   init(_ m: V2dManifest, directory: URL, options: MetalOptions) throws {
     let kv = options.kv, beamDraft = options.beamDraft, revisionDraft = options.revisionDraft
     guard let spec = m.metal, let device = MTLCreateSystemDefaultDevice(),
@@ -142,14 +152,7 @@ final class MetalContext {
     self.partials = partials
     self.weights = try mapWeights(
       directory.appendingPathComponent("metal_weights.bin"), device: device, spec: spec)
-    let library: MTLLibrary
-    #if os(macOS)
-      let url = Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent(
-        "Sirloin.metallib")
-      library = try device.makeLibrary(URL: url)
-    #else
-      library = try device.makeDefaultLibrary(bundle: .main)
-    #endif
+    let library = try Self.library(device)
     let weightBits = weights["vocab"]!.spec.bits
     func pipeline(_ name: String, _ bits: Int = 0, _ rows: Int = 0, short: Bool = false, packed: Bool = false) throws
       -> MTLComputePipelineState
@@ -339,7 +342,7 @@ final class MetalContext {
     _ e: MetalDispatch, _ name: String,
     _ x: MTLBuffer, _ y: MTLBuffer, _ n: Int, fusion: Int = 0, start: Int = 0,
     next: (String, MTLBuffer)? = nil, position: MTLBuffer? = nil, draftDepth: Int = 0, asVectors: Bool = false,
-    window: Window? = nil
+    window: Window? = nil, turn: MetalTurnSearch? = nil
   ) {
     let w = weights[name]!
     let s = w.spec
@@ -349,8 +352,8 @@ final class MetalContext {
     let prompt = asVectors ? 1 : n - 3 * draftDepth
     let short = (6...8).contains(prompt) && name != "vocab" && s.cols % 32 == 0 && s.rows % 16 == 0
     let useMV = prompt <= 8 && name != "ctc" && !short
-    let long = n >= 48 && name != "ctc" && s.cols % 32 == 0 && s.rows % 32 == 0
-    var tile = 16
+    let long = n >= 48 && turn == nil && name != "ctc" && s.cols % 32 == 0 && s.rows % 32 == 0
+    var tile = 16, threads = 32
     var stripes = 1
     if useMV {
       e.setComputePipelineState(s.cols % 32 == 0 ? kernels!.alignedMV[n - 1] : kernels!.mv[n - 1])
@@ -361,8 +364,17 @@ final class MetalContext {
       // SIMD groups. Only narrow outputs need the additional K reduction.
       tile = s.rows <= 4096 ? 8 : 16
       if s.rows <= 1024 && n <= 16 && s.cols >= 768 { stripes = s.cols >= 1536 ? 4 : 2 }
-      e.setComputePipelineState(tile == 8 ? (short ? kernels!.shortNarrowMM : kernels!.narrowMM) :
-                                  (short ? kernels!.shortMM : kernels!.alignedMM))
+      // A compact teacher tree is often just over 48 rows. A 64-row
+      // panel leaves too few independent groups on the 768-wide layers.
+      if turn != nil && n > 48 && s.rows > 1024 { tile = 16 }
+      if let fast = turn?.product(s, rows: n, stripes: stripes) {
+        tile = fast.columns
+        threads = fast.threads
+        e.setComputePipelineState(fast.state)
+      } else {
+        e.setComputePipelineState(tile == 8 ? (short ? kernels!.shortNarrowMM : kernels!.narrowMM) :
+                                    (short ? kernels!.shortMM : kernels!.alignedMM))
+      }
       e.bind(position ?? x, 8)
     } else {
       e.setComputePipelineState(s.bits == 16 ? halfMM : kernels!.mm)
@@ -380,7 +392,7 @@ final class MetalContext {
       // Keep the original matrix reduction for prompt rows. Additional
       // SIMD groups share one matrix read across all the draft rows.
       let extra = draftDepth > 0 ? s.rows / (2 * stripes) : 0
-      e.groups((s.rows + tile - 1) / tile + extra, (n + 15) / 16, stripes)
+      e.groups((s.rows + tile - 1) / tile + extra, (n + 15) / 16, stripes, threads: threads)
     }
     if let (halo, columns, dilation, keep) = window, let (ln, output) = next {
       e.setComputePipelineState(programs["normWindows"]!)
@@ -395,7 +407,8 @@ final class MetalContext {
     }
     if stripes > 1 {
       if let (ln, output) = next {
-        e.setComputePipelineState(programs["residualNorm"]!)
+        let specialized = fusion == 1 ? turn?.residualNorm(width: s.rows, stripes: stripes) : nil
+        e.setComputePipelineState(specialized ?? programs["residualNorm"]!)
         e.bind(partials, 0)
         e.bind(y, 1)
         e.bind(weights[ln]!, 2)
@@ -414,6 +427,30 @@ final class MetalContext {
       e.groups((s.rows * n + 127) / 128, threads: 128)
     }
     if let (ln, output) = next { norm(e, ln, y, output, n, gelu: fusion == 0) }
+  }
+
+  // The endpoint needs both the full-softmax beam rank and an independently
+  // masked likelihood. Keep the beam projection in FP32 until both are known.
+  func turnProjection(_ e: MetalDispatch, _ turn: MetalTurnSearch, input: MTLBuffer, output: MTLBuffer, rows: Int) {
+    let vocab = weights["vocab"]!
+    let s = vocab.spec
+    let kernels = products[s.bits]!
+    if rows == 1 {
+      e.setComputePipelineState(kernels.alignedMV[0])
+    } else {
+      let fast = rows == 8 ? turn.product(s, rows: rows, stripes: 1)?.state : nil
+      e.setComputePipelineState(fast ?? (rows <= 8 ? kernels.shortNarrowMM : kernels.narrowMM))
+      e.bind(input, 8)
+    }
+    e.bind(vocab, 0)
+    e.bind(input, 1)
+    e.bind(output, 2)
+    e.args([s.cols, s.rows, s.stride, s.group, rows, 0, 0], 3)
+    if rows == 1 {
+      e.groups(s.rows / 8, threads: 128)
+    } else {
+      e.groups(s.rows / 8, (rows + 15) / 16)
+    }
   }
 
   func compactQKV(_ e: MetalDispatch, _ prefix: String, _ x: MTLBuffer, _ qkv: MTLBuffer, _ n: Int) {

@@ -1888,3 +1888,5 @@ kernel void revisionGeneric(device const float *qkv [[buffer(0)]], device float 
     }
     for (uint j=lane;j<hd;j+=32) out[q*d+head+j]=acc[j/32]/den;
 }
+
+#include "TurnSearch.metalh"

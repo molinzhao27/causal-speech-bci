@@ -10,11 +10,11 @@ The dice samples two distinct sentences and partner clips without looking at dec
 
 Start with **Greedy**, **Fixed 0.35** and **Long pause hold**. Both searches have a 48-token budget. The optional training calibration uses the full checkpoint digest and a log-scale meter. It displays 0.00133 for soup3 or 0.000695 for v2g. The long hold requires 12 stable EOS updates (3.84 s) or 24 inactive updates (7.68 s) with stable displayed words and stop evidence for the last 12. A single draft word supported by just one active arrival gets up to 48 inactive updates (15.36 s) on the quiet path. A second active arrival or word restores the usual hold. The shorter 5/8 setting can split a hesitation.
 
-The live WER changes at releases. A recording can end with the last words still visible and no autonomous endpoint. **Displayed WER** includes those words. **Released WER** treats undelivered reference words as missed. No flush or endpoint is synthesized. **Replay + 10 s recorded rest** starts a new take with ten extra seconds from the last recording day. It also works if speech is still pending after listening or a shorter closing pause. Remove the added pause in Studio to restore the original timeline. If sentences run together, lengthen the pause after the first partner cue and replay. **Details** separates new wakes during listening from words added to an earlier turn. Pause words include late additions even if the decoder later retracts them.
+The WER shown during playback updates at each release. With rescoring enabled, **Live WER before LM** in diagnostics tracks the original words even when a bubble changes. A recording can end with the last words still visible and no autonomous endpoint. **Displayed WER** includes those words. **Released WER** treats undelivered reference words as missed. No flush or endpoint is synthesized. **Replay + 10 s recorded rest** starts a new take with ten extra seconds from the last recording day. It also works if speech is still pending after listening or a shorter closing pause. Remove the added pause in Studio to restore the original timeline. If sentences run together, lengthen the pause after the first partner cue and replay. **Details** separates new wakes during listening from words added to an earlier turn. Pause words include late additions even if the decoder later retracts them.
 
 The presets are selected examples. The 15-second quiet example continues into attempted speech. Causality starts at prepared inputs. The decoder receives neural data and the recording day only. When composing a pause from multiple T15 pre-onset segments, the editor leaves another 800 ms at each cut and loops the remaining recorded ranges if needed. Continuous controls and April 7 inter-trial rest are unchanged.
 
-With the trained soup3 pack in `.inputs/CausalV2d/` and local recordings in `Resources/`, run these commands from this directory. See the [validation results and failure analysis](Verification/StudioAudit.md). On the shared Mac, [submit Metal and Xcode work to the GPU queue](Verification/StudioAudit.md#reproduce-the-audit). The Studio check runs both Mac suites with the same patched Swift sources as the app. The full build checks the embedded hashes, validation files, arm64 architecture and public API scan. Signing also verifies the final app signature.
+With the trained soup3 pack in `.inputs/CausalV2d/` and local recordings in `Resources/`, run these commands from this directory. See the [validation results and failure analysis](Verification/StudioAudit.md). On the shared Mac, [submit Metal and Xcode work to the GPU queue](Verification/StudioAudit.md#reproduce-the-audit). The Studio check runs the Mac tests with the same patched Swift sources as the app. The full build checks the embedded hashes, validation files, arm64 architecture and public API scan. Signing also verifies the final app signature.
 
 ```sh
 Verification/check_metal.sh --val-only --studio
@@ -33,6 +33,14 @@ To install the signed Release, set `DEVICE_ID` to the paired phone’s identifie
 xcrun devicectl device install app --device "$DEVICE_ID" \
   Verification/build/ios-device/DerivedData/Build/Products/Release-iphoneos/CausalBCIBench.app
 ```
+
+### Optional turn-end language model
+
+**… → Turn-End LM Rescore** is off on launch. With a trained Metal speech model selected, turn it on to use the detected Qwen3.5 Base pack or pick a folder in Files. The subtitle shows the model and its weight size. The build script detects the optional engine in `Kernels/Qwen35MetalEngine.swift`. To embed a pack with that engine, place its three files in `.inputs/Qwen35/` before building. The app also checks `Documents/Qwen35/`. The pack contains `qwen35_manifest.json`, `qwen35_weights.bin` and `qwen35_tokenizer.json`.
+
+Greedy and Beam-3 still stream words from the speech model alone. At an autonomous EOS or quiet tail, the optional scorer considers complete transcripts using the already observed frames. A revision can change earlier words and can introduce errors. The badge reports all added time. **Details** separates live and released word errors. Switching the option off releases the language model and the extra Whisper buffers. If scoring fails at release, Studio keeps the live words and turns the option off.
+
+See [Turn-end verification](Verification/TurnRescore.md) for the model interface, validation-only lookup tests and timing protocol.
 
 ## Causal-v2d validation
 

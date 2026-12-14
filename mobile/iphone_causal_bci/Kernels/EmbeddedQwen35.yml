@@ -1,0 +1,11 @@
+# An optional folder reference still creates a Copy Bundle Resources step
+# in XcodeGen when the source directory is missing. Include it only for a pack.
+include:
+  - path: Kernels/project.yml
+    relativePaths: false
+targets:
+  CausalBCIBench:
+    sources:
+      - path: Embedded/Qwen35
+        type: folder
+        buildPhase: resources

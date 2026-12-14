@@ -13,6 +13,6 @@ targets:
         buildPhase: resources
     settings:
       base:
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) SIRLOIN_METAL"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) SIRLOIN_METAL ${TURN_LM_FEATURE}"
         MTL_LANGUAGE_REVISION: Metal30
         MTL_FAST_MATH: NO

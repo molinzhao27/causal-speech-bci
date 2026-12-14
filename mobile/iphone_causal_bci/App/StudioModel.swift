@@ -97,6 +97,10 @@ struct StudioConfiguration: Equatable {
     var useFixedGate = true
     var extendedHold = true
     var beam = 1
+    var useTurnRescore = false
+    var turnPack: Qwen35Pack?
+
+    var activeTurnPack: Qwen35Pack? { useTurnRescore && model?.pureMetal == true ? turnPack : nil }
 
     var directory: URL? { model?.directory }
     var threshold: Double { useFixedGate ? 0.35 : (model?.calibratedThreshold ?? 0.35) }
@@ -113,9 +117,11 @@ struct StudioConfiguration: Equatable {
     static func installed(index: String, in documents: URL = .documentsDirectory,
                           resources: URL? = Bundle.main.resourceURL) -> Self {
         for url in StudioModel.candidates(in: documents, resources: resources) {
-            if let model = try? StudioModel.inspect(url, index: index) { return Self(model: model) }
+            if let model = try? StudioModel.inspect(url, index: index) {
+                return Self(model: model, turnPack: Qwen35Pack.installed(in: documents, resources: resources))
+            }
         }
-        return Self()
+        return Self(turnPack: Qwen35Pack.installed(in: documents, resources: resources))
     }
 }
 

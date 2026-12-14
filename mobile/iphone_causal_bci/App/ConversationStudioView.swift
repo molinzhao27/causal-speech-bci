@@ -43,10 +43,19 @@ struct ConversationStudioView: View {
 }
 
 private struct StudioSession: View {
+    private enum FolderChoice {
+        case speech(play: Bool, step: Bool)
+        case languageModel(enable: Bool)
+    }
+    private struct Warmup: Equatable {
+        let speech: URL
+        let languageModel: Qwen35Pack?
+    }
+
     @State var timeline: ConversationTimelineModel
     @StateObject private var playback: StudioPlayback
     @State private var hidden = true
-    private enum Tool { case guide, results, folder, benchmark, legacy }
+    private enum Tool { case guide, results, folder, languageModel, benchmark, legacy }
     @State private var showSettings = false
     @State private var nextTool: Tool?
     @State private var showInfo = false
@@ -54,8 +63,7 @@ private struct StudioSession: View {
     @State private var showLegacy = false
     @State private var showV2dBench = false
     @State private var picking = false
-    @State private var pendingPlay = false
-    @State private var pendingStep = false
+    @State private var folderChoice: FolderChoice = .speech(play: false, step: false)
     @Environment(\.scenePhase) private var scene
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -69,8 +77,10 @@ private struct StudioSession: View {
     private var settings: Binding<StudioConfiguration> {
         Binding(get: { playback.configuration }, set: { playback.configure($0) })
     }
-    private var warmupDirectory: URL? {
-        scene == .active && !showLegacy && !showV2dBench ? playback.configuration.directory : nil
+    private var warmupSettings: Warmup? {
+        guard scene == .active, !showLegacy, !showV2dBench,
+              let speech = playback.configuration.directory else { return nil }
+        return Warmup(speech: speech, languageModel: playback.configuration.activeTurnPack)
     }
 
     private var executionHost: String {
@@ -112,8 +122,8 @@ private struct StudioSession: View {
         .foregroundStyle(StudioInk.primary)
         .buttonStyle(.plain)
         .background(StudioInk.canvas.ignoresSafeArea())
-        .task(id: warmupDirectory) {
-            if warmupDirectory != nil { await playback.prewarm() }
+        .task(id: warmupSettings) {
+            if warmupSettings != nil { await playback.prewarm() }
         }
         .onChange(of: scene) { _, phase in if phase != .active { playback.pause() } }
         .onChange(of: showResults) { _, showing in if showing { playback.pause() } }
@@ -144,17 +154,25 @@ private struct StudioSession: View {
             StudioGuide(playback: playback, library: timeline.library).presentationDragIndicator(.visible)
         }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
-            if case .success(let url) = result {
-                if playback.selectModel(url) && pendingPlay { playback.start(timeline, step: pendingStep) }
-            } else if case .failure(let error) = result {
-                playback.report(error, model: true)
+            switch (folderChoice, result) {
+            case (.languageModel(let enable), .success(let url)):
+                playback.selectTurnPack(url, enable: enable)
+            case (.speech(let play, let step), .success(let url)):
+                if playback.selectModel(url) && play { playback.start(timeline, step: step) }
+            case (.speech, .failure(let error)):
+                playback.report(error, source: .speechModel)
+            case (.languageModel, .failure(let error)):
+                playback.report(error, source: .languageModel)
             }
-            pendingPlay = false
         }
-        .alert("Playback unavailable", isPresented: Binding(
+        .alert(playback.errorSource == .languageModel ? "Language model unavailable" : "Playback unavailable",
+               isPresented: Binding(
             get: { playback.error != nil }, set: { if !$0 { playback.error = nil } }
         )) {
-            if playback.modelError { Button("Choose model folder") { chooseModel() } }
+            if playback.errorSource == .speechModel { Button("Choose model folder") { chooseModel() } }
+            if playback.errorSource == .languageModel && editing {
+                Button("Choose Qwen3.5 pack") { chooseTurnPack(enable: true) }
+            }
             Button("OK", role: .cancel) { playback.error = nil }
         } message: { Text(playback.error ?? "") }
     }
@@ -310,6 +328,35 @@ private struct StudioSession: View {
                 }
                 .disabled(!editing)
 
+                #if SIRLOIN_METAL
+                if playback.configuration.model?.pureMetal == true {
+                    Section {
+                        Toggle(isOn: Binding(
+                            get: { playback.configuration.useTurnRescore },
+                            set: { enabled in
+                                if enabled && playback.configuration.turnPack == nil { chooseTurnPack(enable: true) }
+                                else { playback.setTurnRescore(enabled) }
+                            }
+                        )) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Turn-End LM Rescore")
+                                Text(playback.configuration.turnPack?.subtitle ?? "Add Qwen3.5 pack")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        .accessibilityIdentifier("studio.turnRescore")
+                        if playback.configuration.turnPack != nil {
+                            Button("Choose Qwen3.5 pack", systemImage: "folder") {
+                                chooseTurnPack(enable: playback.configuration.useTurnRescore)
+                            }
+                        }
+                    } footer: {
+                        Text("Live words use only the speech model. At a release, the language model can revise the turn on this device.")
+                    }
+                    .disabled(!editing)
+                }
+                #endif
+
                 Section("Tools") {
                     Button("Studio guide", systemImage: "info.circle") { selectTool(.guide) }
                     if editing {
@@ -343,6 +390,7 @@ private struct StudioSession: View {
         case .guide: showInfo = true
         case .results: showResults = true
         case .folder: chooseModel()
+        case .languageModel: picking = true
         case .benchmark, .legacy:
             let benchmark = nextTool == .benchmark
             Task {
@@ -440,9 +488,13 @@ private struct StudioSession: View {
         }
     }
 
+    private func chooseTurnPack(enable: Bool) {
+        folderChoice = .languageModel(enable: enable)
+        if showSettings { selectTool(.languageModel) } else { picking = true }
+    }
+
     private func chooseModel(play: Bool = false, step: Bool = false) {
-        pendingPlay = play
-        pendingStep = step
+        folderChoice = .speech(play: play, step: step)
         picking = true
     }
 
@@ -494,10 +546,16 @@ private struct StudioGuide: View {
                     Text(playback.configuration.extendedHold ?
                         "Long hold requires 12 stable EOS updates (3.84 s), or 24 inactive updates (7.68 s) with stable text and WAIT or EOS for the last 12. A single word with just one active update gets 48 inactive updates (15.36 s) in case speech resumes." :
                         "Standard hold requires 5 stable EOS or 8 quiet WAIT/EOS updates. No clip ending forces a release.")
-                    Text("A word can become stable once another word follows it, three updates agree and confidence reaches 75%. No second pass or external language model runs.")
+                    Text("A word can become stable once another word follows it, three updates agree and confidence reaches 75%. Live words use only the speech model.")
+                    if let pack = playback.configuration.activeTurnPack {
+                        LabeledContent("Turn-End LM Rescore", value: pack.subtitle)
+                        Text("At EOS or a quiet tail, the app scores up to \(pack.model.config.beam) possible transcripts on this device using only the frames already received. A revision can change earlier words and may introduce errors. The time on the bubble includes all turn-end scoring.")
+                    } else if playback.configuration.model?.pureMetal == true {
+                        Text("Turn-End LM Rescore is off. To try it, choose a Qwen3.5 pack in Studio settings. Switching it off frees the language model.")
+                    }
                 }
                 Section("Reading the numbers") {
-                    Text("A listening leak requires a new turn to wake and display words in the same partner clip. Details count late words from an earlier turn separately. Pause words include all new displays. A retraction does not erase an event. The last frame of each update determines its clip.")
+                    Text("A listening leak requires a new turn to wake and display words in the same partner clip. Details count late words from an earlier turn separately. Pause words count new live displays. A revision does not erase an event. The last frame of each update determines its clip.")
                     Text("During playback, WER updates at each release. At the end, Displayed WER includes any unreleased words still on screen. Released WER counts only autonomous endpoints. The recording ending never forces a release. These numbers describe this demo sample.")
                     Text("If a take ends with unreleased speech, you can add 10 seconds of recorded rest from the last session and replay from the start. The added pause stays in the timeline until you remove it. To separate turns that ran together, return to Studio and lengthen the pause between them.")
                 }

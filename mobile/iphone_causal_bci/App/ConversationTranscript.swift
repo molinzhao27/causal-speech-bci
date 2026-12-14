@@ -20,6 +20,8 @@ struct ConversationMessage: Identifiable, Equatable {
     var words: [String]
     var stable = 0
     var endpoint: ConversationEndpoint?
+    var turnOutcome: TurnRescoreOutcome?
+    var rescore: TurnRescoreResult? { turnOutcome?.result }
 
     func status(finished: Bool, prediction: ConversationPrediction?) -> String {
         if isPartner { return "Partner" }
@@ -74,6 +76,10 @@ struct ConversationTranscript {
     private var activeID = UUID()
     private var draft = [String]()
     private var delivered = [String]()
+    // Share the original transcript until the first actual correction.
+    private var liveReleases: [String]?
+    private var liveDistance: TranscriptDistance?
+    private(set) var displayedEdits = 0
     private var references = [String]()
     private var targetEnds = [Int?]()
     private var draftTimes = [Double]()
@@ -102,7 +108,8 @@ struct ConversationTranscript {
     // or moves provisional words into the autonomous delivery metrics.
     func headline(finished: Bool) -> (label: String, wer: Double?) {
         if !finished { return ("Last release WER", werAtLastRelease) }
-        return pending ? ("Displayed WER", liveWER) : ("Released WER", deliveredWER)
+        let shown = referenceCount == 0 ? nil : Double(displayedEdits) / Double(referenceCount)
+        return pending ? ("Displayed WER", shown) : ("Released WER", deliveredWER)
     }
 
     var finishSummary: String {
@@ -145,6 +152,7 @@ struct ConversationTranscript {
                 for word in b.words where source.contains(word.endBin - 1) {
                     let token = word.text.lowercased()
                     distance.appendReference(token, delivered: delivered)
+                    if let liveReleases { liveDistance?.appendReference(token, delivered: liveReleases) }
                     references.append(token)
                     targetEnds.append(b.clip.day == -1 ? nil : offset + word.endBin - source.lowerBound)
                 }
@@ -164,10 +172,16 @@ struct ConversationTranscript {
             if chunk.arrival.clip.kind == .listening { listeningGateHits += 1 }
             if chunk.arrival.clip.kind == .silence { silenceGateHits += 1 }
         }
+        let outcome = result.endpoint == .eos || result.endpoint == .quiet ? result.turnOutcome : nil
+        let rescore = outcome?.result
         let changed = draft != result.words
+        // The actor publishes the release atomically. A word first shown on
+        // that arrival includes all of its compute, even when the LM agrees.
+        let appeared = Double(chunk.endBin * 20) + computeMs
+        let before = rescore == nil ? nil : (draft, draftTimes)
         if changed {
             let preserved = survivingWords(draft, result.words)
-            var arrivals = Array(repeating: Double(chunk.endBin * 20) + computeMs, count: result.words.count)
+            var arrivals = Array(repeating: appeared, count: result.words.count)
             for (i, j) in preserved { arrivals[j] = draftTimes[i] }
             draftTimes = arrivals
             let added = result.words.count - preserved.count
@@ -188,10 +202,12 @@ struct ConversationTranscript {
             }
         }
         draft = result.words
+        let finalWords = rescore.map { normalizedWords($0.winningText) } ?? draft
         let index = messages.lastIndex { $0.id == activeID }
         if !draft.isEmpty {
-            let message = ConversationMessage(id: activeID, isPartner: false, words: draft,
-                stable: result.endpoint == nil ? result.stable : draft.count, endpoint: result.endpoint)
+            let message = ConversationMessage(id: activeID, isPartner: false, words: finalWords,
+                stable: result.endpoint == nil ? result.stable : finalWords.count, endpoint: result.endpoint,
+                turnOutcome: outcome)
             if let index { messages[index] = message } else { messages.append(message) }
         } else if let index {
             messages.remove(at: index)
@@ -199,16 +215,29 @@ struct ConversationTranscript {
         let released = result.endpoint != nil && !draft.isEmpty
         if released {
             releases += 1
-            distance.release(draft, references: references)
-            delivered += draft
-            releasedTimes += draftTimes
+            if let (previousWords, previousTimes) = before, finalWords != draft {
+                if liveReleases == nil {
+                    liveReleases = delivered
+                    liveDistance = distance
+                }
+                var finalTimes = Array(repeating: appeared, count: finalWords.count)
+                for (i, j) in survivingWords(previousWords, finalWords) { finalTimes[j] = previousTimes[i] }
+                releasedTimes += finalTimes
+            } else {
+                releasedTimes += draftTimes
+            }
+            liveReleases?.append(contentsOf: draft)
+            liveDistance?.release(draft, references: references)
+            distance.release(finalWords, references: references)
+            delivered += finalWords
             draftTimes = []
             draft = []
             activeID = UUID()
         }
         if !result.awake || result.endpoint != nil { wakeBlock = nil }
         if previousCount != referenceCount || result.endpoint != nil || changed {
-            liveEdits = distance.displayed(draft, references: references)
+            displayedEdits = distance.displayed(draft, references: references)
+            liveEdits = liveDistance?.displayed(draft, references: references) ?? displayedEdits
         }
         // A later unfinished sentence must not change the headline WER.
         if released { werAtLastRelease = deliveredWER }
