@@ -215,8 +215,8 @@ private struct QwenScratch {
     // Packed QKV, fused SwiGLU and vocabulary partials have disjoint lifetimes.
     work = try allocate(n * (248320 / 16) * 8)
     // DeltaNet factors use 6,144 floats per node. The same buffer holds
-    // 8 x 1,024 (or 4 x 2,048) floats for the later split-K residuals.
-    factors = try allocate(n * 8192 * 4)
+    // the projected residuals. Only the 1,024-wide model splits K.
+    factors = try allocate(n * (hidden == 1024 ? 8192 : 6144) * 4)
     params = try allocate(n * 16 * 8)
     attention = try allocate(n * 2048 * 2)
   }
@@ -457,7 +457,9 @@ public final class Qwen35MetalEngine {
       func kernel(_ name: String) { e.setComputePipelineState(programs.kernels[name]!) }
       // The split count is fixed per model so adding an unrelated branch
       // never changes the order of arithmetic for an existing score.
-      let splits = 8192 / hidden
+      // The wider model already has sufficient output parallelism.
+      // Keep its reference accumulation order through the full dot product.
+      let splits = hidden == 1024 ? 8 : 1
       var pending = 0
       func norm(_ key: String, final: Bool = false) {
         kernel("q35Norm")
@@ -483,7 +485,7 @@ public final class Qwen35MetalEngine {
         e.setComputePipelineState(programs.products[product]!)
         e.qbind(w, 0)
         e.qbind(x, 1)
-        if z > 1 { pending = z }
+        if projection == .residual { pending = z }
         e.qbind(y, 2)
         e.qargs(3, a.cols, width, tokens, start)
         if op == .vocabulary {

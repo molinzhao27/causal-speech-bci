@@ -41,11 +41,11 @@ The second identity lets one SIMD group walk the parent chain with a query and a
 
 The exporter packs 8 outputs × 32 input channels in SIMD operand order. W4 and W6 have FP16 affine scales and offsets with data-free least-squares refinement. W8 has signed codes and an FP16 symmetric scale. The equal group length makes these 5, 7 and 8.5 bits per matrix element including metadata. FP16 is also available for a control. The engine qualifies the GPU's 32-lane matrix layout at load. SHA-256 covers the complete padded weight file and the tokenizer. The loader checks shapes, offsets and all expected tensors before giving the GPU pointers. It can split a single tied vocabulary across page-aligned buffers.
 
-The matrix kernels dequantize directly into Metal 3 SIMD-group matrix operands and accumulate in FP32. RMS normalization, attention and the fused gate/up SwiGLU write activations in the lane order of the next matrix multiply. The attention output and MLP down projections partition the input channels across eight groups for 0.8B and four for 2B. The next RMS normalization reduces these partial sums into the residual stream. A fixed partition per model keeps the order of floating-point additions independent of the number of candidates.
+The matrix kernels dequantize directly into Metal 3 SIMD-group matrix operands and accumulate in FP32. RMS normalization, attention and the fused gate/up SwiGLU write activations in the lane order of the next matrix multiply. For 0.8B, the attention output and MLP down projections partition the input channels across eight groups. For 2B, each group accumulates the entire dot product in the original order. The next RMS normalization adds the projection to the residual stream. The partition is fixed for each model, keeping floating-point summation independent of candidate count.
 
 The tied output projection retains a maximum and exponential sum per 16 vocabulary entries, plus selected logits for outgoing edges. A second reduction combines the tile statistics and writes target log probabilities. Scratch space for the reduction is 124,160 bytes per scored row, versus 993,280 bytes for a full FP32 vocabulary. The app submits one serial compute encoder and waits at the end of the turn.
 
-The reusable buffer capacity is the larger of the node count and target edge count, rounded up to 64. At capacity 64 the engine requests 10.21 MiB of scratch for 0.8B and 10.59 MiB for 2B. At capacity 128 these grow to 20.43 and 21.18 MiB. These are sums of requested Metal buffer lengths. They exclude weights, tokenizer, pipeline objects, allocator overhead and verification-only buffers.
+The reusable buffer capacity is the larger of the node count and target edge count, rounded up to 64. At capacity 64 the engine requests 10.21 MiB of scratch for 0.8B and 10.09 MiB for 2B. At capacity 128 these grow to 20.43 and 20.18 MiB. These are sums of requested Metal buffer lengths. They exclude weights, tokenizer, pipeline objects, allocator overhead and verification-only buffers.
 
 ## T15 validation on the M5 Pro
 
@@ -53,12 +53,16 @@ The validation set contains 713 turns and 4,675 reference words. The top acousti
 
 | Base | Format | Beam | Rule | BF16 edits | W8 edits (WER) | W8 ms p50 / p95 / p99 | RMSE token / sentence |
 |---|---|---:|---|---:|---:|---:|---:|
-| 0.8B | `spokenPrompt` | 8 | MAP | 199 | 202 (4.32%) | 7.82 / 14.44 / 16.25 | 0.0517 / 0.1456 |
-| 0.8B | `sentPeriod` | 16 | MBR | 206 | 208 (4.45%) | 11.76 / 22.03 / 28.49 | 0.1208 / 0.3232 |
-| 2B | `sentPeriod` | 16 | MAP | 185 | 192 (4.11%) | 26.93 / 52.18 / 68.59 | 0.0648 / 0.1675 |
-| 2B | `sentPeriod` | 8 | MBR | 195 | 194 (4.15%) | 17.96 / 32.77 / 37.59 | 0.0646 / 0.1670 |
+| 0.8B | `spokenPrompt` | 8 | MAP | 199 | 202 (4.32%) | 7.81 / 14.43 / 16.23 | 0.0517 / 0.1456 |
+| 0.8B | `sentPeriod` | 16 | MBR | 206 | 208 (4.45%) | 11.77 / 22.09 / 28.37 | 0.1208 / 0.3232 |
+| 2B | `sentPeriod` | 16 | MAP | 185 | 187 (4.00%) | 28.18 / 52.80 / 68.37 | 0.0648 / 0.1680 |
+| 2B | `sentPeriod` | 8 | MBR | 195 | 194 (4.15%) | 18.93 / 33.57 / 38.45 | 0.0646 / 0.1675 |
 
-The following controls score the same candidate lists. The initial implementation is commit `6568f21`. The split implementation is commit `8b7c5fc`. Its two models use eight and four partial sums, respectively. The flat control still batches hypotheses. The separate head writes shards of 16,384 logits per scored row.
+The release keeps the original order of 2B dot products. A four-way sum changed the selected MAP weights in one fold. With W8, the release made 202 and 187 MAP edits after fold-specific calibration, and 199 and 187 with the BF16 settings held fixed. For 0.8B these fixed settings are γ = 0.15, λ = 0.60, β = 3.0. For 2B, the two BF16 folds selected γ = 0.30 and 0.15, both with λ = 0.60 and β = −1.0.
+
+On Beam-16, 2B W8 also made 185 edits with fold-tuned MBR. The release 2B W4E8 pack made 185 MAP edits with median / p95 / p99 of 28.40 / 53.33 / 68.83 ms. Its token and sentence RMSE were 0.409 and 1.119 nats. W8 is the default for its smaller probability errors. Precision selection on this validation set is exploratory.
+
+The following controls score the same candidate lists. The initial implementation is commit `6568f21`. The split implementation is commit `8b7c5fc`. Its two models use eight and four partial sums, respectively. The flat control still batches hypotheses. The separate head writes shards of 16,384 logits per scored row. Only the 2B kernels changed between split and release, so the 0.8B controls apply to both.
 
 | W8 wall time in ms, p50 / p95 / p99 | 0.8B Beam-8 | 2B Beam-16 |
 |---|---:|---:|
@@ -67,8 +71,11 @@ The following controls score the same candidate lists. The initial implementatio
 | Split flat, fused head | 18.88 / 27.94 / 30.57 | 63.74 / 107.62 / 118.76 |
 | Split trie, separate head | 7.96 / 14.52 / 16.30 | 26.73 / 51.35 / 67.60 |
 | Split trie, fused head | 7.82 / 14.44 / 16.25 | 26.93 / 52.18 / 68.59 |
+| Release flat, fused head | Same as split | 63.65 / 107.24 / 118.26 |
+| Release trie, separate head | Same as split | 28.05 / 52.23 / 67.54 |
+| Release trie, fused head | 7.81 / 14.43 / 16.23 | 28.18 / 52.80 / 68.37 |
 
-The split flat and trie runs have identical ordered probability hashes across 4,796 Beam-8 candidates and 9,543 Beam-16 candidates. Sharing prefixes reduced median time by 2.41× and 2.37×. The fused head avoids a logits buffer. Its median speed difference versus a sharded head was under 2% in either direction. W4 reduced storage without a consistent speed advantage on this Mac.
+The release and split builds each reproduced flat scores exactly in trie mode across 4,796 Beam-8 candidates and 9,543 Beam-16 candidates. With the fused head, the release trie was 2.42× and 2.26× faster at the median. The full speedups over the initial flat, separate head were 2.96× and 2.72×. The fused head avoids a logits buffer. Its median speed difference versus a sharded head was under 2% in either direction on the release build. W4 reduced storage without a consistent speed advantage on this Mac.
 
 The precision comparison uses the split implementation throughout. The byte count includes weight padding. W4E8 uses W4 transformer projections and a W8 tied vocabulary table. The dash indicates a combination measured only with the initial implementation.
 
