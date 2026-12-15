@@ -1,0 +1,268 @@
+{
+  "cache": "/mnt/bigd/bit-e2e/data/t15_b2t25_cache.h5",
+  "checks": [
+    "stem_gap",
+    "adapter_ood"
+  ],
+  "max_audio_trials": 300,
+  "max_train_trials": 2000,
+  "max_trials": 0,
+  "n_excluded_words": 0,
+  "probe_max_frames": 200000,
+  "results": {
+    "adapter_ood": {
+      "adapter_tap": "raw",
+      "aux_phoneme_ctc_val": {
+        "oov_all": {
+          "collapsed_per": 0.4720025308446694,
+          "frame_accuracy": 0.019824825767564513,
+          "n_frames": 42472,
+          "n_ref_phones": 3161,
+          "n_words": 576,
+          "phone_edits": 1492
+        },
+        "oov_seen_diphones": {
+          "collapsed_per": 0.46547493866105855,
+          "frame_accuracy": 0.01998131617189122,
+          "n_frames": 38536,
+          "n_ref_phones": 2853,
+          "n_words": 523,
+          "phone_edits": 1328
+        },
+        "oov_unseen_diphones": {
+          "collapsed_per": 0.5324675324675324,
+          "frame_accuracy": 0.018292682926829267,
+          "n_frames": 3936,
+          "n_ref_phones": 308,
+          "n_words": 53,
+          "phone_edits": 164
+        },
+        "overall": {
+          "collapsed_per": 0.33253088375039597,
+          "frame_accuracy": 0.02616,
+          "n_frames": 250000,
+          "n_ref_phones": 15785,
+          "n_words": 4675,
+          "phone_edits": 5249
+        },
+        "rare": {
+          "collapsed_per": 0.43086816720257237,
+          "frame_accuracy": 0.020193024604423827,
+          "n_frames": 48284,
+          "n_ref_phones": 3421,
+          "n_words": 700,
+          "phone_edits": 1474
+        },
+        "seen": {
+          "collapsed_per": 0.24807128110398782,
+          "frame_accuracy": 0.029658888246966917,
+          "n_frames": 159244,
+          "n_ref_phones": 9203,
+          "n_words": 3399,
+          "phone_edits": 2283
+        }
+      },
+      "check": "adapter_ood",
+      "checkpoint_excluded_words_sha256": null,
+      "checkpoint_saw_hidden_words": false,
+      "clean_render_gate_summary": {
+        "clean_render_oov_minus_seen_per_pp": 17.233675812974212,
+        "real_oov_minus_seen_per_pp": 27.671876937368566
+      },
+      "clean_renders_val": {
+        "oov_all": {
+          "collapsed_per": 0.7428029104713698,
+          "frame_accuracy": 0.3808391410811829,
+          "n_frames": 42472,
+          "n_ref_phones": 3161,
+          "n_words": 576,
+          "phone_edits": 2348
+        },
+        "oov_seen_diphones": {
+          "collapsed_per": 0.7318611987381703,
+          "frame_accuracy": 0.3876634834959518,
+          "n_frames": 38536,
+          "n_ref_phones": 2853,
+          "n_words": 523,
+          "phone_edits": 2088
+        },
+        "oov_unseen_diphones": {
+          "collapsed_per": 0.8441558441558441,
+          "frame_accuracy": 0.31402439024390244,
+          "n_frames": 3936,
+          "n_ref_phones": 308,
+          "n_words": 53,
+          "phone_edits": 260
+        },
+        "overall": {
+          "collapsed_per": 0.6340829901805511,
+          "frame_accuracy": 0.448912,
+          "n_frames": 250000,
+          "n_ref_phones": 15785,
+          "n_words": 4675,
+          "phone_edits": 10009
+        },
+        "rare": {
+          "collapsed_per": 0.7047646886875183,
+          "frame_accuracy": 0.4185237345704581,
+          "n_frames": 48284,
+          "n_ref_phones": 3421,
+          "n_words": 700,
+          "phone_edits": 2411
+        },
+        "seen": {
+          "collapsed_per": 0.5704661523416277,
+          "frame_accuracy": 0.4762816809424531,
+          "n_frames": 159244,
+          "n_ref_phones": 9203,
+          "n_words": 3399,
+          "phone_edits": 5250
+        }
+      },
+      "excluded_words_sha256": null,
+      "n_hidden_words": 0,
+      "n_probe_classes": 40,
+      "n_train_frames": 1715541,
+      "n_train_frames_seen": 1715541,
+      "n_train_trials_excluded_hidden": 0,
+      "n_train_trials_kept": 2000,
+      "n_train_trials_total": 2000,
+      "n_val_trials": 713,
+      "probe_max_frames": 200000,
+      "probe_streaming_normal_eqs": true,
+      "probe_type": "ridge",
+      "real_val": {
+        "oov_all": {
+          "collapsed_per": 1.1119898766213223,
+          "frame_accuracy": 0.25741665097005084,
+          "n_frames": 42472,
+          "n_ref_phones": 3161,
+          "n_words": 576,
+          "phone_edits": 3515
+        },
+        "oov_seen_diphones": {
+          "collapsed_per": 1.1107606028741674,
+          "frame_accuracy": 0.25887481835167114,
+          "n_frames": 38536,
+          "n_ref_phones": 2853,
+          "n_words": 523,
+          "phone_edits": 3169
+        },
+        "oov_unseen_diphones": {
+          "collapsed_per": 1.1233766233766234,
+          "frame_accuracy": 0.24314024390243902,
+          "n_frames": 3936,
+          "n_ref_phones": 308,
+          "n_words": 53,
+          "phone_edits": 346
+        },
+        "overall": {
+          "collapsed_per": 0.936902122267976,
+          "frame_accuracy": 0.343756,
+          "n_frames": 250000,
+          "n_ref_phones": 15785,
+          "n_words": 4675,
+          "phone_edits": 14789
+        },
+        "rare": {
+          "collapsed_per": 1.0485238234434375,
+          "frame_accuracy": 0.28508408582553224,
+          "n_frames": 48284,
+          "n_ref_phones": 3421,
+          "n_words": 700,
+          "phone_edits": 3587
+        },
+        "seen": {
+          "collapsed_per": 0.8352711072476366,
+          "frame_accuracy": 0.38457335912185076,
+          "n_frames": 159244,
+          "n_ref_phones": 9203,
+          "n_words": 3399,
+          "phone_edits": 7687
+        }
+      },
+      "ridge_alpha": 10.0,
+      "split": "val",
+      "strata_counts": {
+        "oov_seen_diphones": 523,
+        "oov_unseen_diphones": 53,
+        "rare": 700,
+        "seen": 3399
+      },
+      "train_span_source": "provided",
+      "val_span_source": "provided"
+    },
+    "stem_gap": {
+      "bidirectional": false,
+      "by_layer": {
+        "0": {
+          "accuracy": 1.0,
+          "audio_l2_norm_mean": 11.688149452209473,
+          "auroc": 1.0,
+          "n_audio_frames": 4000,
+          "n_neural_frames": 4000,
+          "n_splits": 5,
+          "neural_l2_norm_mean": 25.65754508972168
+        },
+        "12": {
+          "accuracy": 0.999625,
+          "audio_l2_norm_mean": 39.97294616699219,
+          "auroc": 1.0,
+          "n_audio_frames": 4000,
+          "n_neural_frames": 4000,
+          "n_splits": 5,
+          "neural_l2_norm_mean": 39.45930480957031
+        },
+        "4": {
+          "accuracy": 1.0,
+          "audio_l2_norm_mean": 18.585651397705078,
+          "auroc": 1.0,
+          "n_audio_frames": 4000,
+          "n_neural_frames": 4000,
+          "n_splits": 5,
+          "neural_l2_norm_mean": 31.15947723388672
+        },
+        "8": {
+          "accuracy": 1.0,
+          "audio_l2_norm_mean": 27.16104507446289,
+          "auroc": 1.0,
+          "n_audio_frames": 4000,
+          "n_neural_frames": 4000,
+          "n_splits": 5,
+          "neural_l2_norm_mean": 35.93709182739258
+        }
+      },
+      "causal_stem": true,
+      "check": "stem_gap",
+      "layer0_range_audit": {
+        "audio_entries_below_neural_floor": 40582557,
+        "audio_entries_total": 136313088,
+        "exact_double_gelu_floor": -0.07351533308338393,
+        "frac_audio_below_neural_floor": 0.2977157776661915,
+        "frac_neural_below_neural_floor": 0.0,
+        "max_z_audio": 6.03300666809082,
+        "max_z_neural": 69.5625,
+        "mean_z_audio": 0.11471744626760483,
+        "mean_z_neural": 0.5920384526252747,
+        "min_z_audio": -0.16997122764587402,
+        "min_z_neural": -0.07349729537963867,
+        "neural_entries_total": 495791616,
+        "neural_floor_bound": -0.07354,
+        "std_z_audio": 0.406155526638031,
+        "std_z_neural": 0.7763537764549255
+      },
+      "n_audio_utterances": 300,
+      "n_neural_trials": 713,
+      "num_encoder_layers": 12,
+      "sampled_layers": [
+        0,
+        4,
+        8,
+        12
+      ],
+      "split": "val"
+    }
+  },
+  "seed": 42,
+  "split": "val"
+}

@@ -1,0 +1,453 @@
+{
+  "cache": "/mnt/bigd/bit-e2e/data/t15_b2t25_cache.h5",
+  "checks": [
+    "t12_overlap"
+  ],
+  "max_audio_trials": 500,
+  "max_train_trials": 0,
+  "max_trials": 0,
+  "n_excluded_words": 0,
+  "probe_max_frames": 200000,
+  "results": {
+    "t12_overlap": {
+      "check": "t12_overlap",
+      "other": {
+        "dataset": "willett_2023_text",
+        "n_train_trials": 8800,
+        "n_val_trials": 440,
+        "path": "/mnt/bigd/bit-e2e/data/t12_b2t24_cache.h5"
+      },
+      "other_unseen_val_in_primary_train": {
+        "by_oov_stratum": {
+          "oov_seen_diphones": {
+            "in_other_ge1": 53,
+            "in_other_ge5": 0,
+            "tokens": 168
+          },
+          "oov_unseen_diphones": {
+            "in_other_ge1": 0,
+            "in_other_ge5": 0,
+            "tokens": 0
+          }
+        },
+        "direction": "other_unseen_val_in_primary_train",
+        "ngram_coverage": {
+          "val_all_diphones": {
+            "other_train_frac": 0.9983577187220065,
+            "pooled_train_frac": 1.0,
+            "src_train_frac": 1.0,
+            "total": 6698
+          },
+          "val_all_triphones": {
+            "other_train_frac": 0.968415937803693,
+            "pooled_train_frac": 0.989067055393586,
+            "src_train_frac": 0.9842079689018465,
+            "total": 4116
+          },
+          "val_oov_diphones": {
+            "other_train_frac": 0.9910614525139665,
+            "pooled_train_frac": 1.0,
+            "src_train_frac": 1.0,
+            "total": 895
+          },
+          "val_oov_triphones": {
+            "other_train_frac": 0.8693259972489684,
+            "pooled_train_frac": 0.938101788170564,
+            "src_train_frac": 0.9105914718019257,
+            "total": 727
+          }
+        },
+        "overlap_tokens_ge1": 53,
+        "overlap_tokens_ge1_frac": 0.31547619047619047,
+        "overlap_tokens_ge5": 0,
+        "overlap_tokens_ge5_frac": 0.0,
+        "overlap_types_ge1": 53,
+        "overlap_types_ge1_frac": 0.31736526946107785,
+        "overlap_types_ge5": 0,
+        "overlap_types_ge5_frac": 0.0,
+        "strata_counts": {
+          "oov_seen_diphones": 168,
+          "oov_unseen_diphones": 0,
+          "rare": 295,
+          "seen": 2288
+        },
+        "top_overlapping_unseen_words": [
+          {
+            "other_train_count": 3,
+            "src_val_count": 1,
+            "word": "boiling"
+          },
+          {
+            "other_train_count": 3,
+            "src_val_count": 1,
+            "word": "native"
+          },
+          {
+            "other_train_count": 3,
+            "src_val_count": 1,
+            "word": "promised"
+          },
+          {
+            "other_train_count": 3,
+            "src_val_count": 1,
+            "word": "pros"
+          },
+          {
+            "other_train_count": 3,
+            "src_val_count": 1,
+            "word": "spam"
+          },
+          {
+            "other_train_count": 2,
+            "src_val_count": 1,
+            "word": "affect"
+          },
+          {
+            "other_train_count": 2,
+            "src_val_count": 1,
+            "word": "cons"
+          },
+          {
+            "other_train_count": 2,
+            "src_val_count": 1,
+            "word": "daughters"
+          },
+          {
+            "other_train_count": 2,
+            "src_val_count": 1,
+            "word": "economically"
+          },
+          {
+            "other_train_count": 2,
+            "src_val_count": 1,
+            "word": "liberties"
+          },
+          {
+            "other_train_count": 1,
+            "src_val_count": 1,
+            "word": "airport"
+          },
+          {
+            "other_train_count": 1,
+            "src_val_count": 1,
+            "word": "annoyance"
+          },
+          {
+            "other_train_count": 1,
+            "src_val_count": 1,
+            "word": "arbitrage"
+          },
+          {
+            "other_train_count": 1,
+            "src_val_count": 1,
+            "word": "bee"
+          },
+          {
+            "other_train_count": 1,
+            "src_val_count": 1,
+            "word": "buses"
+          },
+          {
+            "other_train_count": 1,
+            "src_val_count": 1,
+            "word": "carpenter"
+          },
+          {
+            "other_train_count": 1,
+            "src_val_count": 1,
+            "word": "char"
+          },
+          {
+            "other_train_count": 1,
+            "src_val_count": 1,
+            "word": "conference"
+          },
+          {
+            "other_train_count": 1,
+            "src_val_count": 1,
+            "word": "cordless"
+          },
+          {
+            "other_train_count": 1,
+            "src_val_count": 1,
+            "word": "corresponding"
+          },
+          {
+            "other_train_count": 1,
+            "src_val_count": 1,
+            "word": "doubts"
+          },
+          {
+            "other_train_count": 1,
+            "src_val_count": 1,
+            "word": "download"
+          },
+          {
+            "other_train_count": 1,
+            "src_val_count": 1,
+            "word": "dressed"
+          },
+          {
+            "other_train_count": 1,
+            "src_val_count": 1,
+            "word": "drowned"
+          },
+          {
+            "other_train_count": 1,
+            "src_val_count": 1,
+            "word": "dudley"
+          },
+          {
+            "other_train_count": 1,
+            "src_val_count": 1,
+            "word": "evasion"
+          },
+          {
+            "other_train_count": 1,
+            "src_val_count": 1,
+            "word": "expense"
+          },
+          {
+            "other_train_count": 1,
+            "src_val_count": 1,
+            "word": "exploring"
+          },
+          {
+            "other_train_count": 1,
+            "src_val_count": 1,
+            "word": "factors"
+          },
+          {
+            "other_train_count": 1,
+            "src_val_count": 1,
+            "word": "fur"
+          }
+        ],
+        "total_val_tokens": 2751,
+        "unique_val_types": 987,
+        "unseen_val_tokens": 168,
+        "unseen_val_types": 167
+      },
+      "primary": {
+        "dataset": "brandman_2024_text",
+        "n_train_trials": 8072,
+        "n_val_trials": 713,
+        "path": "/mnt/bigd/bit-e2e/data/t15_b2t25_cache.h5"
+      },
+      "primary_unseen_val_in_other_train": {
+        "by_oov_stratum": {
+          "oov_seen_diphones": {
+            "in_other_ge1": 173,
+            "in_other_ge5": 11,
+            "tokens": 299
+          },
+          "oov_unseen_diphones": {
+            "in_other_ge1": 3,
+            "in_other_ge5": 0,
+            "tokens": 12
+          }
+        },
+        "direction": "primary_unseen_val_in_other_train",
+        "ngram_coverage": {
+          "val_all_diphones": {
+            "other_train_frac": 0.9997299729972997,
+            "pooled_train_frac": 0.9998199819981998,
+            "src_train_frac": 0.998919891989199,
+            "total": 11110
+          },
+          "val_all_triphones": {
+            "other_train_frac": 0.9915001491201909,
+            "pooled_train_frac": 0.9925439904563078,
+            "src_train_frac": 0.9730092454518342,
+            "total": 6706
+          },
+          "val_oov_diphones": {
+            "other_train_frac": 0.9986338797814208,
+            "pooled_train_frac": 0.9986338797814208,
+            "src_train_frac": 0.9918032786885246,
+            "total": 1464
+          },
+          "val_oov_triphones": {
+            "other_train_frac": 0.9549002601908065,
+            "pooled_train_frac": 0.9566348655680833,
+            "src_train_frac": 0.8430182133564614,
+            "total": 1153
+          }
+        },
+        "overlap_tokens_ge1": 176,
+        "overlap_tokens_ge1_frac": 0.5659163987138264,
+        "overlap_tokens_ge5": 11,
+        "overlap_tokens_ge5_frac": 0.03536977491961415,
+        "overlap_types_ge1": 162,
+        "overlap_types_ge1_frac": 0.5472972972972973,
+        "overlap_types_ge5": 9,
+        "overlap_types_ge5_frac": 0.030405405405405407,
+        "strata_counts": {
+          "oov_seen_diphones": 299,
+          "oov_unseen_diphones": 12,
+          "rare": 357,
+          "seen": 4007
+        },
+        "top_overlapping_unseen_words": [
+          {
+            "other_train_count": 9,
+            "src_val_count": 3,
+            "word": "kill"
+          },
+          {
+            "other_train_count": 1,
+            "src_val_count": 3,
+            "word": "quantity"
+          },
+          {
+            "other_train_count": 3,
+            "src_val_count": 2,
+            "word": "payments"
+          },
+          {
+            "other_train_count": 3,
+            "src_val_count": 2,
+            "word": "repeat"
+          },
+          {
+            "other_train_count": 3,
+            "src_val_count": 2,
+            "word": "williams"
+          },
+          {
+            "other_train_count": 2,
+            "src_val_count": 2,
+            "word": "owning"
+          },
+          {
+            "other_train_count": 2,
+            "src_val_count": 2,
+            "word": "sky"
+          },
+          {
+            "other_train_count": 2,
+            "src_val_count": 2,
+            "word": "tall"
+          },
+          {
+            "other_train_count": 2,
+            "src_val_count": 2,
+            "word": "winning"
+          },
+          {
+            "other_train_count": 1,
+            "src_val_count": 2,
+            "word": "deadline"
+          },
+          {
+            "other_train_count": 1,
+            "src_val_count": 2,
+            "word": "ozone"
+          },
+          {
+            "other_train_count": 1,
+            "src_val_count": 2,
+            "word": "steps"
+          },
+          {
+            "other_train_count": 8,
+            "src_val_count": 1,
+            "word": "bowl"
+          },
+          {
+            "other_train_count": 7,
+            "src_val_count": 1,
+            "word": "ran"
+          },
+          {
+            "other_train_count": 6,
+            "src_val_count": 1,
+            "word": "below"
+          },
+          {
+            "other_train_count": 6,
+            "src_val_count": 1,
+            "word": "concern"
+          },
+          {
+            "other_train_count": 5,
+            "src_val_count": 1,
+            "word": "exchange"
+          },
+          {
+            "other_train_count": 5,
+            "src_val_count": 1,
+            "word": "honey"
+          },
+          {
+            "other_train_count": 5,
+            "src_val_count": 1,
+            "word": "rich"
+          },
+          {
+            "other_train_count": 5,
+            "src_val_count": 1,
+            "word": "traveling"
+          },
+          {
+            "other_train_count": 4,
+            "src_val_count": 1,
+            "word": "dried"
+          },
+          {
+            "other_train_count": 4,
+            "src_val_count": 1,
+            "word": "fly"
+          },
+          {
+            "other_train_count": 4,
+            "src_val_count": 1,
+            "word": "grown"
+          },
+          {
+            "other_train_count": 4,
+            "src_val_count": 1,
+            "word": "hook"
+          },
+          {
+            "other_train_count": 4,
+            "src_val_count": 1,
+            "word": "mountains"
+          },
+          {
+            "other_train_count": 3,
+            "src_val_count": 1,
+            "word": "ads"
+          },
+          {
+            "other_train_count": 3,
+            "src_val_count": 1,
+            "word": "aside"
+          },
+          {
+            "other_train_count": 3,
+            "src_val_count": 1,
+            "word": "chose"
+          },
+          {
+            "other_train_count": 3,
+            "src_val_count": 1,
+            "word": "cows"
+          },
+          {
+            "other_train_count": 3,
+            "src_val_count": 1,
+            "word": "draft"
+          }
+        ],
+        "total_val_tokens": 4675,
+        "unique_val_types": 1274,
+        "unseen_val_tokens": 311,
+        "unseen_val_types": 296
+      },
+      "split": "val"
+    }
+  },
+  "seed": 42,
+  "split": "val"
+}

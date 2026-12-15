@@ -1,0 +1,280 @@
+{
+  "cache": "/mnt/bigd/bit-e2e/data/t15_b2t25_cache.h5",
+  "checks": [
+    "enc_rescore"
+  ],
+  "max_audio_trials": 500,
+  "max_train_trials": 0,
+  "max_trials": 0,
+  "n_excluded_words": 0,
+  "probe_max_frames": 200000,
+  "results": {
+    "enc_rescore": {
+      "alignment_mode": "proportional",
+      "baseline_top1": {
+        "oov_seen_diphones": {
+          "deletions": 0,
+          "insertions": 0,
+          "ref_word_error_rate": 0.3511705685618729,
+          "substitutions": 105,
+          "wer": 0.3511705685618729,
+          "word_edits": 105,
+          "words": 299
+        },
+        "oov_unseen_diphones": {
+          "deletions": 0,
+          "insertions": 0,
+          "ref_word_error_rate": 0.6666666666666666,
+          "substitutions": 8,
+          "wer": 0.6666666666666666,
+          "word_edits": 8,
+          "words": 12
+        },
+        "overall": {
+          "deletions": 6,
+          "insertions": 5,
+          "ref_word_error_rate": 0.06010695187165775,
+          "substitutions": 275,
+          "wer": 0.0611764705882353,
+          "word_edits": 286,
+          "words": 4675
+        },
+        "rare": {
+          "deletions": 0,
+          "insertions": 0,
+          "ref_word_error_rate": 0.16526610644257703,
+          "substitutions": 59,
+          "wer": 0.16526610644257703,
+          "word_edits": 59,
+          "words": 357
+        },
+        "seen": {
+          "deletions": 6,
+          "insertions": 5,
+          "ref_word_error_rate": 0.02720239580733716,
+          "substitutions": 103,
+          "wer": 0.028450212128774643,
+          "word_edits": 114,
+          "words": 4007
+        },
+        "unseen": {
+          "deletions": 0,
+          "insertions": 0,
+          "ref_word_error_rate": 0.3633440514469453,
+          "substitutions": 113,
+          "wer": 0.3633440514469453,
+          "word_edits": 113,
+          "words": 311
+        }
+      },
+      "candidate_oracle": {
+        "oov_seen_diphones": {
+          "deletions": 0,
+          "insertions": 0,
+          "ref_word_error_rate": 0.1705685618729097,
+          "substitutions": 51,
+          "wer": 0.1705685618729097,
+          "word_edits": 51,
+          "words": 299
+        },
+        "oov_unseen_diphones": {
+          "deletions": 0,
+          "insertions": 0,
+          "ref_word_error_rate": 0.5,
+          "substitutions": 6,
+          "wer": 0.5,
+          "word_edits": 6,
+          "words": 12
+        },
+        "overall": {
+          "deletions": 3,
+          "insertions": 2,
+          "ref_word_error_rate": 0.027379679144385025,
+          "substitutions": 125,
+          "wer": 0.027807486631016044,
+          "word_edits": 130,
+          "words": 4675
+        },
+        "rare": {
+          "deletions": 0,
+          "insertions": 0,
+          "ref_word_error_rate": 0.08123249299719888,
+          "substitutions": 29,
+          "wer": 0.08123249299719888,
+          "word_edits": 29,
+          "words": 357
+        },
+        "seen": {
+          "deletions": 3,
+          "insertions": 2,
+          "ref_word_error_rate": 0.010481657100074869,
+          "substitutions": 39,
+          "wer": 0.010980783628649862,
+          "word_edits": 44,
+          "words": 4007
+        },
+        "unseen": {
+          "deletions": 0,
+          "insertions": 0,
+          "ref_word_error_rate": 0.1832797427652733,
+          "substitutions": 57,
+          "wer": 0.1832797427652733,
+          "word_edits": 57,
+          "words": 311
+        }
+      },
+      "check": "enc_rescore",
+      "checkpoint_excluded_words_sha256": null,
+      "checkpoint_saw_hidden_words": false,
+      "deltas": {
+        "overall": {
+          "baseline_edits": 286,
+          "delta_wer_pp": 0.021390374331550777,
+          "edit_delta": 1,
+          "oracle_edits": 130,
+          "rescored_edits": 287
+        },
+        "rare": {
+          "baseline_edits": 59,
+          "delta_wer_pp": 0.0,
+          "edit_delta": 0,
+          "oracle_edits": 29,
+          "rescored_edits": 59
+        },
+        "seen": {
+          "baseline_edits": 114,
+          "delta_wer_pp": 0.0,
+          "edit_delta": 0,
+          "oracle_edits": 44,
+          "rescored_edits": 114
+        },
+        "unseen": {
+          "baseline_edits": 113,
+          "delta_wer_pp": 0.32154340836013096,
+          "edit_delta": 1,
+          "oracle_edits": 57,
+          "rescored_edits": 114
+        }
+      },
+      "excluded_words_sha256": null,
+      "fold_counts": {
+        "even": 364,
+        "odd": 349
+      },
+      "fold_source": "explicit_nbest_fold",
+      "length_norm": true,
+      "n_repeat_pairs": 18584,
+      "n_train_trials_excluded_hidden": 0,
+      "n_train_trials_kept": 8072,
+      "n_train_trials_total": 8072,
+      "n_unseen_day_fallbacks": 0,
+      "n_val_trials": 713,
+      "noise_source": "same_word_same_day_repeats",
+      "paired_bootstrap_95ci": {
+        "delta_convention": "rescored_minus_baseline (negative is better)",
+        "n_bootstrap": 2000,
+        "n_trials": 713,
+        "overall": {
+          "ci95_high_pp": 0.06490696668109044,
+          "ci95_high_wer": 0.0006490696668109044,
+          "ci95_low_pp": 0.0,
+          "ci95_low_wer": 0.0,
+          "delta_convention": "rescored_minus_baseline (negative is better)",
+          "p_not_improved": 1.0,
+          "point_delta_wer": 0.000213903743315508,
+          "point_delta_wer_pp": 0.0213903743315508
+        },
+        "unseen": {
+          "ci95_high_pp": 1.0102722136620435,
+          "ci95_high_wer": 0.010102722136620433,
+          "ci95_low_pp": 0.0,
+          "ci95_low_wer": 0.0,
+          "delta_convention": "rescored_minus_baseline (negative is better)",
+          "p_not_improved": 1.0,
+          "point_delta_wer": 0.003215434083601286,
+          "point_delta_wer_pp": 0.3215434083601286
+        }
+      },
+      "parity_cv": {
+        "tune_even_eval_odd": {
+          "eval_trials": 349,
+          "eval_wer": 0.059216384683882455,
+          "eval_word_edits": 133,
+          "selected_alpha": 0.0,
+          "tune_trials": 364,
+          "tune_wer": 0.06298888431453273,
+          "tune_word_edits": 153
+        },
+        "tune_odd_eval_even": {
+          "eval_trials": 364,
+          "eval_wer": 0.06340057636887608,
+          "eval_word_edits": 154,
+          "selected_alpha": 0.6680397571640465,
+          "tune_trials": 349,
+          "tune_wer": 0.058771148708815675,
+          "tune_word_edits": 132
+        }
+      },
+      "rescored_oof": {
+        "oov_seen_diphones": {
+          "deletions": 0,
+          "insertions": 0,
+          "ref_word_error_rate": 0.35451505016722407,
+          "substitutions": 106,
+          "wer": 0.35451505016722407,
+          "word_edits": 106,
+          "words": 299
+        },
+        "oov_unseen_diphones": {
+          "deletions": 0,
+          "insertions": 0,
+          "ref_word_error_rate": 0.6666666666666666,
+          "substitutions": 8,
+          "wer": 0.6666666666666666,
+          "word_edits": 8,
+          "words": 12
+        },
+        "overall": {
+          "deletions": 6,
+          "insertions": 5,
+          "ref_word_error_rate": 0.06032085561497326,
+          "substitutions": 276,
+          "wer": 0.061390374331550805,
+          "word_edits": 287,
+          "words": 4675
+        },
+        "rare": {
+          "deletions": 0,
+          "insertions": 0,
+          "ref_word_error_rate": 0.16526610644257703,
+          "substitutions": 59,
+          "wer": 0.16526610644257703,
+          "word_edits": 59,
+          "words": 357
+        },
+        "seen": {
+          "deletions": 6,
+          "insertions": 5,
+          "ref_word_error_rate": 0.02720239580733716,
+          "substitutions": 103,
+          "wer": 0.028450212128774643,
+          "word_edits": 114,
+          "words": 4007
+        },
+        "unseen": {
+          "deletions": 0,
+          "insertions": 0,
+          "ref_word_error_rate": 0.3665594855305466,
+          "substitutions": 114,
+          "wer": 0.3665594855305466,
+          "word_edits": 114,
+          "words": 311
+        }
+      },
+      "rotation_mode": "identity",
+      "split": "val"
+    }
+  },
+  "seed": 42,
+  "split": "val"
+}
