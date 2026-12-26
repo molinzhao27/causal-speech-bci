@@ -103,9 +103,12 @@ in the low half. Qwen W8 uses one half scale per 32 coefficients. W4/W6
 store unsigned fields in a little-endian bit stream with one half2
 (scale, offset) per 32 values. Decode to FP32, round the product or affine
 FMA to half, then accumulate in FP32. Raw FP32 matrices have unpadded
-columns. Limit storage slabs to the minimum of 128 MiB, the allocation
+columns. Limit weight slabs to the minimum of 128 MiB, the allocation
 limit and the storage descriptor range. Convert legacy Qwen swizzled
-strips to the same linear planes on upload.
+strips to the same linear planes on upload. File lengths, tensor offsets
+and positional reads are 64-bit, including 9B packs over 4 GiB. Shader
+indices are local to a validated shard. Page both `vocab` and the
+separate `lm_head` when present. Use `vocab` for embedding in either case.
 
 ## gemv_gemm
 
@@ -169,7 +172,7 @@ width, H heads, L head width. Use BITS 16 unless overridden.
 | both 1 | `[C,T]` | `(C,ceil(T/4))` | Permuted 128-channel day affine with bias at 2. BITS 16 or 32. |
 | both 2 | `[C,T,dilation,mode]` | `(ceil(C/32),live ? 1 : T)` | Three tap-major windows. Mode 0 direct, 1 even samples, 2 concatenate skip and input, 3 concatenate skip and repeated input. Live history is `2*dilation*C` floats. |
 | frontend 3 | `[C,gelu,xOff,yOff]` | `T` | Frame/LayerNorm, scale then bias, epsilon 1e-5. |
-| frontend 4 | `[T*D,singleGelu,save,saveOff,positionOff]` | `E(T*D)` | Save the post-GELU features when requested. Add half-rounded positions from 2. |
+| frontend 4 | `[T*D,singleGelu,saveElements,saveOff,positionOff,yOff]` | `E(T*D)` | Save the first saveElements post-GELU values at saveOff before adding half-rounded position and mode from 2. Write the positioned entry at yOff. |
 | frontend 5 | `[classes,blankID,yOff,statusOff]` | `T` | FP32 nonblank to 3. Put half blank probability in bits 0–15 and blank winner in bit 16 at 7. Ties favor lower ID. |
 | frontend 6 | `[D,0,deltaOff,yOff,residualOff]` | `T` | Add the biased FP32 delta at 0 to the FP32 residual at 4 in place and write LayerNorm at 3. Scale and bias at 1 match OP 3. |
 | revision 3, 4 | `[validElements,sinkElements,singleGelu,totalElements,savedOff]` | `E(totalElements)` | Fresh (3) or saved (4) entry. Add FP32 prefix, position and mode from 2. Zero the padded suffix. |
@@ -192,6 +195,34 @@ update. Each group cooperatively loads 256 vec4 keys and 256 vec4 values.
 Each adjacent team of eight lanes owns one query. Teams use XOR 1, 2, 4
 or shared reductions on portable and narrower devices. Mask before taking
 the maximum. An invisible partition has zero mass and an all-zero numerator.
+
+### Deferred gate arrivals
+
+Preserve the causal preprocessing history, U-Net and CTC for every
+arrival. With the adapter tap, append positioned entries at
+`yOff=pending*D` and defer the full encoder and decoder cross projections.
+With the encoder tap, run the causal encoder and append hidden rows
+instead. Both use a 144-row FP32 device buffer. The optional Pass-2
+frontend save is independent of this buffer and survives a wake.
+
+At reset, a single gate-only call can rebuild 1–144 bins of preroll in
+one submission. Later calls accept 1–16 bins. Pad the U-Net to a whole
+quantum with invalid frames. For live OP 2 above 16 rows, read taps
+directly from the channel halo or input and refresh the halo after all
+its windows have been written. Keep decimated per-quantum levels below
+16 rows on the portable projection kernel when batching. Return all
+unpadded CTC rows and winners in chronological order. Reserve to the
+same quantum boundary as a sequence of individual arrivals.
+
+Call `finish_gate_encode` before a full arrival, probe or search. Submit
+one batch for the pending projections. Combine complete 16-row quanta
+in tiled projections and process a partial final quantum separately
+within that submission to retain the original kernel and rounding order.
+Expose only the final arrival's hidden rows to probes. A repeated finish
+with no pending rows costs zero submissions. If another gate packet
+arrives after all 144 rows are filled, drain the block in that packet's
+submission before reusing the storage. This preserves earlier causal
+history on arbitrarily long streams. A failed wait requires reset.
 
 ## fettuccine_unet
 
@@ -253,12 +284,34 @@ firstQuery by 16, synchronizing OP 3 and 4 before reusing the scratch.
 Scratch is `[parts,H,16,68]` floats with peak and mass at 0–1, two spare
 words and the unnormalized 64 values at 4–67.
 
+For a batched causal encoder layer, append and attend **one quantum at
+a time**, with its own visible end, reserved end and partition count.
+At row r, append with `inputOff=(3*r+1)*D` and `inputPitch=3*D`.
+Attend with `inputOff=3*r*D` and `outputOff=r*D` for both generic and
+tiled heads. A later quantum cannot overwrite still-visible keys.
+Split cross-cache appends at the unpinned ring capacity so two invocations
+never write the same physical row.
+
 ## Qwen3.5 graph and incremental state
+
+| Base model | Layers | Hidden | FF | Delta Q/K heads | Delta V heads | GQA Q/KV | Output weights |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| tiny validation | 2 | 64 | 128 | 16 | 16 | 8/2 | vocab |
+| 0.8B | 24 | 1024 | 3584 | 16 | 16 | 8/2 | vocab |
+| 2B | 24 | 2048 | 6144 | 16 | 16 | 8/2 | vocab |
+| 4B | 32 | 2560 | 9216 | 16 | 32 | 16/4 | vocab |
+| 9B | 32 | 4096 | 12288 | 16 | 32 | 16/4 | lm_head |
+
+The base models use 248,320 vocabulary rows and repeat three DeltaNet
+layers followed by one full-attention layer. The tiny pack uses 320 rows
+and one of each layer. Check every packed extent and any explicit head
+counts or tying flags before upload. Match the manifest to one row of
+the table. Delta heads have 128 channels and GQA heads have 256.
 
 A trie node is `uvec4(token,parent,absolutePosition,0)`. Parent is a
 tail-local node index or NONE at the cached boundary. Assign parents
 before children. N is the number of prediction nodes (≤4096), R the
-number of gathered rows, D hidden width (≤2048), P the prefix length,
+number of gathered rows, D hidden width (≤4096), P the prefix length,
 A the number of nodes being committed and F the number of full-attention
 layers. Prediction positions are 0–255. A final scored token can be at
 index 256. The first A nodes must be a single common chain. Ordinary
@@ -291,6 +344,22 @@ K is divisible by 32, M by 4 and vocabulary shards by 32.
 | 6 | `[D,N]` | `D/32` | Copy the saved boundary residual at 1 to row N of 2. |
 | 7 | `[D,A-1,S,N]` | `D/32` | Fold row A−1 of 1 and partials at 4 into the new saved residual at 2. |
 
+For OP 5 use FUSION 0 through D=2048 and FUSION 1 above it. The first
+pass folds and accumulates all columns in the same lane order. Store up
+to 2,048 values in existing tile scratch. After the reduction and barrier,
+each owning lane rereads only its overflow pairs, folds in the same order
+and writes the residual and normalized halves. Gather indices are unique.
+No extra workgroup allocation is needed at D=4096.
+
+A 4096-node wide mixed projection would use 192 MiB. If the adapter's
+storage-buffer range is smaller, recursively split at a gathered-row
+boundary. Retain all ancestors of the selected rows and remap their
+parent links in order. Each predicting row keeps all of its target edges.
+Evaluate the later rows first with A=0, then the first rows with the
+requested advance. This retains one copy of the mutable prefix and lets
+every batch read it before any append. Concatenate scores in the original
+row order before indexing candidate paths.
+
 For OP 1–3, use **FUSION 0** for N>8. Grid
 `(ceil(M/64),ceil(U/32),S)`. `common_tile` stages 64×32 weights and 32×32
 activations with a one-float bank pad. A 128-thread group computes a 64×32
@@ -319,56 +388,85 @@ dispatches, both with N=64.
 
 ### qwen35_attention
 
-BITS 16, FUSION 0 throughout. Bind 0 FP32 mixed projection, 1 trie nodes,
+Use BITS 16. FUSION 0 specializes the original tiny/0.8B/2B strides.
+FUSION 1 reads the wide geometry from the same pushes. Bind 0 FP32
+mixed projection, 1 trie nodes,
 2 FP32 coefficients or persistent state, 3 packed half activations,
 4 FP32 auxiliary weights or RoPE, 5 FP32 gates, 6 FP32 factors,
 7 FP32 factor parameters and optional convolution history. Use separate
 zero-based layer ordinals L for DeltaNet layers and G for GQA layers.
 For OP 1, 5 and 6, X is the number of DeltaNet layers in the default
-position-major factor cache. Use X=0 for a stateless call or the compact
+position-major factor cache. Use X=0 for a stateless call or the dense
 layout described below. Keep X constant during a turn.
+
+Let V denote DeltaNet value heads, K DeltaNet key heads, Q GQA query
+heads and H GQA KV heads. In **floats**, the convolution width is
+`C=(2*K+V)*128` (6144 or 8192), the attention output width
+`O=128*V=256*Q`, the Delta mixed width `M=C+O` (8192 or 12288) and
+the GQA mixed width `W=512*(Q+H)` (5120 or 10240). The table gives
+the leading push words. Complete each push as follows.
+
+- For Delta OP 0, 1, 4, 5, 6 and 7, pad the first four words with
+  zero and put `[V,K,C/4,M/4,O/4,4096*V]` at words 4–9.
+- For GQA OP 2, 3, 8 and 9, put `[Q,H,64,W/4,O/4]` at words 3–7.
+  The 64 is the 256-channel head width in vec4s.
 
 | OP | Push | Grid | Binding details and operation |
 | --- | --- | --- | --- |
-| 0, 4 | `[D,L,P]` | `(16,N)` | DeltaPrep. Convolution filters at 2, packed normalized input at 3, A/B at 4, gates at 5. Write Q/K/V at 6 and decay/update at 7. OP 4 continues short ancestor chains with the newest cached taps. |
-| 1, 5 | `[L,P,X]` | `(16,N)` | Reverse rank-one update over tail ancestors. OP 5 continues from the cached root at 2 using prior factors, or the dense matrix when X=0 and P≥64. Apply gated RMSNorm and write packed output at 3. |
-| 2 | empty | `(10,N)` | Normalize and rotate 8 Q and 2 K heads in place at 0. Q/K scales at 2 and FP32 `[256,64]` cosine/sine table at 4. Rotate the first 64 of 256 dimensions at the absolute position, base 1e7. |
-| 3, 8 | `[G,P,F]` | `(8,N)` | GQA over ancestors, newest first. OP 8 continues the same online softmax over positions P−1 through 0 from 2. Apply sigmoid gates. Output packed halves at 3. |
-| 6 | `[L,P,A,X]` | `(16,2)` | DeltaAdvance. Append A factors at 2. When X=0 and P+A≥64, each 128-thread group updates 64 value columns of one head in forward token order. Read current factors at 6/7 and previous compact factors at 4 only on transition. |
-| 7 | `[L,P,A]` | `48` | ConvAdvance. Keep the last three rows of the unfiltered Q/K/V from 0 at the end of 7, oldest first, zero left padding. |
-| 9 | `[G,P,F]` | `(8,A)` | GQAAdvance. Append K and V from rotated projection 0 to positions P…P+A−1 at 2. |
+| 0, 4 | `[D,L,P]` | `(V,N)` | DeltaPrep. Convolution filters at 2, packed normalized input at 3, A/B at 4, gates at 5. Write Q/K/V at 6 and decay/update at 7. OP 4 continues short ancestor chains with the newest cached taps. |
+| 1, 5 | `[L,P,X]` | `(V,N)` | Reverse rank-one update over tail ancestors. OP 5 continues from the cached root at 2 using prior factors, or the dense matrix when X=0 and P≥64. Apply gated RMSNorm and write packed output at 3. Use L=0 for the single-layer compact workspace. |
+| 2 | `[G,P,F]` | `(Q+H,N)` | Normalize and rotate Q and K heads in place at 0. Q/K scales at 2 and FP32 `[256,64]` cosine/sine table at 4. Rotate the first 64 of 256 dimensions at the absolute position, base 1e7. |
+| 3, 8 | `[G,P,F]` | `(Q,N)` | GQA over ancestors, newest first. OP 8 continues the same online softmax over positions P−1 through 0 from 2. Apply sigmoid gates. Output packed halves at 3. |
+| 6 | `[L,P,A,X]` | `(V,2)` | DeltaAdvance. Append A factors at 2. When X=0 and P+A≥64, each 128-thread group updates 64 value columns of one head in forward token order. Read current factors at 6/7 and previous compact factors at 4 only on transition. |
+| 7 | `[L,P,A]` | `C/128` | ConvAdvance. Keep the last three rows of the unfiltered Q/K/V from 0 at the end of 7, oldest first, zero left padding. |
+| 9 | `[G,P,F]` | `(4*H,A)` | GQAAdvance. Append K and V from rotated projection 0 to positions P…P+A−1 at 2. |
 
-- Delta mixed rows have 8192 floats (Q, K, V, gate). Factors are
-  `[N,16,3,128]` floats. Parameters are `[N,16,2]` floats. For sessions
-  reserve the first `4096*16*2` floats of 7 for these parameters, followed
-  by `[deltaLayers,3,6144]` floats of persistent history. Each rank-one
+- Delta mixed rows store Q, K, V and gate in order. Value head h uses
+  Q/K head `floor(h/(V/K))` after filtering. A/B has 2V rows, and the
+  gate vector has 2V coefficients followed by 128 RMS scales. Expanded
+  factors are `[N,V,3,128]` floats. Parameters are `[N,V,2]` floats.
+  For sessions reserve the first `4096*V*2` floats of 7 for these
+  parameters, followed by `[deltaLayers,3,C]` floats of history. Each rank-one
   update record is 65 FP32 vec4s in order, 32 K, 32 V and one
   (decay, beta, 0, 0).
-- **Default, X=deltaLayers.** State at 2 has shape `[capacity,X,16,65]`
+- **Default, X=deltaLayers.** State at 2 has shape `[capacity,X,V,65]`
   in vec4s. Grow on demand to the next capacity in 16, 32, 64, 128, 192,
-  256 and copy the first `P*X*16*65*16` bytes to the new buffer.
+  256 and copy the first `P*X*V*65*16` bytes to the new buffer.
   The record index for zero-based position i and head h is
-  `(i*X+L)*16+h`. Iterate from P−1 to 0 after processing the tail to
+  `(i*X+L)*V+h`. Iterate from P−1 to 0 after processing the tail to
   preserve the stateless FMA order. OP 6 appends at positions P…P+A−1.
   Leave binding 4 unused for OP 5 and OP 6.
-- **Compact, X=0.** Set `BCI_VK_QWEN_COMPACT_STATE=1` at Cargo build time.
-  This layout is also selected automatically when
-  the maximum descriptor range cannot fit the largest factor slab.
-  State at 2 is `[deltaLayers,16,4096]` vec4s. For P≤63 the first
+- **Exact compact, X=1.** Set `BCI_VULKAN_QWEN_COMPACT_CACHE=1` before
+  creating a session. This layout also applies when the largest
+  chronological factor buffer exceeds the descriptor range. Save
+  `[deltaLayers,256,D]` packed FP16 inputs immediately after the pre-norm.
+  For P>0, stage this layer's P inputs in the unused attention output
+  buffer. Rerun its input projection and OP 0 on a linear prefix chain.
+  OP 6 with `[0,0,P,1]` rebuilds one layer of chronological factors.
+  Run the ordinary tail OP 4 with the actual convolution layer index,
+  then OP 5 with `[0,P,1]`. Only the original normalized inputs, OP 7
+  convolution history, GQA KV and boundary residual persist across calls.
+  This trades additional projections for bit-exact scores. For 4B/9B the
+  input cache is 30/48 MiB plus one 8.125 MiB factor buffer, compared
+  with 195 MiB of chronological factors at 256 positions. Reserve mixed,
+  factor and attention scratch for the larger of P and N.
+- **Legacy dense, X=0.** Set `BCI_VK_QWEN_COMPACT_STATE=1` at Cargo build
+  time. The explicit runtime exact compact switch takes precedence.
+  State at 2 is `[deltaLayers,V,4096]` vec4s. For P≤63 the first
   `65*P` vec4s in each head hold the same chronological records.
   For P≥64 the same bytes hold a 128×128 FP32 matrix in key-major,
   value-minor order. This changes floating-point association.
   **When 0<P≤63 and P+A≥64**, after OP 5 and before OP 6, copy exactly
-  1 MiB of binding 2 from byte offset `L*1048576` into a temporary
+  one layer (`B=V*65536` bytes) of binding 2 from offset `L*B` into a temporary
   buffer at offset zero. Bind that separate buffer at 4 for OP 6.
   It lets both workgroups read the old factors while overwriting binding
   2. Reuse it across layers after synchronization. When P=0 and A≥64,
   OP 6 starts directly from a zero matrix.
-- GQA mixed rows have 5120 floats, eight interleaved (query, gate) pairs
-  followed by two K and two V heads. Persistent KV is FP32
-  `[capacity,F,2,2,256]` in position, layer, K/V, head, column order.
+- GQA mixed rows have Q interleaved (query, gate) pairs followed by
+  H K and H V heads. Four adjacent queries share one KV head. Persistent
+  KV is FP32 `[capacity,F,2,H,256]` in position, layer, K/V, head, column order.
   Start at 64 positions and grow to the next multiple of 64 up to 256.
-  Copy the first `P*F*1024` floats before replacing the buffer.
+  Copy the first `P*F*H*512` floats before replacing the buffer.
 - At P=0 choose OP 0/1 or 2/3. At P>0 choose OP 4/5 or 2/8. For A>0
   advance *after* the tail reads the previous state and before recycling
   that layer's scratch. Process layers sequentially and split submissions
@@ -381,8 +479,21 @@ layout described below. Keep X constant during a turn.
   including a shared terminal, and never advance through the final scored
   token. A format change, divergence or invalidated state rebuilds the
   prefix. Invalidate before mutating state and publish only after all waits
-  and score checks succeed. Memoize ordered texts, format and suffix only
-  when no further advance is needed. A hit performs no GPU submission.
+  and score checks succeed. Memoize ordered texts, format, suffix and
+  question mode. A hit with no further advance performs no GPU submission.
+- Conversation prefill accepts up to two prior turns, each at most 4,096
+  bytes. Use one BOS, the formatted nonblank prior turns without BOS, then
+  the current prompt without BOS. Insert a newline after each prior turn
+  except for SentPeriod, which already begins with one. Keep the newest
+  128 history tokens and trim the oldest further if required to fit the
+  longest active path in 257 tokens. Score only the current body and
+  suffix. A changed history length invalidates the prefix and memo.
+  Within-turn edits preserve history. Reset clears it.
+- With question scoring and suffixes enabled, branch at the final body
+  node to `.` and `?` for SentPeriod or `."` and `?"` for SpokenPrompt.
+  Tokenize each suffix separately. A one-token alternative adds a target
+  edge without a transformer row. Return the higher path sum and its
+  token scores, keeping the period on ties. RawLower is unchanged.
 
 ## Search and teacher scoring
 
@@ -392,10 +503,10 @@ to negative infinity, prefix [26] to the actual prompt length and other
 words to zero. Status [0] is running (0), stopped (1) or failed (2).
 Word [2] counts consumed steps, [3–4] select the completed length and
 bank, [5] is the best terminal length, [7] counts accepted draft tokens
-and [8–23] hold next IDs. With live Beam-3 capture, [12] is the terminal
-count, [13–15] lengths and [19–21] ranks. These never overlap active IDs
-for beam 3. Store FP32 `pow(i+1,0.2)` penalties at `32+i` for each cache
-position. Sixteen live scores follow them. Set `gridBase=32+cache+16`.
+and [8–23] hold next IDs. Word [24] holds the live terminal count.
+Store FP32 `pow(i+1,0.2)` penalties at `32+i` for each cache position.
+Set `gridBase=32+cache+32`. The last 32 words before gridBase hold eight
+terminal lengths, eight terminal ranks and sixteen live scores in order.
 Store up to 64 indirect `(x,y,z)` triples there and the used count at [28].
 Use the first prompt directly, then indirect dispatch. Zero all used
 triples on halt. Cap slices at four steps and read the actual step counter
@@ -414,7 +525,9 @@ tokens after the prompt in a single greedy prefill. Read predictions in
 order through the first mismatch or terminal and resume from the accepted
 path. Keep Warp projection order independent of proposal count. Wider
 beams ignore proposals because a slot-zero match cannot determine the
-other paths, terminal ranking or captured Beam-3 candidates.
+other paths, terminal ranking or captured candidates. Capture can be
+enabled for a second search on the same encoded arrival and disabled
+again for the next greedy search. Every search starts with a fresh count.
 
 ### sirloin_classifier
 
@@ -436,14 +549,14 @@ For OP 3 and 4 rebind 0 proposed tokens, 4 path pairs, 5 row candidates,
 | 0 | `(ceil(shardRows/128),ceil(count/4))` | Fused vocabulary reduction per shard. Use weight BITS and FUSION 3 for live or 0 for offline. |
 | 1 | `(tiles,count)` | Reduce supplied logits directly. |
 | 2 | `count` | Merge tiles. Preserve suppressed logits in the denominator. Forced output is in row `targetBase+b`, word 0. |
-| 3 | `1` | Advance live beams. Optional Beam-3 capture, no verified proposal. |
+| 3 | `1` | Advance live beams. Optional Beam-3, Beam-5 or Beam-8 capture, no verified proposal. |
 | 4 | `1` | Advance a verified greedy draft, 1–16 verified rows. |
 
 Use BITS 16 and FUSION 0 unless specified. Paths are
-`[2*beam+terminalSlots,cache,2]` (token, FP32 log probability). Use three
-terminal slots for a capture-capable live beam of 3 and one otherwise.
+`[2*beam+terminalSlots,cache,2]` (token, FP32 log probability). Use
+`beam` terminal slots for live widths 3, 5 and 8 and one otherwise.
 On capture, insert completed hypotheses by descending length-penalized
-rank, retain earlier ties, and continue until the third terminal beats
+rank, retain earlier ties, and continue until the last retained terminal bounds
 the best possible live score or the budget is reached. The independent
 winner may end at budget. Each captured acoustic sum includes the final
 WAIT/EOS log probability and excludes the committed words.
@@ -472,6 +585,14 @@ Tree nodes are u32 token/position pairs.
 | 4 | `(heads,treeCount)` | 0 FP32 QKV, 1 nodes, 2 ancestors with row stride, 5 attention output. |
 | 5 | `(ceil(shardRows/32),ceil(sliceRows/4))` | 0 vocabulary (weight BITS), 1 mask, 2 LSE pairs, 4 FP32 input, 5 selected logits, 6 targets. Project up to 16 rows per submission and visit every shard. |
 | 6 | `treeEdges` | 2 LSE pairs, 5 selected logits in place, 6 edge parents. Normalize after all projections. |
+
+The causal source, same-weights bidirectional Pass-2 source and ILME
+background have separate KV stores. A revision search can rebuild its
+source from raw spikes or reuse the saved frontend when the day and
+visible extent agree. Run Beam-8 or Beam-16 on the revision source.
+Use the same teacher graph for each source and preserve the supplied
+path order, splitting unions into batches of at most 16 paths. A new
+arrival or a reset invalidates the previous revision source.
 
 ## coopmat
 
@@ -539,3 +660,17 @@ containing `pack/` and `trial_0.f32`. Use a pack with at least two
 generated tokens. The test alternates order, discards two warmup pairs
 and prints 51-pair medians for wall and GPU time. The active-arrival
 measurements time the second 16-bin chunk after one untimed quantum.
+
+For idle and wake timing, run `paired_gate_idle_and_batched_wake` with
+`BCI_VULKAN_GATE_BENCH_PACKS` containing validation Small fixture paths
+separated by the platform path separator. Each fixture supplies `pack/`
+and `fp16/trial_0.f32`. The test alternates normal and deferred streams,
+checks identical packed caches, CTC, hidden rows, logits and Beam-3
+output, and times a fresh 144-bin preroll separately. It discards two
+warmup rounds before collecting 99 paired arrivals per tap.
+
+The release test `packed_qwen_geometry_and_fresh_prefix_scores` accepts
+additional packed model directories in `BCI_VULKAN_GEOMETRY_PACKS`.
+The in-tree wide geometry tests exercise nonuniform weights, untied
+classification, the adjacent repeated Delta keys, all four GQA KV heads
+and all three incremental layouts across the 64-token transition.

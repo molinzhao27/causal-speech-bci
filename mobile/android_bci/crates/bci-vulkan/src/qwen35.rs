@@ -14,11 +14,15 @@ use std::{
 
 mod graph;
 mod incremental;
-use graph::{PrefixCache, Workspace};
+use graph::{CacheLayout, PrefixCache, Workspace};
 
 const MAX_NODES: u32 = 4096;
 const MAX_PREFIX: u32 = 256;
 const NONE: u32 = u32::MAX;
+
+fn attention_kernel(m: &Qwen35Manifest, op: u32) -> Kernel {
+    k("qwen35_attention", op).fusion(u32::from(m.linear_num_value_heads() != 16))
+}
 
 #[derive(Default)]
 struct Trie {
@@ -118,6 +122,49 @@ impl Trie {
             *edge = permutation[*edge];
         }
         Ok(trie)
+    }
+
+    /// Retain whole prediction rows and exactly the ancestors needed to
+    /// evaluate them. A cached boundary is the sentinel just past nodes.
+    /// Keep the advancing chain in its original order in the first batch.
+    fn subset(&self, rows: std::ops::Range<usize>, advance: u32) -> Self {
+        let n = self.nodes.len();
+        let mut keep = vec![false; n + 1];
+        keep[..advance as usize].fill(true);
+        for &i in &self.gather[rows.clone()] {
+            keep[i as usize] = true;
+        }
+        for (i, &[_, parent, ..]) in self.nodes.iter().enumerate().rev() {
+            if keep[i] && parent != NONE {
+                keep[parent as usize] = true;
+            }
+        }
+        let mut index = vec![NONE; n + 1];
+        let mut nodes = Vec::new();
+        for (i, mut node) in self.nodes.iter().copied().enumerate() {
+            if keep[i] {
+                if node[1] != NONE {
+                    node[1] = index[node[1] as usize];
+                }
+                index[i] = nodes.len() as u32;
+                nodes.push(node);
+            }
+        }
+        index[n] = nodes.len() as u32;
+        let edges = &self.starts[rows.start..=rows.end];
+        let base = edges[0];
+        Self {
+            nodes,
+            gather: self.gather[rows.clone()]
+                .iter()
+                .map(|&i| index[i as usize])
+                .collect(),
+            starts: edges.iter().map(|&i| i - base).collect(),
+            tokens: self.tokens[base as usize..self.starts[rows.end] as usize].to_vec(),
+            // The caller indexes the reassembled target scores with the
+            // original paths. No path can change the order of these edges.
+            paths: Vec::new(),
+        }
     }
 }
 
@@ -300,7 +347,7 @@ impl Activations {
         head: Option<&Head>,
     ) -> Result<()> {
         if self.hidden == 0
-            || self.hidden > 2048
+            || self.hidden > 4096
             || self.hidden % 32 != 0
             || head.is_some_and(|h| h.rows == 0 || h.rows > self.count + 1)
             || (splits != 0 && (factors.is_none() || !matches!(splits, 1 | 8)))
@@ -308,7 +355,7 @@ impl Activations {
             return Err(invalid("Invalid Qwen RMSNorm shape"));
         }
         b.dispatch(
-            k("qwen35_projection", 5),
+            k("qwen35_projection", 5).fusion(u32::from(self.hidden > 2048)),
             bind![scale, &self.x, &self.norm, head.map(|h| &h.gather), factors],
             &[self.hidden, u32::from(head.is_some()), splits, self.count],
             [head.map_or(self.count, |h| h.rows), 1, 1],
@@ -380,14 +427,31 @@ impl VulkanQwen35Backend {
         let files = Files(src);
         let mut ctx = VkContext::new(cfg, "qwen35")?;
         let (m, tokenizer, weights) = pack::qwen(&mut ctx, &files)?;
+        Self::from_parts(ctx, m, tokenizer, weights)
+    }
+
+    fn from_parts(
+        mut ctx: VkContext,
+        m: Qwen35Manifest,
+        tokenizer: QwenTokenizer,
+        weights: Weights,
+    ) -> Result<Self> {
         let rope = ctx.gpu.upload(&rope())?;
-        let vocab_bits = weights["vocab"].spec.bits;
-        ctx.prewarm(k("qwen35_projection", 0).bits(vocab_bits))?;
+        let output = if m.has_separate_lm_head() {
+            "lm_head"
+        } else {
+            "vocab"
+        };
+        ctx.prewarm(k("qwen35_projection", 0).bits(weights["vocab"].spec.bits))?;
         for op in 4..=7 {
-            ctx.prewarm(k("qwen35_projection", op))?;
+            ctx.prewarm(k("qwen35_projection", op).fusion(u32::from(op == 5 && m.hidden > 2048)))?;
         }
         for fusion in 0..=1 {
-            ctx.prewarm(k("qwen35_projection", 3).bits(vocab_bits).fusion(fusion))?;
+            ctx.prewarm(
+                k("qwen35_projection", 3)
+                    .bits(weights[output].spec.bits)
+                    .fusion(fusion),
+            )?;
             for i in 0..m.num_layers {
                 for (part, op) in [("in", 1), ("out", 1), ("down", 1), ("ff", 2)] {
                     let bits = weights[&format!("{i}.{part}")].spec.bits;
@@ -396,7 +460,7 @@ impl VulkanQwen35Backend {
             }
         }
         for op in 0..=9 {
-            ctx.prewarm(k("qwen35_attention", op))?;
+            ctx.prewarm(attention_kernel(&m, op))?;
         }
         ctx.save_cache();
         Ok(Self {

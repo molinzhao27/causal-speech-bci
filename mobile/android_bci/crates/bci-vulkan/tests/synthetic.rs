@@ -235,6 +235,40 @@ fn qwen_mixed_bit_layouts_with_shared_and_flat_paths() -> Result<()> {
 }
 
 #[test]
+fn incompatible_qwen_head_counts_and_projection_shapes_fail_before_upload() -> Result<()> {
+    enable_validation();
+    let pack = qwen::build(2);
+    let path = pack.0.join("qwen35_manifest.json");
+    let original: serde_json::Value = serde_json::from_slice(&fs::read(&path)?).unwrap();
+    for (pointer, value) in [
+        ("/linearNumKeyHeads", serde_json::json!(32)),
+        ("/linearNumValueHeads", serde_json::json!(32)),
+        ("/numAttentionHeads", serde_json::json!(16)),
+        ("/numKeyValueHeads", serde_json::json!(4)),
+        ("/headDim", serde_json::json!(128)),
+        ("/tieWordEmbeddings", serde_json::json!(false)),
+        ("/tensors/0.conv/cols", serde_json::json!(8192)),
+        ("/tensors/0.in/rows", serde_json::json!(12288)),
+        ("/tensors/1.out/cols", serde_json::json!(4096)),
+        ("/tensors/lm_head", original["tensors"]["vocab"].clone()),
+    ] {
+        let mut bad = original.clone();
+        let (parent, name) = pointer.rsplit_once('/').unwrap();
+        bad.pointer_mut(parent).unwrap()[name] = value;
+        fs::write(&path, bad.to_string())?;
+        assert!(
+            matches!(
+                open_qwen35(&pack.source(), &RuntimeConfig::default()),
+                Err(BciError::PackValidation(_))
+            ),
+            "{pointer}"
+        );
+    }
+    assert_eq!(validation_counts().0, 0);
+    Ok(())
+}
+
+#[test]
 fn borrowed_fds_are_positional_and_invalid_packs_fail_closed() -> Result<()> {
     enable_validation();
     let pack = support::speech(2);

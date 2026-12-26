@@ -991,3 +991,172 @@ fn report_preflight_preserves_previous_results_and_records_runtime_settings() {
         })
     );
 }
+
+#[test]
+fn pass2_union_pools_aliases_before_blending_and_only_forces_missing_texts() {
+    let tmp = TempDir::new();
+    for reuse_frontend in [false, true] {
+        let (mut engine, state) = session(
+            256,
+            RuntimeConfig {
+                reuse_frontend,
+                ..Default::default()
+            },
+        );
+        {
+            let mut s = state.lock().unwrap();
+            s.candidates = vec![path(0, -0.1, "A"), path(1, -2., "B"), path(2, -1.7, " B!")];
+            s.revision_candidates = vec![path(3, -2., "b"), path(4, -0.1, "c")];
+            s.live_scores = vec![-5.];
+            s.revision_scores = vec![-5.];
+        }
+        let mut lm = Lm::new();
+        lm.scores = vec![0.];
+        let mut root = corpus(vec![row(32)]);
+        root["flush_bins"] = json!(16);
+        let path = write(&tmp, &root);
+        for (weight, expected) in [(0., "a"), (0.5, "b"), (1., "c")] {
+            let options = ReplayOptions {
+                modes: "greedy,turn_rescore".into(),
+                turn_extras: TurnRescoreExtras {
+                    pass2_union_beam: 16,
+                    pass2_weight: weight,
+                    ..Default::default()
+                },
+                ..ReplayOptions::validation()
+            };
+            let report = replay::speech(&path, &options, &mut engine, Some(&mut lm)).unwrap();
+            let score = &report["trials"][0]["turn_rescore"];
+            assert_eq!(score["whisper_top1"], "a");
+            assert_eq!(score["winning_text"], expected);
+            assert_eq!(score["pass2_union_candidates"], 3);
+            assert_eq!(report["pass2_union_candidates"], 3);
+            assert!(score["pass2_ms"].is_number());
+            assert_eq!(lm.calls.last().unwrap().0, ["a", "b", "c"]);
+            let s = state.lock().unwrap();
+            assert_eq!(s.forced_live, [vec![4]]);
+            assert_eq!(s.forced_revision, [vec![0]]);
+            assert_eq!(s.paths, [vec![0], vec![2], vec![4]]);
+            let input = if reuse_frontend { vec![] } else { vec![0.; 32] };
+            assert_eq!(s.pass2_search.last(), Some(&(input, 32, 3, 16)));
+        }
+    }
+}
+
+#[test]
+fn cued_history_is_day_scoped_and_user_spelling_only_changes_lm_inputs() {
+    let tmp = TempDir::new();
+    let (mut engine, state) = session(128, RuntimeConfig::default());
+    state.lock().unwrap().candidates = vec![
+        path(0, -0.1, "dr patel wants tylenol 250"),
+        path(1, -1., "dr patel wants tylenol 500"),
+    ];
+    let mut lm = Lm::new();
+    let trace = lm.enable_cache();
+    let rows = [3, 3, 3, 8]
+        .iter()
+        .enumerate()
+        .map(|(id, day)| {
+            let mut entry = row(16);
+            entry["id"] = json!(id);
+            entry["day"] = json!(day);
+            entry["reference"] = json!("never feed the reference to the lm");
+            entry
+        })
+        .collect();
+    let options = ReplayOptions {
+        modes: "greedy,turn_rescore".into(),
+        turn_extras: TurnRescoreExtras {
+            truecase_and_question: true,
+            cross_turn_context_turns: 2,
+            user_lexicon: vec!["Dr. Patel".into(), "Tylenol".into()],
+            ..Default::default()
+        },
+        preserve_digits: true,
+        allow_unseen_days: true,
+        ..ReplayOptions::validation()
+    };
+    let report = replay::speech(
+        &write(&tmp, &corpus(rows)),
+        &options,
+        &mut engine,
+        Some(&mut lm),
+    )
+    .unwrap();
+    assert!(lm.calls.is_empty());
+    let t = trace.lock().unwrap();
+    assert_eq!(
+        t.texts,
+        ["Dr. Patel wants Tylenol 250", "Dr. Patel wants Tylenol 500"]
+    );
+    assert_eq!(
+        t.prior[2].0,
+        ["Dr. Patel wants Tylenol 500", "Dr. Patel wants Tylenol 500"]
+    );
+    for (i, n) in [0, 1, 2, 0].into_iter().enumerate() {
+        let score = &report["trials"][i]["turn_rescore"];
+        assert_eq!(score["winning_text"], "dr patel wants tylenol 500");
+        assert_eq!(score["question_scoring"], true);
+        assert_eq!(score["cross_turn_context_turns"], n);
+        assert_eq!(t.prior[i].0.len(), n);
+    }
+}
+
+#[test]
+fn union_accepts_revision_only_text_and_rejects_missing_or_invalid_teacher_scores() {
+    let tmp = TempDir::new();
+    let (mut engine, state) = session(128, RuntimeConfig::default());
+    {
+        let mut s = state.lock().unwrap();
+        // An acoustic path consisting of punctuation vanishes in WER space.
+        s.candidates = vec![path(0, -0.1, "...")];
+        s.revision_candidates = vec![path(1, -0.2, "Yes!")];
+    }
+    let mut lm = Lm::new();
+    lm.scores = vec![0.];
+    let input = write(&tmp, &corpus(vec![row(32)]));
+    let options = ReplayOptions {
+        modes: "greedy,turn_rescore".into(),
+        turn_extras: TurnRescoreExtras {
+            pass2_union_beam: 8,
+            ..Default::default()
+        },
+        ..ReplayOptions::validation()
+    };
+    for invalid in [vec![], vec![f64::NAN], vec![0., -3.]] {
+        state.lock().unwrap().live_scores = invalid;
+        let error = replay::speech(&input, &options, &mut engine, Some(&mut lm)).unwrap_err();
+        assert!(error.to_string().contains("teacher scores"));
+        assert!(lm.calls.is_empty());
+    }
+    state.lock().unwrap().live_scores = vec![-1.];
+    let report = replay::speech(&input, &options, &mut engine, Some(&mut lm)).unwrap();
+    let score = &report["trials"][0]["turn_rescore"];
+    assert_eq!(score["whisper_top1"], "");
+    assert_eq!(score["winning_text"], "yes");
+    assert_eq!(score["pass2_union_candidates"], 1);
+    assert_eq!(state.lock().unwrap().forced_live, [vec![1]]);
+}
+
+#[test]
+fn overlength_revision_falls_back_to_causal_search_without_truncating_the_cue() {
+    let tmp = TempDir::new();
+    let (mut engine, state) = session(64, RuntimeConfig::default());
+    state.lock().unwrap().candidates = vec![path(0, -0.1, "yes")];
+    let mut lm = Lm::new();
+    let input = write(&tmp, &corpus(vec![row(80)]));
+    let options = ReplayOptions {
+        modes: "greedy,turn_rescore".into(),
+        turn_extras: TurnRescoreExtras {
+            pass2_union_beam: 8,
+            ..Default::default()
+        },
+        ..ReplayOptions::validation()
+    };
+    let report = replay::speech(&input, &options, &mut engine, Some(&mut lm)).unwrap();
+    let score = &report["trials"][0]["turn_rescore"];
+    assert_eq!(score["winning_text"], "yes");
+    assert_eq!(score["pass2_skipped"], true);
+    assert_eq!(report["pass2_union_candidates"], 0);
+    assert!(state.lock().unwrap().pass2_search.is_empty());
+}

@@ -120,12 +120,21 @@ internal fun SettingsSheet(
                     modifier = Modifier.semantics { contentDescription = "Enable turn-end language model rescoring" })
             }
             if (s.lmPacks.isEmpty()) {
-                Caption("Link a compatible Qwen3.5-0.8B or 2B Base pack in linear layout to enable turn-end scoring.")
+                Caption("Link a compatible Qwen3.5 Base pack in linear layout (0.8B, 2B, 4B or 9B) to score turns.")
             } else Picker("Language model", s.lmPacks, s.lm,
                 { it.title + " · " + it.sizeLabel + if (it.model.contains("0.8B")) " · Beam-8" else " · Beam-16" },
                 enabled) { vm.setLm(s.lmEnabled, it) }
             Caption("Qwen can revise a released turn. Revisions can introduce errors. Turning this off frees the extra buffers.")
-            if (s.lmEnabled) QwenControls(s.qwen, options.beam, enabled, vm::setQwen, vm::setLiveQwenMargin)
+            if (s.lm != null) {
+                FilledTonalButton(onClick = vm::applyLowFlickerPreset, enabled = enabled) {
+                    Text("Low-Flicker Qwen Preset")
+                }
+                Caption("Enables live Beam-3 with λ 0.30, hysteresis 2.00 and acoustic margin 1.5.")
+            }
+            if (s.lmEnabled) {
+                QwenControls(s.qwen, options.beam, enabled, vm::setQwen, vm::setLiveQwenMargin)
+                TurnOptions(s.qwen, s.lm?.id, s.speech?.pass2Available == true, enabled, vm::setQwen)
+            }
             if (s.catalog.linkedFolders.isNotEmpty()) {
                 SectionTitle("Linked folders")
                 s.catalog.linkedFolders.forEach { (id, label) ->
@@ -155,17 +164,37 @@ private fun QwenControls(
         change(qwen.copy(incremental = it))
     }
     Caption("Reuse committed words for turn-end scoring. With live scoring off, the cache warms just before release.")
-    QwenSwitch("Live Incremental Qwen (Beam-3)", qwen.live, enabled && beam == 3) {
-        change(qwen.copy(live = it))
+    SectionTitle("Live drafts")
+    val adaptive = qwen.escalationBeam > 0
+    val liveTitle = if (adaptive) "Live Incremental Qwen (adaptive)" else "Live Incremental Qwen (Beam-3)"
+    QwenSwitch(liveTitle, qwen.live, enabled && (beam == 3 || adaptive)) {
+        change(qwen.copy(live = it, escalationBeam = if (it) qwen.escalationBeam else 0))
     }
-    if (beam != 3) {
-        Caption("Select Beam-3 to enable live rescoring.")
+    Caption("Adaptive Beam Escalation")
+    Choices(listOf(0, 3, 5, 8), qwen.escalationBeam, enabled, { if (it == 0) "Off" else "Beam-$it" }) {
+        change(qwen.copy(escalationBeam = it, live = it > 0 || (qwen.live && beam == 3)))
+    }
+    if (adaptive) {
+        Caption("Run Greedy first. Use the selected beam if a draft token exceeds this log loss.")
+        Choices(listOf(.25, .5, 1.0, 1.5), qwen.escalationMargin, enabled, { "$it nats" }) {
+            change(qwen.copy(escalationMargin = it))
+        }
+    } else if (beam != 3) {
+        Caption("Select Beam-3 or enable adaptive search for live rescoring.")
     } else {
         Caption("Qwen can revise the draft during replay. Live and turn-end scoring can share the same cache.")
     }
     if (qwen.live) {
+        QwenSwitch("Delay terminal collection", qwen.delayTerminalCollection, enabled) {
+            change(qwen.copy(delayTerminalCollection = it))
+        }
+        Caption("Wait for the first nonempty acoustic draft before collecting alternatives.")
+        Caption("Language model weight · λ")
+        Choices(listOf(.30, .45, .60), qwen.lambda, enabled, { "%.2f".format(it) }) {
+            change(qwen.copy(lambda = it))
+        }
         Caption("Rewrite threshold · Higher values reduce flicker but may delay corrections.")
-        Choices(listOf(.15, .5, 1.0, 1.5), qwen.hysteresis, enabled,
+        Choices(listOf(.15, .5, 1.0, 1.5, 2.0), qwen.hysteresis, enabled,
             { if (it == .15) "0.15 · Default" else it.toString() }) {
             change(qwen.copy(hysteresis = it))
         }
@@ -177,6 +206,48 @@ private fun QwenControls(
         Choices(listOf(0.0, .5, 1.5, 3.0), qwen.marginThreshold, enabled,
             { if (it == 0.0) "Margin off" else "$it nats" }, select = setMargin)
         Caption("Skip live scoring when all texts agree or Whisper leads by at least this many log-probability units. Higher values skip fewer calls.")
+    }
+}
+
+@Composable
+private fun TurnOptions(
+    qwen: QwenSettings, modelId: String?, pass2: Boolean, enabled: Boolean, change: (QwenSettings) -> Unit,
+) {
+    SectionTitle("Language and turn endings")
+    QwenSwitch("Truecasing and question punctuation", qwen.truecaseAndQuestion, enabled) {
+        change(qwen.copy(truecaseAndQuestion = it))
+    }
+    Caption("Score names with their usual capitalization and try both a period and a question mark at release.")
+    if (qwen.truecaseAndQuestion) {
+        var draft by remember(modelId, qwen.userLexicon) { mutableStateOf(qwen.userLexicon.joinToString("\n")) }
+        val names = remember(draft) { draft.lineSequence().map(String::trim).filter(String::isNotEmpty).toList() }
+        val valid = remember(names) { QwenSettings.validLexicon(names) }
+        OutlinedTextField(draft, onValueChange = { draft = it }, label = { Text("User Proper-Noun Lexicon") },
+            placeholder = { Text("Dr. Patel\nSan Jose\nTylenol") }, modifier = Modifier.fillMaxWidth(),
+            minLines = 2, maxLines = 5, enabled = enabled, isError = !valid)
+        if (valid) Caption("One name or phrase per line. The longest matching phrase takes precedence.")
+        else Caption("Use up to 4,096 names with no control characters and at most 256 UTF-8 bytes each.", Warning)
+        TextButton(enabled = enabled && valid && names != qwen.userLexicon,
+            onClick = { change(qwen.copy(userLexicon = names)) }) { Text("Apply names") }
+    }
+    QwenSwitch("Keep digits in displayed text", qwen.preserveDigits, enabled) {
+        change(qwen.copy(preserveDigits = it))
+    }
+    Caption("Cross-Turn Context")
+    Choices(listOf(0, 1, 2), qwen.crossTurnContextTurns, enabled,
+        { when (it) { 0 -> "Off"; 1 -> "1 turn"; else -> "2 turns" } }) {
+        change(qwen.copy(crossTurnContextTurns = it))
+    }
+    Caption("Only finalized speech from this take is available to Qwen. Starting over clears the history.")
+    Caption("Pass-2 Union Turn Rescore")
+    Choices(listOf(0, 8, 16), qwen.pass2UnionBeam, enabled && pass2,
+        { if (it == 0) "Off" else "Beam-$it" }) { change(qwen.copy(pass2UnionBeam = it)) }
+    if (!pass2) Caption("Choose a dual-mode speech pack to add a bidirectional pass at release.")
+    if (qwen.pass2UnionBeam > 0) {
+        Caption("Pass-2 weight · The remaining weight goes to the causal decoder.")
+        Choices(listOf(.25, .50, .75), qwen.pass2Weight, enabled, { "%.0f%%".format(it * 100) }) {
+            change(qwen.copy(pass2Weight = it))
+        }
     }
 }
 

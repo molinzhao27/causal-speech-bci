@@ -296,7 +296,11 @@ impl Unet {
             }
             // The short live levels and long revisions use the same FMA order.
             Linear {
-                order: Projection::Tile,
+                order: if history.is_some() && !self.stationary && level > 0 {
+                    Projection::PortableTile
+                } else {
+                    Projection::Tile
+                },
                 ..Default::default()
             }
             .run(b, weight, &windows, &conv, n)?;
@@ -322,7 +326,7 @@ impl Unet {
         c: u32,
         mut live: Option<&mut History>,
     ) -> Result<Buffer> {
-        if live.is_some() && (self.offline || n != 16) {
+        if live.is_some() && (self.offline || n == 0 || n % 16 != 0) {
             return Err(invalid("Invalid live U-Net quantum"));
         }
         let mut x = Signal { data: input, n, c };
@@ -367,7 +371,11 @@ impl Unet {
                 u64::from(x.n) * u64::from(weight.spec.rows),
             )?;
             Linear {
-                order: Projection::Tile,
+                order: if live.is_some() && !self.stationary {
+                    Projection::PortableTile
+                } else {
+                    Projection::Tile
+                },
                 ..Default::default()
             }
             .run(b, weight, &x.data, &up, x.n)?;

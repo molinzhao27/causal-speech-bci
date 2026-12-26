@@ -321,6 +321,22 @@ class StudioViewModel(
         }
     }
 
+    /** A single serialized update also works from the default greedy mode. */
+    fun applyLowFlickerPreset() {
+        val current = state.value
+        val lm = current.lm ?: return
+        val model = current.speech ?: return
+        if (!current.editing) return
+        submit(Work.LOAD) {
+            offline.close()
+            val settings = current.settings.copy(beam = 3)
+            val options = current.qwen.copy(live = true, lambda = .30, hysteresis = 2.0,
+                marginThreshold = 1.5, wordBoundaryOnly = false, escalationBeam = 0)
+            session.prepare(model, settings, lm, options)
+            mutableState.update { it.copy(settings = settings, lmEnabled = session.hasLm, qwen = session.qwen) }
+        }
+    }
+
     fun setLiveQwenMargin(threshold: Double) {
         val options = state.value.qwen
         if (options.live && threshold.isFinite() && threshold >= 0.0) {
@@ -331,7 +347,11 @@ class StudioViewModel(
     fun setQwen(options: QwenSettings) {
         val current = state.value
         if (!current.editing || current.activeLm == null) return
-        val requested = options.compatible(current.settings.beam, true)
+        val requested = options.copy(userLexicon = options.userLexicon.toList()).compatible(current.settings.beam, true)
+        if (requested.pass2UnionBeam > 0 && current.speech?.pass2Available != true) {
+            mutableState.update { it.copy(notice = "Pass-2 union needs a dual-mode speech pack.") }
+            return
+        }
         if (requested == current.qwen) return
         submit(Work.LOAD) {
             offline.close()
@@ -358,7 +378,7 @@ class StudioViewModel(
                 // A live joint decision affects later commits and endpoints,
                 // so restore it on the replacement backend as well.
                 val current = state.value
-                val lm = current.activeLm.takeUnless { needsRestore && !current.qwen.live }
+                val lm = current.activeLm.takeUnless { needsRestore && !current.qwen.needsHistoryReplay }
                 session.prepare(model, settings, lm, current.qwen)
                 if (fresh) {
                     session.begin(library, blocks, model)

@@ -688,3 +688,211 @@ fn unsupported_incremental_lm_and_invalid_config_do_not_break_stateless_scoring(
         .is_err());
     }
 }
+
+impl Rig {
+    fn extras(&mut self, extras: TurnRescoreExtras) {
+        self.scorer = TurnRescorer::new_with_extras(
+            self.controller.engine_mut().backend(),
+            &self.lm,
+            TurnRescoreConfig::qwen08b(),
+            extras,
+        )
+        .unwrap();
+        self.controller.set_rescorer(Some(&self.scorer));
+    }
+}
+
+#[test]
+fn adaptive_drafts_reuse_one_encode_and_escalate_only_low_confidence_tails() {
+    for width in [3, 5, 8] {
+        for chain in [false, true] {
+            let mut rig = Rig::new(1024, DecodePolicy::Unconstrained);
+            rig.controller.engine_mut().set_live_chaining(chain);
+            rig.live(LiveRescoreConfig {
+                escalation_beam: width,
+                escalation_margin: 1.5,
+                delay_terminal_collection: true,
+                ..Default::default()
+            });
+            rig.cache.lock().unwrap().scores = vec![-8., 0.];
+            assert!(!rig.packet(0.).unwrap().awake);
+            assert!(rig.speech.lock().unwrap().capture_log.is_empty());
+            rig.speech.lock().unwrap().live_paths[0]
+                .hypothesis
+                .token_logprobs[2] = -1.5;
+            let fast = rig.send();
+            assert_eq!(fast.words, ["the", "green", "car"]);
+            assert_eq!(fast.qwen.live_greedy_fast_paths, 1);
+            assert_eq!(fast.qwen.live_escalations, 0);
+            assert_eq!(rig.cache.lock().unwrap().live, 0);
+            rig.speech.lock().unwrap().live_paths[0]
+                .hypothesis
+                .token_logprobs[2] = -1.51;
+            let escalated = rig.send();
+            assert_eq!(escalated.words, ["the", "red", "car"]);
+            assert_eq!(escalated.qwen.live_qwen_calls, 1);
+            assert_eq!(replay::prediction_json(&escalated)["live_escalations"], 1);
+            assert_eq!(escalated.qwen.live_greedy_fast_paths, 0);
+            rig.speech.lock().unwrap().live_paths[0]
+                .hypothesis
+                .token_logprobs[2] = -0.1;
+            let next = rig.send();
+            assert_eq!(next.qwen.live_greedy_fast_paths, 1);
+            let state = rig.speech.lock().unwrap();
+            assert!(!state.capture);
+            assert_eq!(
+                state.capture_log,
+                [(1, false), (1, false), (width, true), (1, false)]
+            );
+            assert_eq!(state.packets.len(), 4);
+            assert_eq!(state.drafts[1], (1, vec![0, 1, 2]));
+            assert_eq!(state.drafts[2], (width, vec![]));
+            assert_eq!(state.chains, if chain { 2 } else { 0 });
+        }
+    }
+}
+
+#[test]
+fn delayed_capture_starts_on_the_first_nonempty_winner_and_resets_at_release() {
+    let mut rig = Rig::default();
+    rig.live(LiveRescoreConfig {
+        delay_terminal_collection: true,
+        ..Default::default()
+    });
+    rig.cache.lock().unwrap().scores = vec![-8., 0.];
+    let first = rig.speech.lock().unwrap().live_paths[0].clone();
+    rig.speech.lock().unwrap().live_paths[0] = beam(&[], 0.);
+    for _ in 0..3 {
+        assert!(rig.send().words.is_empty());
+    }
+    assert_eq!(rig.cache.lock().unwrap().live, 0);
+    rig.speech.lock().unwrap().live_paths[0] = first;
+    assert_eq!(rig.send().words, ["the", "red", "car"]);
+    assert_eq!(
+        rig.speech.lock().unwrap().capture_log,
+        [(3, false), (3, false), (3, false), (3, false), (3, true)]
+    );
+    rig.stop(StopReason::Eos);
+    let mut released = false;
+    for _ in 0..8 {
+        if rig.send().endpoint == Endpoint::Eos {
+            released = true;
+            break;
+        }
+    }
+    assert!(released);
+    assert!(!rig.speech.lock().unwrap().capture);
+    rig.speech.lock().unwrap().live_paths[0] = beam(&[], 0.);
+    assert!(rig.send().words.is_empty());
+    assert_eq!(
+        rig.speech.lock().unwrap().capture_log.last(),
+        Some(&(3, false))
+    );
+}
+
+#[test]
+fn finalized_text_only_enters_the_two_turn_ring_and_rewind_clears_it() {
+    let mut rig = Rig::default();
+    rig.extras(TurnRescoreExtras {
+        truecase_and_question: true,
+        cross_turn_context_turns: 2,
+        user_lexicon: vec!["Green Car".into(), "Red Car".into()],
+        ..Default::default()
+    });
+    rig.live(LiveRescoreConfig {
+        truecase_and_question: true,
+        cross_turn_context_turns: 2,
+        ..Default::default()
+    });
+    for i in 0..4 {
+        rig.cache.lock().unwrap().scores = if i % 2 == 0 {
+            vec![-6., 0.]
+        } else {
+            vec![0., -6.]
+        };
+        rig.approach_release();
+        let prediction = rig.send();
+        assert_eq!(prediction.endpoint, Endpoint::Eos);
+        let score = prediction.rescore.unwrap();
+        assert_eq!(score.qwen.cross_turn_context_turns, Some(i.min(2)));
+        assert_eq!(replay::score_json(&score)["question_scoring"], true);
+        assert_eq!(
+            score.winning_text,
+            if i % 2 == 0 {
+                "the red car"
+            } else {
+                "the green car"
+            }
+        );
+    }
+    {
+        let cache = rig.cache.lock().unwrap();
+        assert_eq!(cache.prior.len(), 4);
+        assert!(cache.prior[0].0.is_empty());
+        assert_eq!(cache.prior[1].0, ["the Red Car"]);
+        assert_eq!(cache.prior[2].0, ["the Red Car", "the Green Car"]);
+        assert_eq!(cache.prior[3].0, ["the Green Car", "the Red Car"]);
+        assert_eq!(cache.texts, ["the Green Car", "the Red Car"]);
+        assert!(cache.punct.contains(&(false, true)));
+        assert!(cache.punct.contains(&(true, true)));
+    }
+    rig.controller.reset(3).unwrap();
+    rig.send();
+    assert!(rig.cache.lock().unwrap().prior.last().unwrap().0.is_empty());
+}
+
+#[test]
+fn pass2_studio_uses_full_preroll_and_chained_packets_once() {
+    let mut rig = Rig::default();
+    rig.extras(TurnRescoreExtras {
+        pass2_union_beam: 8,
+        ..Default::default()
+    });
+    {
+        let mut s = rig.speech.lock().unwrap();
+        s.revision_candidates = s.candidates.clone();
+    }
+    assert!(!rig.packet(0.).unwrap().awake);
+    rig.approach_release();
+    let p = rig.send();
+    let score = p.rescore.unwrap();
+    assert_eq!(replay::score_json(&score)["pass2_union_candidates"], 2);
+    let state = rig.speech.lock().unwrap();
+    assert_eq!(state.pass2_search.len(), 1);
+    assert_eq!(state.pass2_search[0], (state.packets.concat(), 112, 3, 8));
+    assert!(state.forced_live.is_empty() && state.forced_revision.is_empty());
+}
+
+#[test]
+fn history_is_primed_on_wake_even_without_live_scoring_or_an_escalation() {
+    for adaptive in [false, true] {
+        let mut rig = Rig::default();
+        rig.extras(TurnRescoreExtras {
+            cross_turn_context_turns: 1,
+            ..Default::default()
+        });
+        if adaptive {
+            rig.live(LiveRescoreConfig {
+                escalation_beam: 8,
+                escalation_margin: 10.,
+                cross_turn_context_turns: 1,
+                ..Default::default()
+            });
+        }
+        for _ in 0..11 {
+            assert!(!rig.packet(0.).unwrap().awake);
+        }
+        assert!(rig.cache.lock().unwrap().prior.is_empty());
+        rig.cache.lock().unwrap().scores = vec![0., -6.];
+        rig.approach_release();
+        assert_eq!(rig.cache.lock().unwrap().prior.len(), 1);
+        let endpoint = rig.send();
+        assert_eq!(endpoint.endpoint, Endpoint::Eos);
+        let prior = endpoint.rescore.unwrap().result.winning_text;
+        rig.send();
+        let trace = rig.cache.lock().unwrap();
+        assert_eq!(trace.prior.len(), 2);
+        assert_eq!(trace.prior[1].0, [prior]);
+        assert_eq!(trace.live, 0);
+    }
+}

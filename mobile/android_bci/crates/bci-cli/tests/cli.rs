@@ -63,6 +63,8 @@ fn validation_lock_covers_self_test_and_all_models_before_output_open() {
         "--qwen35 absent --corpus absent",
         "--qwen35 absent --corpus absent --incremental-qwen",
         "--sirloin absent --studio-pack absent --qwen35 absent --live-qwen",
+        "--sirloin absent --studio-pack absent --qwen35 absent --user-lexicon absent --truecase --pass2-union-beam 8 --cross-turn-context 2",
+        "--sirloin absent --studio-pack absent --qwen35 absent --live-qwen --live-escalation-beam 8 --delay-terminal-collection",
         "--sirloin absent --studio-pack absent",
     ] {
         let output = cli()
@@ -90,6 +92,15 @@ fn help_is_standalone() {
         "--live-qwen-lambda",
         "--live-qwen-hysteresis",
         "--live-qwen-word-boundary",
+        "--pass2-union-beam",
+        "--pass2-weight",
+        "--truecase",
+        "--user-lexicon",
+        "--preserve-digits",
+        "--cross-turn-context",
+        "--delay-terminal-collection",
+        "--live-escalation-beam",
+        "--live-escalation-margin",
         "--steps-per-submission",
         "--self-test",
     ] {

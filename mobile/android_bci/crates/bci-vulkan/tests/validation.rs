@@ -264,21 +264,22 @@ fn verify_live_candidates(
     tok: &Value,
     prompt: &[i32],
     budget: u32,
+    beam: u32,
 ) -> Result<usize> {
     let prefix = ids(&tok["prefix_tokens"]);
     let committed = prompt.strip_prefix(prefix.as_slice()).unwrap();
     let vocab = engine.manifest().vocab_size as usize;
-    let reference = engine.decode_live(prompt, 3, budget, false)?;
+    let reference = engine.decode_live(prompt, beam, budget, false)?;
     assert!(engine.last_live_candidates().is_empty());
     engine.set_capture_live_nbest(true);
-    let winner = engine.decode_live(prompt, 3, budget, false)?;
+    let winner = engine.decode_live(prompt, beam, budget, false)?;
     assert_eq!(winner.token_ids, reference.token_ids);
     assert_eq!(winner.token_logprobs, reference.token_logprobs);
     assert_eq!(winner.stop, reference.stop);
     let candidates = engine.last_live_candidates();
     engine.set_capture_live_nbest(false);
     assert!(engine.last_live_candidates().is_empty());
-    assert!(!candidates.is_empty() && candidates.len() <= 3);
+    assert!(!candidates.is_empty() && candidates.len() <= beam as usize);
     let mut previous_rank = f64::INFINITY;
     for candidate in &candidates {
         let path = &candidate.hypothesis;
@@ -417,7 +418,9 @@ fn sirloin_validation() -> Result<()> {
                     &engine.decode_live(&prefix, 8, budget, true)?,
                     &want["beam8"],
                 );
-                captured += verify_live_candidates(&mut engine, &tok, &prompt, budget)?;
+                for beam in [3, 5, 8] {
+                    captured += verify_live_candidates(&mut engine, &tok, &prompt, budget, beam)?;
+                }
                 let paths: Vec<Vec<i32>> =
                     serde_json::from_value(corpus["ilme_paths"].clone()).unwrap();
                 let ilme = engine.ilme_background_logprobs(&paths)?;
@@ -498,10 +501,30 @@ fn sirloin_validation() -> Result<()> {
                     assert_ne!(z.hidden, r.hidden);
                     boundaries += 1;
                 }
-                engine.reset(day)?;
-                let gate = engine.encode_chunk_gate_only(&x[..16 * c], 16, false)?;
-                assert_eq!(gate.ctc_nonblank_prob_fp32, r.nonblank[..16]);
-                assert!(engine.decode_live(&prefix, 1, budget, false).is_err());
+                assert!(engine.can_defer_gate_encode());
+                for first in [16, 144] {
+                    engine.reset(day)?;
+                    let mut start = 0;
+                    while start < n {
+                        let len = (n - start).min(if start == 0 { first } else { 16 });
+                        let chunk = &x[start * c..(start + len) * c];
+                        let gate = engine.encode_chunk_gate_only(chunk, len as u32, false)?;
+                        assert_eq!(gate.ctc_nonblank_prob_fp32, r.nonblank[start..start + len]);
+                        assert_eq!(gate.ctc_blank_prob_fp16, r.blank[start..start + len]);
+                        assert_eq!(engine.ctc_blank_winners(), &r.winners[start..start + len]);
+                        start += len;
+                    }
+                    assert!(engine.decode_live(&prefix, 1, budget, false).is_err());
+                    engine.finish_gate_encode()?;
+                    let wake = engine.probe_forced(&prompt, false)?;
+                    let start = (n - 1) / 16 * 16 * m.d_model as usize;
+                    assert_eq!(wake.encoder_hidden, r.hidden[start..]);
+                    assert_eq!(wake.logits, *r.logits.last().unwrap());
+                    let resumed = engine.decode_live(&prefix, 1, budget, true)?;
+                    assert_eq!(resumed.token_ids, greedy.token_ids);
+                    assert_eq!(resumed.token_logprobs, greedy.token_logprobs);
+                    assert_eq!(resumed.stop, greedy.stop);
+                }
                 engine.reset(day)?;
                 engine.set_day_affine_override(&vec![0.; 128 * c], &vec![0.; c])?;
                 engine.encode_chunk(&x[..16 * c], 16, false)?;
@@ -517,7 +540,7 @@ fn sirloin_validation() -> Result<()> {
             }
         }
     }
-    eprintln!("SIRLOIN {} case/mode pairs {boundaries} future cuts {captured} Beam-3 terminals {stats:?}, CTC {max_ctc}, ILME {max_ilme}, validation {:?}",cases.len()*3,validation_counts());
+    eprintln!("SIRLOIN {} case/mode pairs {boundaries} future cuts {captured} Beam-3/5/8 terminals {stats:?}, CTC {max_ctc}, ILME {max_ilme}, validation {:?}",cases.len()*3,validation_counts());
     assert_eq!(validation_counts().0, 0);
     Ok(())
 }

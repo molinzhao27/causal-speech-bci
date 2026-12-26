@@ -57,6 +57,22 @@ pub fn score_json(score: &impl TurnScore) -> Value {
     out
 }
 pub(super) fn add_qwen_json(out: &mut Value, qwen: &QwenTelemetry) {
+    if qwen.pass2_union_candidates > 0 {
+        out["pass2_union_candidates"] = json!(qwen.pass2_union_candidates);
+        out["pass2_ms"] = json!(qwen.pass2_ms);
+    }
+    if qwen.pass2_skipped {
+        out["pass2_skipped"] = json!(true);
+    }
+    if let Some(count) = qwen.cross_turn_context_turns {
+        out["cross_turn_context_turns"] = json!(count);
+    }
+    if qwen.preserve_digits {
+        out["preserve_digits"] = json!(true);
+    }
+    if qwen.question_scoring {
+        out["question_scoring"] = json!(true);
+    }
     if !qwen.qwen_scored {
         return;
     }
@@ -69,6 +85,13 @@ pub(super) fn add_qwen_json(out: &mut Value, qwen: &QwenTelemetry) {
 
 pub(super) fn add_live_qwen_json(out: &mut Value, r: &ConversationPrediction) {
     add_qwen_json(out, &r.qwen);
+    if r.gate_only_calls > 0 {
+        out["gate_only_calls"] = json!(r.gate_only_calls);
+    }
+    if r.qwen.live_escalations > 0 || r.qwen.live_greedy_fast_paths > 0 {
+        out["live_escalations"] = json!(r.qwen.live_escalations);
+        out["live_greedy_fast_paths"] = json!(r.qwen.live_greedy_fast_paths);
+    }
     if r.qwen.live_qwen_calls > 0 {
         out["live_qwen_calls"] = json!(r.qwen.live_qwen_calls);
     }
@@ -102,8 +125,27 @@ pub(super) fn base(index: &str, kind: BackendKind, options: &ReplayOptions) -> V
         DecodePolicy::La3 => "la3",
         DecodePolicy::Unconstrained => "unconstrained",
     };
-    json!({"schema_version":1,"split":"val","val_index_sha256":index,"backend":backend_name(kind),
-        "modes":options.modes,"paced":options.paced,"policy":policy,"probes_enabled":options.probes_enabled()})
+    let mut report = json!({"schema_version":1,"split":"val","val_index_sha256":index,"backend":backend_name(kind),
+        "modes":options.modes,"paced":options.paced,"policy":policy,"probes_enabled":options.probes_enabled()});
+    let extras = &options.turn_extras;
+    if extras.pass2_union_beam > 0 {
+        report["pass2_union_beam"] = json!(extras.pass2_union_beam);
+        report["pass2_weight"] = json!(extras.pass2_weight);
+    }
+    if extras.truecase_and_question {
+        report["truecase_and_question"] = json!(true);
+    }
+    if extras.cross_turn_context_turns > 0 {
+        report["cross_turn_context_turns"] = json!(extras.cross_turn_context_turns);
+    }
+    if !extras.user_lexicon.is_empty() {
+        // Never put the user's names in configuration diagnostics.
+        report["user_lexicon_entries"] = json!(extras.user_lexicon.len());
+    }
+    if options.preserve_digits {
+        report["preserve_digits"] = json!(true);
+    }
+    report
 }
 
 /// Open the output before loading a model. Dropping the writer after a

@@ -178,3 +178,85 @@ fn qwen_uses_the_native_unicode_version_for_casing_and_composition() {
     assert_eq!(Qwen35Tokenizer::split_nfc(blocked).concat(), blocked);
     assert_eq!(Qwen35Tokenizer::split_nfc("A\u{030a}").concat(), "Å");
 }
+
+#[test]
+fn truecase_is_whole_word_longest_first_and_preserves_possessives() {
+    use bci_core::{candidate_words, normalized_words, truecase_for_lm};
+    let lexicon = [
+        "Dr.",
+        "Dr. Patel",
+        "San Jose",
+        "San Jose State",
+        "Tylenol",
+        "Molin",
+        "iTV",
+        "McDonald",
+        "Ok",
+    ]
+    .map(String::from);
+    assert_eq!(
+        truecase_for_lm(
+            "dr patel called MOLIN from SAN JOSE state on monday, ok? tylenol and itv",
+            &lexicon
+        ),
+        "Dr. Patel called Molin from San Jose State on Monday, Ok? Tylenol and iTV"
+    );
+    assert_eq!(
+        truecase_for_lm(
+            "dr. patel's american's (chinese) TV! mcdonald’s drake mondayish new yorker",
+            &lexicon
+        ),
+        "Dr. Patel's American's (Chinese) TV! McDonald’s drake mondayish new yorker"
+    );
+    assert_eq!(
+        truecase_for_lm(
+            "i'm in new york, san francisco or los angeles.  usa uk covid tv ok 123",
+            &[]
+        ),
+        "I'm in New York, San Francisco or Los Angeles.  USA UK COVID TV OK 123"
+    );
+    assert_eq!(
+        truecase_for_lm(
+            "god jesus monday tuesday wednesday thursday friday saturday sunday",
+            &[]
+        ),
+        "God Jesus Monday Tuesday Wednesday Thursday Friday Saturday Sunday"
+    );
+    assert_eq!(
+        truecase_for_lm(
+            "january february march april may june july august september october november december",
+            &[]
+        ),
+        "January February March April May June July August September October November December"
+    );
+    assert_eq!(truecase_for_lm("north america texas california chicago boston german spanish french english christmas thanksgiving mr mrs ms", &[]),
+        "north America Texas California Chicago Boston German Spanish French English Christmas Thanksgiving Mr. Mrs. Ms.");
+    let raw = "Tylenol 500mg at 9 on 12-10";
+    assert_eq!(
+        candidate_words(raw, true),
+        ["tylenol", "500mg", "at", "9", "on", "12-10"]
+    );
+    assert_eq!(candidate_words(raw, false), normalized_words(raw));
+    assert_eq!(normalized_words(raw), ["tylenol", "mg", "at", "on", "-"]);
+}
+
+#[test]
+fn truecase_honors_explicit_possessives_and_sentence_boundaries() {
+    use bci_core::truecase_for_lm;
+    let names = ["McDonald's", "O'Neill", "Dr. O'Neill", "McDonald's Plaza"].map(String::from);
+    assert_eq!(
+        truecase_for_lm(
+            "mcdonald's mcdonald's plaza and dr. o’neill's patient",
+            &names
+        ),
+        "McDonald's McDonald's Plaza and Dr. O'Neill's patient"
+    );
+    assert_eq!(
+        truecase_for_lm("new. york san, francisco san jose", &names),
+        "new. york san, francisco san jose"
+    );
+    assert_eq!(
+        truecase_for_lm("mon.day american’s americanized", &[]),
+        "mon.day American’s americanized"
+    );
+}

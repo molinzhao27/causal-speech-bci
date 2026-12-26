@@ -3,6 +3,7 @@
 pub mod incremental;
 pub use incremental::{
     LiveBeamCandidate, LiveRescoreConfig, Qwen35IncrementalRun, Qwen35IncrementalSession,
+    TurnRescoreExtras,
 };
 
 use serde::{Deserialize, Serialize};
@@ -297,6 +298,80 @@ pub struct Qwen35Manifest {
     pub refine: u32,
 }
 
+impl Qwen35Manifest {
+    /// GQA query heads: 8 for tiny/0.8B/2B, 16 for 4B/9B.
+    pub fn num_attention_heads(&self) -> u32 {
+        if self.hidden >= 2560 {
+            16
+        } else {
+            8
+        }
+    }
+
+    /// GQA key/value heads: 2 for tiny/0.8B/2B, 4 for 4B/9B.
+    pub fn num_key_value_heads(&self) -> u32 {
+        if self.hidden >= 2560 {
+            4
+        } else {
+            2
+        }
+    }
+
+    /// Gated DeltaNet key/query heads: 16 across official 0.8B, 2B, 4B, and 9B.
+    pub fn linear_num_key_heads(&self) -> u32 {
+        16
+    }
+
+    /// Gated DeltaNet value heads: 16 for tiny/0.8B/2B, 32 for 4B/9B.
+    /// When value heads > key heads (4B/9B), each Q/K head is shared by `v_heads / k_heads` (= 2) V heads after conv.
+    pub fn linear_num_value_heads(&self) -> u32 {
+        if self.hidden >= 2560 {
+            32
+        } else {
+            16
+        }
+    }
+
+    pub fn head_dim(&self) -> u32 {
+        256
+    }
+
+    /// Linear-attention Q+K+V convolution width (6144 for 0.8B/2B, 8192 for 4B/9B).
+    pub fn linear_qkv_dim(&self) -> u32 {
+        (2 * self.linear_num_key_heads() + self.linear_num_value_heads()) * 128
+    }
+
+    /// Linear-attention fused input projection rows (Q+K+V+Z: 8192 for 0.8B/2B, 12288 for 4B/9B).
+    pub fn linear_in_dim(&self) -> u32 {
+        self.linear_qkv_dim() + self.attn_out_dim()
+    }
+
+    /// Full-attention fused input projection rows (Q+gate+K+V: 5120 for 0.8B/2B, 10240 for 4B/9B).
+    pub fn gqa_in_dim(&self) -> u32 {
+        (self.num_attention_heads() * 2 + self.num_key_value_heads() * 2) * self.head_dim()
+    }
+
+    /// Attention output projection input width (2048 for 0.8B/2B, 4096 for 4B/9B).
+    pub fn attn_out_dim(&self) -> u32 {
+        self.linear_num_value_heads() * 128
+    }
+
+    /// DeltaNet A/B projection rows (2 * linear_num_value_heads: 32 or 64).
+    pub fn linear_ab_rows(&self) -> u32 {
+        self.linear_num_value_heads() * 2
+    }
+
+    /// DeltaNet gate vector length (2 * linear_num_value_heads + 128: 160 or 192).
+    pub fn linear_gate_len(&self) -> u32 {
+        self.linear_num_value_heads() * 2 + 128
+    }
+
+    /// True when the model has an untied output head (`lm_head` separate from `vocab`, e.g., Qwen3.5-9B).
+    pub fn has_separate_lm_head(&self) -> bool {
+        self.tensors.contains_key("lm_head")
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RuntimeConfig {
     pub backend: BackendKind,
@@ -486,6 +561,18 @@ pub trait SirloinBackend: Send {
         self.encode_chunk(spikes, count, is_flush)
     }
 
+    /// Returns true if this backend defers encoder/cross-KV work during `encode_chunk_gate_only`
+    /// and must have `finish_gate_encode()` called upon waking.
+    fn can_defer_gate_encode(&self) -> bool {
+        false
+    }
+
+    /// Completes any deferred encoder + cross-KV projections accumulated during
+    /// `encode_chunk_gate_only` calls. Returns GPU time in ms.
+    fn finish_gate_encode(&mut self) -> Result<f64> {
+        Ok(0.0)
+    }
+
     fn decode_live(
         &mut self,
         prompt_prefix: &[i32],
@@ -545,6 +632,30 @@ pub trait SirloinBackend: Send {
     fn prepare_ilme_background(&mut self) -> Result<()>;
     fn turn_nbest(&mut self, beam: u32, max_new_tokens: u32) -> Result<Vec<TurnCandidate>>;
     fn ilme_background_logprobs(&mut self, paths: &[Vec<i32>]) -> Result<Vec<f64>>;
+
+    /// Runs same-weights bidirectional Pass-2 encoding + TurnSearch N-best for
+    /// optional Causal + Pass-2 union turn-end rescoring. Default returns empty.
+    fn turn_nbest_revision(
+        &mut self,
+        _full_spikes: &[f32],
+        _arrived_bins: u32,
+        _day: i32,
+        _beam: u32,
+        _max_new_tokens: u32,
+    ) -> Result<Vec<TurnCandidate>> {
+        Ok(Vec::new())
+    }
+
+    /// Teacher-forces candidate token paths against the latest bidirectional Pass-2
+    /// cross-KV cache (populated by `turn_nbest_revision`). Default returns empty.
+    fn score_revision_paths(&mut self, _paths: &[Vec<i32>]) -> Result<Vec<f64>> {
+        Ok(Vec::new())
+    }
+
+    /// Teacher-forces candidate token paths against the current live causal cross-KV cache.
+    fn score_live_paths(&mut self, _paths: &[Vec<i32>]) -> Result<Vec<f64>> {
+        Ok(Vec::new())
+    }
 
     fn probe_forced(
         &mut self,

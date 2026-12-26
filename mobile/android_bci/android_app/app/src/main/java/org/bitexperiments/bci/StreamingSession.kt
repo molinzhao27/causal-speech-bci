@@ -13,6 +13,9 @@ data class Take(
     val lastMs: Double? = null,
     val recoveries: Int = 0,
     val lastLiveQwen: QwenTelemetry? = null,
+    val lastTurnQwen: QwenTelemetry? = null,
+    val greedyFastPaths: Int = 0,
+    val escalations: Int = 0,
 )
 
 internal class StreamingSession(
@@ -64,6 +67,13 @@ internal class StreamingSession(
     private fun configureQwen(requested: QwenSettings) {
         if (requested == qwen) return
         try {
+            if (requested.advanced || qwen.advanced) {
+                // Native validation and cache allocation happen before the
+                // accepted settings replace the current model's session.
+                engine.setQwenOptions(handle, requested)
+                qwen = requested
+                return
+            }
             if (qwen.incremental != requested.incremental) {
                 engine.setIncrementalQwen(handle, requested.incremental)
                 qwen = qwen.copy(incremental = requested.incremental)
@@ -118,10 +128,9 @@ internal class StreamingSession(
      * drain or a device loss. No callback, cue, WER, or release is replayed to UI. */
     fun restore(stopped: () -> Boolean) {
         val reader = stream ?: return
-        // Only joint live selection participates in the causal history.
-        // For ordinary turn-end scoring, retain the original release without
-        // running any historical LM requests.
-        if (!qwen.live) turnOff()
+        // A carried context must be rebuilt from the same decoded releases.
+        // Isolated turn-end scoring can reuse the original releases directly.
+        if (!qwen.needsHistoryReplay) turnOff()
         val releases = take.transcript.messages.filter { it.endpoint != null }.associateBy { it.bin }
         val startDay = reader.blocks.first().clip.day
         engine.reset(handle, startDay)
@@ -183,7 +192,13 @@ internal class StreamingSession(
         val lastLive = result.liveQwen ?: take.lastLiveQwen.takeUnless {
             result.rolled || result.refreshed || result.woke || take.result.endpoint != null
         }
-        take = Take(end, reader.count, day, transcript, result, timings.summary(), elapsed, take.recoveries, lastLive)
+        // Only count new proposals. A skipped packet may retain the last
+        // cache metrics, and recovery replays are never new decisions.
+        take = Take(end, reader.count, day, transcript, result, timings.summary(), elapsed, take.recoveries,
+            lastLiveQwen = lastLive,
+            lastTurnQwen = if (result.endpoint != null) result.revision?.qwen else take.lastTurnQwen,
+            greedyFastPaths = take.greedyFastPaths + (result.liveQwen?.greedyFastPaths ?: 0),
+            escalations = take.escalations + (result.liveQwen?.escalations ?: 0))
         if (result.endpoint != null && result.text.isNotBlank()) checkpoint = take
         handleScoringErrors(result, restoring = false)
     }

@@ -1,6 +1,7 @@
 package org.bitexperiments.bci
 
 import org.bitexperiments.bci.data.*
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.nio.ByteBuffer
@@ -18,16 +19,52 @@ data class QwenSettings(
     val hysteresis: Double = .15,
     val wordBoundaryOnly: Boolean = false,
     val marginThreshold: Double = 0.0,
+    val truecaseAndQuestion: Boolean = false,
+    val userLexicon: List<String> = emptyList(),
+    val preserveDigits: Boolean = false,
+    val crossTurnContextTurns: Int = 0,
+    val pass2UnionBeam: Int = 0,
+    val pass2Weight: Double = .5,
+    val delayTerminalCollection: Boolean = false,
+    val escalationBeam: Int = 0,
+    val escalationMargin: Double = 1.5,
 ) {
     init {
         require(lambda.isFinite() && lambda >= 0)
         require(hysteresis.isFinite() && hysteresis >= 0)
         require(marginThreshold.isFinite() && marginThreshold >= 0)
+        require(crossTurnContextTurns in 0..2)
+        require(pass2UnionBeam in listOf(0, 8, 16) && pass2Weight in 0.0..1.0)
+        require(escalationBeam in listOf(0, 3, 5, 8) && escalationMargin.isFinite() && escalationMargin >= 0)
+        require(validLexicon(userLexicon))
+    }
+
+    companion object {
+        fun validLexicon(names: List<String>) = names.size <= 4096 && names.all { name ->
+            name.isNotBlank() && name.toByteArray().size <= 256 && name.none(Char::isISOControl)
+        }
+    }
+
+    val advanced get() = truecaseAndQuestion || preserveDigits || crossTurnContextTurns > 0 ||
+        pass2UnionBeam > 0 || (live && (delayTerminalCollection || escalationBeam > 0))
+    val needsHistoryReplay get() = live || crossTurnContextTurns > 0 || preserveDigits
+
+    // This is a versioned settings request, disjoint from all absolute
+    // POSIX pack paths. Older libraries reject it before touching the LM.
+    internal fun nativeRequest(): String {
+        val turn = JSONObject().put("pass2_union_beam", pass2UnionBeam).put("pass2_weight", pass2Weight)
+            .put("truecase_and_question", truecaseAndQuestion).put("cross_turn_context_turns", crossTurnContextTurns)
+            .put("user_lexicon", JSONArray(if (truecaseAndQuestion) userLexicon else emptyList<String>()))
+        return "bci+qwen:v1:" + JSONObject().put("turn", turn).put("preserve_digits", preserveDigits)
+            .put("incremental", incremental).put("live", live).put("lambda", lambda)
+            .put("hysteresis_delta", hysteresis).put("word_boundary_only", wordBoundaryOnly)
+            .put("margin_threshold", marginThreshold).put("delay_terminal_collection", delayTerminalCollection)
+            .put("escalation_beam", escalationBeam).put("escalation_margin", escalationMargin)
     }
 
     fun compatible(beam: Int, lmEnabled: Boolean) = when {
         !lmEnabled -> QwenSettings()
-        beam != 3 && live -> copy(live = false)
+        beam != 3 && live && escalationBeam == 0 -> copy(live = false)
         else -> this
     }
 }
@@ -73,6 +110,7 @@ interface Engine {
     fun rescore(handle: Long, lm: ModelPack?)
     fun setIncrementalQwen(handle: Long, enabled: Boolean)
     fun setLiveQwenRescore(handle: Long, options: QwenSettings)
+    fun setQwenOptions(handle: Long, options: QwenSettings)
     fun reset(handle: Long, day: Int)
     val mixedDays: Boolean get() = false
     fun step(handle: Long, spikes: ByteBuffer, bins: Int, day: Int, eof: Boolean, dayStart: Int = 0): Prediction
@@ -178,6 +216,9 @@ class JniEngine(codeCacheDir: File, appVersion: String, deviceModel: String) : E
             throw NativeFailure("This runtime does not support a live Qwen margin.")
         }
     }
+
+    override fun setQwenOptions(handle: Long, options: QwenSettings) =
+        NativeBridge.studioSetTurnRescore(handle, options.nativeRequest(), null, null, true)
 
     override val mixedDays by lazy { NativeBridge.studioMixedDaySupported() }
 

@@ -384,3 +384,89 @@ fn both_qwen_layouts_full_digest_and_index_contract() {
             .contains("qwen35_tokenizer.json"));
     }
 }
+
+#[test]
+fn large_qwen_manifests_validate_grouped_heads_untied_output_and_wide_offsets() {
+    for (name, hidden, ff, tied) in [
+        ("Qwen/Qwen3.5-4B-Base", 2560_u64, 9216_u64, true),
+        ("Qwen/Qwen3.5-9B-Base", 4096_u64, 12288_u64, false),
+    ] {
+        let mut tensors = json!({});
+        let mut end = 0u64;
+        let mut add = |key: &str, rows: u64, cols: u64, packed: bool| {
+            let offset = end.next_multiple_of(256);
+            let bytes = if packed {
+                rows * cols / 256 * 160
+            } else {
+                rows * cols * 4
+            };
+            tensors[key] = json!({"offset":offset, "bytes":bytes, "rows":rows,
+                "cols":cols, "bits":if packed { 4 } else { 0 }});
+            end = offset + bytes;
+        };
+        add("vocab", 248320, hidden, true);
+        if !tied {
+            add("lm_head", 248320, hidden, true);
+        }
+        add("norm", 1, hidden, false);
+        let mut layers = vec![];
+        for i in 0..32 {
+            let delta = i % 4 != 3;
+            layers.push(if delta {
+                "linear_attention"
+            } else {
+                "full_attention"
+            });
+            add(&format!("{i}.pre"), 1, hidden, false);
+            add(&format!("{i}.post"), 1, hidden, false);
+            add(
+                &format!("{i}.in"),
+                if delta { 12288 } else { 10240 },
+                hidden,
+                true,
+            );
+            add(&format!("{i}.out"), hidden, 4096, true);
+            if delta {
+                add(&format!("{i}.ab"), 64, hidden, false);
+                add(&format!("{i}.conv"), 4, 8192, false);
+                add(&format!("{i}.gate"), 1, 192, false);
+            } else {
+                add(&format!("{i}.qk"), 1, 512, false);
+            }
+            add(&format!("{i}.ff"), 2 * ff, hidden, true);
+            add(&format!("{i}.down"), hidden, ff, true);
+        }
+        let root = json!({"schema":2, "layout":"linear", "split":"val",
+            "val_index_sha256":sha256(b"validation"), "modelName": name, "revision":"test",
+            "hidden":hidden, "intermediate":ff, "vocabulary":248320, "groupSize":32, "refine":0,
+            "numAttentionHeads":16, "numKeyValueHeads":4, "linearNumKeyHeads":16,
+            "linearNumValueHeads":32, "tieWordEmbeddings": tied,
+            "layerTypes":layers, "weightBytes":end.next_multiple_of(16384),
+            "weightSHA256":sha256(b"weights"), "tokenizerSHA256":sha256(b"tokenizer"), "tensors":tensors});
+        let parse = |m: &Value| parse_qwen35_manifest(m.to_string().as_bytes());
+        let manifest = parse(&root).unwrap();
+        assert_eq!(manifest.has_separate_lm_head(), !tied);
+        if !tied {
+            assert!(manifest.tensors["31.down"].offset > u64::from(u32::MAX));
+        }
+        for key in [
+            "numAttentionHeads",
+            "numKeyValueHeads",
+            "linearNumKeyHeads",
+            "linearNumValueHeads",
+            "intermediate",
+        ] {
+            let mut bad = root.clone();
+            bad[key] = json!(7);
+            assert!(parse(&bad).is_err());
+        }
+        let mut bad = root.clone();
+        bad["tieWordEmbeddings"] = json!(!tied);
+        assert!(parse(&bad).is_err());
+        let mut bad = root;
+        // Same byte count, invalid layout. Bounds alone cannot catch this.
+        bad["tensors"]["0.conv"]["rows"] = json!(8);
+        bad["tensors"]["0.conv"]["cols"] = json!(4096);
+        assert!(parse(&bad).is_err());
+    }
+}

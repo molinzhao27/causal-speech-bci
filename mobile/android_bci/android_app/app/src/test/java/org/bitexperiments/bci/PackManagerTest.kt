@@ -22,6 +22,17 @@ class PackManagerTest {
         assertTrue(published.isDirectory && other.isDirectory && ordinary.isFile)
     }
 
+    @Test fun discoversAllFourLinearBasePackSizes() {
+        val sizes = listOf("0.8B", "2B", "4B", "9B")
+        for (size in sizes) {
+            val folder = modelFolder(temp.root, PackKind.QWEN, name = "qwen-$size")
+            File(folder, PackKind.QWEN.manifest).mutate { it.put("modelName", "Qwen/Qwen3.5-$size-Base") }
+        }
+        val result = PackManager(listOf(temp.root)).discover()
+        assertTrue(result.issues.toString(), result.issues.isEmpty())
+        assertEquals(sizes.map { "Qwen3.5-$it" }.toSet(), result.packs.map { it.model }.toSet())
+    }
+
     @Test fun scansInternalAndMicroSdWithoutOpeningWeightStreams() {
         val internal = temp.newFolder("packs")
         val sd = temp.newFolder("microSD")

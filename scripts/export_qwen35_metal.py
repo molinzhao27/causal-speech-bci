@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Export the text decoder from a cached Qwen3.5 Base snapshot for Metal or Android.
 
-Only the 320 language_model tensors are read. No calibration text, network,
-vision model, chat template or second copy of the vocabulary is needed.
+Read only text weights, including the independent LM head on 9B.
+No calibration text, network, vision model or chat template is needed.
 """
 from __future__ import annotations
 
@@ -18,11 +18,17 @@ import numpy as np
 import torch
 from safetensors import safe_open
 
+# Preserve the original 24-layer Metal model set for existing callers.
 MODELS = {"Qwen/Qwen3.5-0.8B-Base": (1024, 3584), "Qwen/Qwen3.5-2B-Base": (2048, 6144)}
+UNTIED_MODEL = "Qwen/Qwen3.5-9B-Base"
+LARGE_MODELS = {"Qwen/Qwen3.5-4B-Base": (2560, 9216), UNTIED_MODEL: (4096, 12288)}
+SUPPORTED_MODELS = (*MODELS, *LARGE_MODELS)
 BITS = (4, 6, 8, 16)
 PAGE = 16384
 VOCAB = 248320
-LAYERS = (["linear_attention"] * 3 + ["full_attention"]) * 6
+BLOCK = ["linear_attention"] * 3 + ["full_attention"]
+LAYERS = BLOCK * 6
+LARGE_LAYERS = BLOCK * 8
 PREFIX = "model.language_model."
 # The text model itself sees no neural data. Bind Android packs to the same
 # validation index as results/paper1/gate1_alignments/t15_past33_gru_align.json.
@@ -30,21 +36,69 @@ T15_VAL_INDEX_SHA256 = "bc7c6edc8f21d94bc0191062d2f3bcfe5c10c4f7b05fab462b8f3aa3
 LAYOUTS = ("metal_simd", "linear")
 
 
-def validate_config(model, cfg):
-    d, ff = MODELS[model]
-    expected = dict(model_type="qwen3_5_text", hidden_size=d, intermediate_size=ff,
-                    num_hidden_layers=24, layer_types=LAYERS, hidden_act="silu",
-                    attention_bias=False, attn_output_gate=True, num_attention_heads=8,
-                    num_key_value_heads=2, head_dim=256, rms_norm_eps=1e-6, vocab_size=VOCAB,
-                    linear_conv_kernel_dim=4, linear_num_key_heads=16, linear_num_value_heads=16,
-                    linear_key_head_dim=128, linear_value_head_dim=128, tie_word_embeddings=True,
-                    eos_token_id=248044)
+def model_config(model):
+    """Supported text geometry. Head counts are independent of residual width."""
+    if model not in SUPPORTED_MODELS:
+        raise ValueError(f"Unsupported Qwen3.5 model {model}")
+    large = model in LARGE_MODELS
+    d, ff = (LARGE_MODELS if large else MODELS)[model]
+    return {
+        "model_type": "qwen3_5_text",
+        "hidden_size": d,
+        "intermediate_size": ff,
+        "num_hidden_layers": 32 if large else 24,
+        "layer_types": LARGE_LAYERS if large else LAYERS,
+        "hidden_act": "silu",
+        "attention_bias": False,
+        "attn_output_gate": True,
+        "num_attention_heads": 16 if large else 8,
+        "num_key_value_heads": 4 if large else 2,
+        "head_dim": 256,
+        "rms_norm_eps": 1e-6,
+        "vocab_size": VOCAB,
+        "linear_conv_kernel_dim": 4,
+        "linear_num_key_heads": 16,
+        "linear_num_value_heads": 32 if large else 16,
+        "linear_key_head_dim": 128,
+        "linear_value_head_dim": 128,
+        "tie_word_embeddings": model != UNTIED_MODEL,
+        "eos_token_id": 248044,
+    }
+
+
+def validate_config(model, cfg, *, tie_word_embeddings=None):
+    # The 9B snapshot specifies false only in the outer multimodal config.
+    expected = model_config(model)
+    tied = expected["tie_word_embeddings"]
+    if tie_word_embeddings is not None and tie_word_embeddings is not tied:
+        raise ValueError(f"Unsupported tie_word_embeddings for {model}")
     for name, val in expected.items():
-        if cfg.get(name) != val:
-            raise ValueError(f"Unsupported {name} for {model}")
-    rope = cfg["rope_parameters"]
-    if (rope["rope_type"], rope["rope_theta"], rope["partial_rotary_factor"]) != ("default", 10_000_000, 0.25):
+        if name == "tie_word_embeddings" and not tied and name not in cfg:
+            continue
+        value = cfg.get(name)
+        if value != val or (isinstance(val, (bool, int)) and type(value) is not type(val)):
+            raise ValueError(f"Unsupported {name} for {model}: expected {val}, got {value}")
+    rope = cfg.get("rope_parameters", {})
+    if (rope.get("rope_type"), rope.get("rope_theta"), rope.get("partial_rotary_factor")) != (
+        "default",
+        10_000_000,
+        0.25,
+    ):
         raise ValueError("Unsupported text RoPE")
+
+
+def head_metadata(cfg):
+    """Extra fields for grouped DeltaNet packs. Legacy manifests stay unchanged."""
+    return {
+        "linearNumKeyHeads": cfg["linear_num_key_heads"],
+        "linearNumValueHeads": cfg["linear_num_value_heads"],
+        "linearKeyHeadDim": cfg["linear_key_head_dim"],
+        "linearValueHeadDim": cfg["linear_value_head_dim"],
+        "numAttentionHeads": cfg["num_attention_heads"],
+        "numKeyValueHeads": cfg["num_key_value_heads"],
+        "headDim": cfg["head_dim"],
+        "tieWordEmbeddings": cfg.get("tie_word_embeddings", False),
+    }
 
 
 def tokenizer_pack(source):
@@ -180,10 +234,11 @@ def pack_linear(w, bits, refine=2):
 
 
 class Writer:
-    def __init__(self, file, layout="metal_simd"):
+    def __init__(self, file, layout="metal_simd", *, max_block_elements=None):
         if layout not in LAYOUTS:
             raise ValueError("Unknown Qwen3.5 layout")
         self.layout = layout
+        self.max_block_elements = max_block_elements
         self.file, self.sha, self.tensors = file, hashlib.sha256(), {}
 
     def write(self, data):
@@ -208,14 +263,20 @@ class Writer:
     def tensor(self, name, x, bits=0, refine=2):
         self.align(256)
         start = self.file.tell()
-        if bits and self.layout == "linear":
+        if bits:
             if x.ndim != 2 or not all(x.shape) or x.shape[1] % 32 or bits not in BITS:
                 raise ValueError("Unsupported matrix dimensions or precision")
-            self.linear_blocks((quantize(block, bits, refine) for block in x.split(2048)), bits)
-        elif bits:
-            # Bound peak host memory even for the 508M-element tied matrix.
-            for block in x.split(2048):
-                self.write(pack_matrix(block, bits, refine))
+            # Keep the historical 2,048-row panels for the original models.
+            # Limit scratch for 12,288-wide FFNs to a whole number of Metal tiles.
+            rows = 2048
+            if self.max_block_elements:
+                rows = min(rows, max(8, self.max_block_elements // x.shape[1] // 8 * 8))
+            blocks = x.split(rows)
+            if self.layout == "linear":
+                self.linear_blocks((quantize(block, bits, refine) for block in blocks), bits)
+            else:
+                for block in blocks:
+                    self.write(pack_matrix(block, bits, refine))
         else:
             if not torch.isfinite(x).all():
                 raise ValueError(f"Nonfinite coefficients in {name}")
@@ -231,11 +292,22 @@ def export(args):
     from huggingface_hub import snapshot_download
 
     snapshot = Path(snapshot_download(args.model, local_files_only=True))
-    cfg = json.loads((snapshot / "config.json").read_bytes())["text_config"]
-    validate_config(args.model, cfg)
-    d, ff = MODELS[args.model]
+    config = json.loads((snapshot / "config.json").read_bytes())
+    cfg = config["text_config"]
+    validate_config(args.model, cfg, tie_word_embeddings=config.get("tie_word_embeddings"))
+    d, ff, layers = cfg["hidden_size"], cfg["intermediate_size"], cfg["layer_types"]
+    large = args.model in LARGE_MODELS
+    key_dim = cfg["linear_num_key_heads"] * cfg["linear_key_head_dim"]
+    value_heads, value_size = cfg["linear_num_value_heads"], cfg["linear_value_head_dim"]
+    value_dim = value_heads * value_size
+    qkv_dim = 2 * key_dim + value_dim
+    head_dim = cfg["head_dim"]
+    q_dim = cfg["num_attention_heads"] * head_dim
+    kv_dim = cfg["num_key_value_heads"] * head_dim
     index = json.loads((snapshot / "model.safetensors.index.json").read_bytes())["weight_map"]
-    remaining = {k: v for k, v in index.items() if k.startswith(PREFIX)}
+    remaining = {k: v for k, v in index.items() if k.startswith(PREFIX) or k == "lm_head.weight"}
+    if ("lm_head.weight" in remaining) != (args.model == UNTIED_MODEL):
+        raise ValueError(f"Unexpected or missing lm_head.weight for {args.model}")
     tok = tokenizer_pack(snapshot / "tokenizer.json")
     tok_bytes = json.dumps(tok, sort_keys=True, separators=(",", ":")).encode()
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -246,23 +318,28 @@ def export(args):
         (root / "qwen35_tokenizer.json").write_bytes(tok_bytes)
         with (root / "qwen35_weights.bin").open("wb") as file:
             layout = getattr(args, "layout", "metal_simd")
-            writer = Writer(file, layout)
+            writer = Writer(file, layout, max_block_elements=(1 << 20) if large else None)
 
             def get(name, *shape):
-                key = PREFIX + name
+                key = name if name == "lm_head.weight" else PREFIX + name
+                if key not in remaining:
+                    raise ValueError(f"Missing tensor {key}")
                 path = snapshot / remaining.pop(key)
                 with safe_open(path, framework="pt", device="cpu") as src:
                     value = src.get_tensor(key)
                 if tuple(value.shape) != shape:
-                    raise ValueError(f"Wrong shape for {key}")
+                    raise ValueError(f"Wrong shape for {key}: expected {shape}, got {tuple(value.shape)}")
                 return value
 
             def matrix(name, x, bits=args.bits):
                 writer.tensor(name, x, bits, args.refine)
 
-            matrix("vocab", get("embed_tokens.weight", VOCAB, d), args.embedding_bits or args.bits)
+            vocab_bits = args.embedding_bits or args.bits
+            matrix("vocab", get("embed_tokens.weight", VOCAB, d), vocab_bits)
+            if args.model == UNTIED_MODEL:
+                matrix("lm_head", get("lm_head.weight", VOCAB, d), vocab_bits)
             writer.tensor("norm", 1 + get("norm.weight", d).float())
-            for i, kind in enumerate(LAYERS):
+            for i, kind in enumerate(layers):
                 base = f"layers.{i}."
                 dst = f"{i}."
                 writer.tensor(dst + "pre", 1 + get(base + "input_layernorm.weight", d).float())
@@ -270,37 +347,42 @@ def export(args):
                 attn_bits = args.attention_bits or args.bits
                 if kind == "linear_attention":
                     a = base + "linear_attn."
-                    matrix(dst + "in", torch.cat([get(a + "in_proj_qkv.weight", 6144, d),
-                                                  get(a + "in_proj_z.weight", 2048, d)]), attn_bits)
-                    matrix(dst + "out", get(a + "out_proj.weight", d, 2048), attn_bits)
+                    # Store Q, K, V, Z exactly once. On 4B/9B repeat each of the
+                    # 16 convolved Q/K heads for two consecutive V heads at inference.
+                    matrix(dst + "in", torch.cat([get(a + "in_proj_qkv.weight", qkv_dim, d),
+                                                  get(a + "in_proj_z.weight", value_dim, d)]), attn_bits)
+                    matrix(dst + "out", get(a + "out_proj.weight", d, value_dim), attn_bits)
                     # Per-head a, b projections stay full precision, as do all
                     # convolution and gate parameters. This norm is NOT offset.
-                    writer.tensor(dst + "ab", torch.cat([get(a + "in_proj_a.weight", 16, d),
-                                                         get(a + "in_proj_b.weight", 16, d)]))
-                    writer.tensor(dst + "conv", get(a + "conv1d.weight", 6144, 1, 4).reshape(6144, 4).T)
-                    writer.tensor(dst + "gate", torch.cat([get(a + "A_log", 16).float(),
-                                                           get(a + "dt_bias", 16).float(),
-                                                           get(a + "norm.weight", 128).float()]))
+                    writer.tensor(dst + "ab", torch.cat([get(a + "in_proj_a.weight", value_heads, d),
+                                                         get(a + "in_proj_b.weight", value_heads, d)]))
+                    kernel = cfg["linear_conv_kernel_dim"]
+                    writer.tensor(dst + "conv", get(a + "conv1d.weight", qkv_dim, 1, kernel).squeeze(1).T)
+                    writer.tensor(dst + "gate", torch.cat([get(a + "A_log", value_heads).float(),
+                                                           get(a + "dt_bias", value_heads).float(),
+                                                           get(a + "norm.weight", value_size).float()]))
                 else:
                     a = base + "self_attn."
                     matrix(dst + "in", torch.cat([get(a + k + "_proj.weight", width, d)
-                                                  for k, width in [("q", 4096), ("k", 512), ("v", 512)]]),
+                                                  for k, width in [("q", 2 * q_dim), ("k", kv_dim), ("v", kv_dim)]]),
                            attn_bits)
-                    matrix(dst + "out", get(a + "o_proj.weight", d, 2048), attn_bits)
-                    writer.tensor(dst + "qk", 1 + torch.cat([get(a + k + "_norm.weight", 256)
+                    matrix(dst + "out", get(a + "o_proj.weight", d, q_dim), attn_bits)
+                    writer.tensor(dst + "qk", 1 + torch.cat([get(a + k + "_norm.weight", head_dim)
                                                              for k in ("q", "k")]).float())
                 mlp = base + "mlp."
                 matrix(dst + "ff", torch.stack([get(mlp + k + "_proj.weight", ff, d)
                                                 for k in ("gate", "up")], dim=1).flatten(0, 1))
                 matrix(dst + "down", get(mlp + "down_proj.weight", d, ff))
-                print(f"Layer {i + 1:2d}/24  {file.tell():,} bytes", flush=True)
+                print(f"Layer {i + 1:2d}/{len(layers)}  {file.tell():,} bytes", flush=True)
             if remaining:
                 raise ValueError(f"Unused text tensors: {sorted(remaining)}")
             writer.align(PAGE)
             manifest = dict(schema=1, modelName=args.model, revision=snapshot.name, hidden=d,
-                            intermediate=ff, vocabulary=VOCAB, groupSize=32, layerTypes=LAYERS,
+                            intermediate=ff, vocabulary=VOCAB, groupSize=32, layerTypes=layers,
                             tensors=writer.tensors, weightBytes=file.tell(), weightSHA256=writer.sha.hexdigest(),
                             tokenizerSHA256=hashlib.sha256(tok_bytes).hexdigest(), refine=args.refine)
+            if large:
+                manifest.update(head_metadata(cfg))
             if layout == "linear":
                 manifest = linear_manifest(manifest, getattr(args, "val_index_sha256", T15_VAL_INDEX_SHA256))
         (root / "qwen35_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
@@ -314,9 +396,9 @@ def main():
     ap.add_argument("--layout", choices=LAYOUTS, default="metal_simd")
     ap.add_argument("--val-index-sha256", default=T15_VAL_INDEX_SHA256,
                     help="Bind a linear pack to this validation corpus (default T15)")
-    ap.add_argument("--model", choices=MODELS, default=next(iter(MODELS)))
+    ap.add_argument("--model", choices=SUPPORTED_MODELS, default=SUPPORTED_MODELS[0])
     ap.add_argument("--bits", type=int, choices=BITS, default=8)
-    ap.add_argument("--embedding-bits", type=int, choices=BITS)
+    ap.add_argument("--embedding-bits", type=int, choices=BITS, help="Vocabulary and, on 9B, independent LM head")
     ap.add_argument("--attention-bits", type=int, choices=BITS)
     ap.add_argument("--refine", type=int, choices=range(5), default=2)
     ap.add_argument("--out", type=Path, required=True)

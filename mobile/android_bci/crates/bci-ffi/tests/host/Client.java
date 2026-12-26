@@ -97,6 +97,25 @@ public final class Client {
         fails("studioSetLiveQwenRescore", () -> b.studioSetLiveQwenRescore(h, true, Double.NaN, .15, false));
         String cached = new String(b.studioRunBenchmarkJson(h, live + "/corpus.json", false, "turn_rescore"), UTF_8);
         assert cached.contains("\"incremental_qwen\":true") && cached.contains("\"cache_hit_tokens\"");
+        String options = """
+            bci+qwen:v1:{"turn":{"pass2_union_beam":8,"pass2_weight":0.5,
+            "truecase_and_question":true,"cross_turn_context_turns":1,"user_lexicon":["Dr. Patel","José"]},
+            "preserve_digits":true,"incremental":true,"live":true,"lambda":0.3,
+            "hysteresis_delta":2.0,"word_boundary_only":false,"margin_threshold":1.5,
+            "delay_terminal_collection":true,"escalation_beam":8,"escalation_margin":1.5}
+            """;
+        b.studioSetTurnRescore(h, options, null, null, true);
+        for (String bad : new String[]{options.replace("0.5", "1.5"), options.replace("beam\":8", "beam\":7"),
+                "bci+qwen:v1:{}"}) {
+            fails("studioSetTurnRescore", () -> b.studioSetTurnRescore(h, bad, null, null, true));
+        }
+        // Failed settings updates must not unload the previous LM, lose
+        // the accepted tuning, or include the proper-name list in reports.
+        String configured = new String(b.studioRunBenchmarkJson(h, live + "/corpus.json", false, "turn_rescore"), UTF_8);
+        assert configured.contains("\"pass2_union_candidates\":") && configured.contains("\"question_scoring\":true");
+        assert configured.contains("\"cross_turn_context_turns\":0") && !configured.contains("Patel");
+        String greedy = new String(b.studioRunBenchmarkJson(h, live + "/corpus.json", false, "greedy"), UTF_8);
+        assert !greedy.contains("pass2_union_candidates") && !greedy.contains("Patel");
         b.studioSetLiveQwenRescore(h, false, 0, 0, false);
         b.studioSetIncrementalQwen(h, false);
         fails("studioSetTurnRescore", () -> b.studioSetTurnRescore(h, offline, null, null, true));

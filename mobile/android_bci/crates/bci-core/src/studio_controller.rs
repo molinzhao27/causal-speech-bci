@@ -6,11 +6,12 @@ mod window;
 pub use gate::{ConversationGate, Observation};
 pub use window::ConversationWindow;
 
-use crate::tokenizer::{join_words, normalized_words, Words};
+use crate::tokenizer::{candidate_words, join_words, Words};
 use crate::{
-    invalid, validate_spikes, BciError, DecodeOutput, DecodePolicy, EncoderChunkResult,
-    LiveIncrementalRescorer, LiveRescoreConfig, LiveRescoreDecision, Qwen35Backend, QwenTelemetry,
-    Result, SearchPolicy, StopReason, StreamingSession, TurnRescoreOutput, TurnRescorer,
+    invalid, require, validate_spikes, BciError, DecodeOutput, DecodePolicy, EncoderChunkResult,
+    LiveIncrementalRescorer, LiveRescoreConfig, LiveRescoreDecision, Qwen35Backend, Qwen35Format,
+    QwenTelemetry, Result, RevisionInput, SearchPolicy, StopReason, StreamingSession,
+    TurnRescoreOutput, TurnRescorer,
 };
 use std::borrow::BorrowMut;
 use std::collections::VecDeque;
@@ -28,6 +29,7 @@ pub struct ConversationPrediction {
     pub score: f32,
     pub fired: bool,
     pub awake: bool,
+    pub gate_only_calls: u64,
     pub woke: bool,
     pub rolled: bool,
     pub refreshed: bool,
@@ -152,11 +154,19 @@ struct Proposal {
 struct Context {
     encoded: usize,
     nonblank: Vec<f32>,
+    // Keep exactly the current window, including masked/batched preroll.
+    // With retained frontend activations no neural copy is needed.
+    recording: Option<Vec<f32>>,
+    mixed_calibration: bool,
 }
 impl Context {
     fn clear(&mut self) {
         self.encoded = 0;
         self.nonblank.clear();
+        self.mixed_calibration = false;
+        if let Some(recording) = &mut self.recording {
+            recording.clear();
+        }
     }
     fn append(
         &mut self,
@@ -171,17 +181,21 @@ impl Context {
         } else {
             engine.append(spikes, count, false)?
         };
-        self.record(&output, day_start, timing);
+        self.record(&output, spikes, day_start, timing);
         Ok(())
     }
 
     fn record(
         &mut self,
         output: &EncoderChunkResult,
+        spikes: &[f32],
         day_start: usize,
         timing: &mut ConversationPrediction,
     ) {
         timing.account_encoder(output);
+        if let Some(recording) = &mut self.recording {
+            recording.extend_from_slice(spikes);
+        }
         self.encoded += output.ctc_nonblank_prob_fp32.len();
         self.nonblank
             .extend_from_slice(&output.ctc_nonblank_prob_fp32[day_start..]);
@@ -214,6 +228,10 @@ pub struct StudioController<E: BorrowMut<StreamingSession> = StreamingSession> {
     rescorer: Option<TurnRescorer>,
     live: Option<LiveIncrementalRescorer>,
     prefetched_hold: bool,
+    preserve_digits: bool,
+    terminal_ready: bool,
+    finalized: VecDeque<String>,
+    applied_context: Option<(u32, Qwen35Format)>,
 }
 pub type RescoreContext<'a> = (&'a TurnRescorer, &'a mut dyn Qwen35Backend);
 
@@ -259,6 +277,10 @@ impl<E: BorrowMut<StreamingSession>> StudioController<E> {
             rescorer: None,
             live: None,
             prefetched_hold: false,
+            preserve_digits: false,
+            terminal_ready: false,
+            finalized: VecDeque::new(),
+            applied_context: None,
         })
     }
     pub fn engine(&self) -> &StreamingSession {
@@ -295,6 +317,10 @@ impl<E: BorrowMut<StreamingSession>> StudioController<E> {
     pub fn enable_rescore(&mut self) {
         self.rescore_disabled = false;
     }
+    pub fn set_preserve_digits(&mut self, enabled: bool) {
+        self.preserve_digits = enabled;
+    }
+
     pub fn set_rescorer(&mut self, scorer: Option<&TurnRescorer>) {
         if let (Some(current), Some(next)) = (&self.rescorer, scorer) {
             if current.same_session(next) {
@@ -303,6 +329,16 @@ impl<E: BorrowMut<StreamingSession>> StudioController<E> {
         }
         self.disable_live();
         self.prefetched_hold = false;
+        self.finalized.clear();
+        self.applied_context = None;
+        self.preserve_digits = scorer.is_some_and(TurnRescorer::preserve_digits);
+        let retain = scorer.is_some_and(|s| s.extras().pass2_union_beam > 0)
+            && !self.engine().config().reuse_frontend;
+        if !retain {
+            self.context.recording = None;
+        } else {
+            self.context.recording.get_or_insert_with(Vec::new);
+        }
         self.rescorer = scorer.cloned();
         if scorer.is_some() {
             self.enable_rescore();
@@ -320,6 +356,8 @@ impl<E: BorrowMut<StreamingSession>> StudioController<E> {
                     lm.ok_or_else(|| invalid("Enable a Qwen model before incremental scoring"))?;
                 scorer.configure_incremental(lm, enabled, self.live.is_some())?;
                 self.prefetched_hold = false;
+            } else if let Some(lm) = lm {
+                scorer.ensure_session(lm)?;
             }
         } else if enabled {
             return Err(invalid("Enable a Qwen model before incremental scoring"));
@@ -349,19 +387,165 @@ impl<E: BorrowMut<StreamingSession>> StudioController<E> {
             self.disable_live();
             return Ok(());
         };
-        let (3, Some(scorer), Some(lm)) = (self.options.beam, &self.rescorer, lm) else {
-            return Err(invalid(
-                "Live Qwen requires Beam-3 and an active Qwen model",
-            ));
+        let (Some(scorer), Some(lm)) = (&self.rescorer, lm) else {
+            return Err(invalid("Live Qwen requires an active Qwen model"));
         };
-        let next = LiveIncrementalRescorer::new(config)?;
+        let next = self.prepare_live(config, scorer)?;
         scorer.configure_incremental(lm, scorer.incremental_enabled(), true)?;
-        self.engine_mut().set_capture_live_nbest(true);
         self.live = Some(next);
+        self.reset_capture();
         Ok(())
     }
 
+    fn prepare_live(
+        &self,
+        config: LiveRescoreConfig,
+        scorer: &TurnRescorer,
+    ) -> Result<LiveIncrementalRescorer> {
+        if !(matches!(self.options.beam, 3 | 5 | 8)
+            || (self.options.beam == 1 && config.escalation_beam > 0))
+        {
+            return Err(invalid(
+                "Live Qwen requires Beam-3, 5, 8 or adaptive greedy",
+            ));
+        }
+        Ok(LiveIncrementalRescorer::new(config)?
+            .with_language_options(&scorer.extras().user_lexicon, scorer.preserve_digits()))
+    }
+
+    /// Install a new set of options on the same model. Complete validation
+    /// and all fallible cache allocation before detaching the old settings.
+    pub fn install_rescorer(
+        &mut self,
+        scorer: &TurnRescorer,
+        lm: &mut dyn Qwen35Backend,
+        incremental: bool,
+        config: Option<LiveRescoreConfig>,
+    ) -> Result<()> {
+        let next = config.map(|c| self.prepare_live(c, scorer)).transpose()?;
+        scorer.configure_incremental(lm, incremental, next.is_some())?;
+        self.set_rescorer(Some(scorer));
+        self.live = next;
+        self.reset_capture();
+        Ok(())
+    }
+
+    fn draft_beam(&self) -> u32 {
+        if self
+            .live
+            .as_ref()
+            .is_some_and(|live| live.config().escalation_beam > 0)
+        {
+            1
+        } else {
+            self.options.beam
+        }
+    }
+
+    fn reset_capture(&mut self) {
+        if let Some(live) = &self.live {
+            let config = live.config();
+            self.terminal_ready = !config.delay_terminal_collection;
+            let capture = self.terminal_ready && config.escalation_beam == 0;
+            self.engine_mut().set_capture_live_nbest(capture);
+        }
+    }
+
+    fn context_limit(&self) -> u32 {
+        self.live
+            .as_ref()
+            .map_or(0, |s| s.config().cross_turn_context_turns)
+            .max(
+                self.rescorer
+                    .as_ref()
+                    .map_or(0, |s| s.extras().cross_turn_context_turns),
+            )
+    }
+
+    fn apply_context(&mut self, count: u32, format: Qwen35Format) -> Result<()> {
+        let Some(scorer) = &self.rescorer else {
+            return Ok(());
+        };
+        if count == 0 {
+            if self.applied_context.take().is_some() {
+                scorer.reset_turn();
+            }
+            return Ok(());
+        }
+        if self.applied_context == Some((count, format)) {
+            return Ok(());
+        }
+        let previous: Vec<_> = self
+            .finalized
+            .iter()
+            .skip(self.finalized.len().saturating_sub(count as usize))
+            .cloned()
+            .collect();
+        scorer.set_conversation_context(&previous, format)?;
+        self.applied_context = Some((count, format));
+        Ok(())
+    }
+
+    /// Prime only on an awake proposal, including the first one after
+    /// rollover. Idle gate restarts must never replay language-model work.
+    fn prime_context(&mut self, timing: &mut ConversationPrediction) -> Result<()> {
+        let Some(scorer) = &self.rescorer else {
+            return Ok(());
+        };
+        let (count, format) = if let Some(live) = &self.live {
+            (live.config().cross_turn_context_turns, live.config().format)
+        } else {
+            (
+                scorer.extras().cross_turn_context_turns,
+                scorer.config().format,
+            )
+        };
+        if count == 0 {
+            return Ok(());
+        }
+        match self
+            .apply_context(count, format)
+            .map_err(classify_auxiliary)
+        {
+            Ok(()) => {
+                if self.live.is_some() {
+                    timing.qwen.cross_turn_context_turns =
+                        Some(self.finalized.len().min(count as usize) as u32);
+                }
+            }
+            Err(error @ BciError::DeviceLost(_)) => return Err(error),
+            Err(error) => {
+                // An auxiliary prefill failure cannot invalidate the
+                // acoustic draft. Turn-end scoring gets an independent retry.
+                self.reset_incremental_turn();
+                if self.live.is_some() {
+                    timing.live_qwen_error = auxiliary_error(error);
+                    self.disable_live();
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn remember_endpoint(&mut self, result: &ConversationPrediction) {
+        let n = self.context_limit() as usize;
+        if n == 0 || result.endpoint == Endpoint::None {
+            return;
+        }
+        let text = result
+            .rescore
+            .as_ref()
+            .map_or_else(|| join_words(&result.words), |s| s.winning_text.clone());
+        if !text.is_empty() {
+            self.finalized.push_back(text);
+            while self.finalized.len() > n {
+                self.finalized.pop_front();
+            }
+        }
+    }
+
     fn reset_incremental_turn(&mut self) {
+        self.applied_context = None;
         self.prefetched_hold = false;
         if let Some(live) = &mut self.live {
             live.reset_turn();
@@ -379,6 +563,8 @@ impl<E: BorrowMut<StreamingSession>> StudioController<E> {
     }
     pub fn rewind(&mut self, preserve_quiet_context: bool) {
         self.reset_incremental_turn();
+        self.finalized.clear();
+        self.reset_capture();
         if !preserve_quiet_context || self.day.is_some() || self.speaking() {
             self.history.clear();
         }
@@ -477,13 +663,34 @@ impl<E: BorrowMut<StreamingSession>> StudioController<E> {
         {
             return Ok(());
         }
-        let words = normalized_words(&self.engine().tokenizer().text(&self.display.committed)?);
+        let words = candidate_words(
+            &self.engine().tokenizer().text(&self.display.committed)?,
+            self.preserve_digits,
+        );
         if !words.is_empty() {
+            let (limit, format) = (
+                scorer.extras().cross_turn_context_turns,
+                scorer.config().format,
+            );
+            if let Err(error) = self
+                .apply_context(limit, format)
+                .map_err(classify_auxiliary)
+            {
+                if matches!(error, BciError::DeviceLost(_)) {
+                    return Err(error);
+                }
+                self.reset_incremental_turn();
+                return Ok(());
+            }
+            let scorer = self.rescorer.as_ref().expect("checked above");
             // Latch the attempt, including a broken hold or failed speculation.
             self.prefetched_hold = true;
             match scorer.prefill_prefix(&words).map_err(classify_auxiliary) {
                 Err(error @ BciError::DeviceLost(_)) => return Err(error),
-                Err(_) => scorer.reset_turn(),
+                Err(_) => {
+                    scorer.reset_turn();
+                    self.applied_context = None;
+                }
                 Ok(()) => {}
             }
         }
@@ -531,10 +738,74 @@ impl<E: BorrowMut<StreamingSession>> StudioController<E> {
             Err(error) => {
                 timing.live_qwen_error = auxiliary_error(error);
                 scorer.reset_turn();
+                self.applied_context = None;
                 self.disable_live();
                 Ok(None)
             }
         }
+    }
+
+    /// The first nonempty ordinary beam is repeated once with capture so
+    /// delaying terminal collection cannot change that arrival's LM decision.
+    /// Adaptive mode always drafts without capture and reuses the same source.
+    fn select_proposal(
+        &mut self,
+        hyp: &mut DecodeOutput,
+        timing: &mut ConversationPrediction,
+    ) -> Result<Option<LiveRescoreDecision>> {
+        let Some(config) = self.live.as_ref().map(|s| s.config()) else {
+            return Ok(None);
+        };
+        let adaptive = config.escalation_beam > 0;
+        let opening = !self.terminal_ready;
+        if opening {
+            let text = self.engine().tokenizer().text(&hyp.token_ids)?;
+            self.terminal_ready = !candidate_words(&text, self.preserve_digits).is_empty();
+        }
+        if adaptive {
+            require(
+                hyp.token_ids.starts_with(&self.display.committed)
+                    && hyp.token_ids.len() == hyp.token_logprobs.len()
+                    && hyp.token_logprobs.iter().all(|x| x.is_finite()),
+                "Invalid greedy prefix or confidence",
+            )?;
+            // Positive margin is a surprisal threshold. Already committed
+            // tokens cannot trigger another expensive search.
+            let low = hyp.token_logprobs[self.display.committed.len()..]
+                .iter()
+                .any(|&lp| -f64::from(lp) > config.escalation_margin)
+                || hyp.stop == Some(StopReason::Budget);
+            if !self.terminal_ready || !low {
+                timing.qwen.live_greedy_fast_paths += 1;
+                // A greedy choice can change the displayed text without
+                // refreshing the live LM's word-boundary memo.
+                self.live.as_mut().unwrap().reset_turn();
+                return Ok(None);
+            }
+            timing.qwen.live_escalations += 1;
+        } else if !self.terminal_ready {
+            return Ok(None);
+        }
+        let decision = (|| {
+            if opening || adaptive {
+                let width = if adaptive {
+                    config.escalation_beam
+                } else {
+                    self.options.beam
+                };
+                let engine = self.engine.as_mut().unwrap().borrow_mut();
+                engine.set_capture_live_nbest(true);
+                *hyp = engine.decode(&self.display.committed, width, self.budget, false)?;
+                timing.account_decoder(hyp);
+            }
+            self.live_decision(timing)
+        })();
+        // Some backends release their terminal storage when capture stops.
+        // Always copy/consume candidates first, even after a chained draft.
+        if adaptive || decision.is_err() {
+            self.engine_mut().set_capture_live_nbest(false);
+        }
+        decision
     }
 
     fn propose(
@@ -542,6 +813,8 @@ impl<E: BorrowMut<StreamingSession>> StudioController<E> {
         timing: &mut ConversationPrediction,
         chained: Option<DecodeOutput>,
     ) -> Result<Proposal> {
+        self.prime_context(timing)?;
+        let beam = self.draft_beam();
         let mut hyp = match chained {
             Some(hyp) => hyp,
             None => self
@@ -551,7 +824,7 @@ impl<E: BorrowMut<StreamingSession>> StudioController<E> {
                 .borrow_mut()
                 .decode_with_draft(
                     &self.display.committed,
-                    self.options.beam,
+                    beam,
                     self.budget,
                     false,
                     self.display.uncommitted(),
@@ -559,7 +832,7 @@ impl<E: BorrowMut<StreamingSession>> StudioController<E> {
         };
         timing.account_decoder(&hyp);
         let (mut accepted, mut bypass) = (true, false);
-        if let Some(decision) = self.live_decision(timing)? {
+        if let Some(decision) = self.select_proposal(&mut hyp, timing)? {
             hyp = decision.hypothesis;
             accepted = decision.accepted_rewrite;
             bypass = decision.bypass_acoustic_hysteresis;
@@ -580,8 +853,15 @@ impl<E: BorrowMut<StreamingSession>> StudioController<E> {
                 Ok(score)
             })?;
         }
-        let words = normalized_words(&engine.tokenizer().text(&self.display.display)?);
-        let stable = normalized_words(&engine.tokenizer().text(&self.display.committed)?).len();
+        let words = candidate_words(
+            &engine.tokenizer().text(&self.display.display)?,
+            self.preserve_digits,
+        );
+        let stable = candidate_words(
+            &engine.tokenizer().text(&self.display.committed)?,
+            self.preserve_digits,
+        )
+        .len();
         Ok(Proposal {
             words,
             stable,
@@ -598,9 +878,10 @@ impl<E: BorrowMut<StreamingSession>> StudioController<E> {
         if self.display.display.is_empty() {
             return Ok(StopReason::None);
         }
+        let beam = self.draft_beam();
         let check = self.engine.as_mut().unwrap().borrow_mut().decode(
             &self.display.display,
-            self.options.beam,
+            beam,
             self.budget,
             false,
         )?;
@@ -618,13 +899,41 @@ impl<E: BorrowMut<StreamingSession>> StudioController<E> {
         words: &[String],
         result: &mut ConversationPrediction,
     ) -> Result<()> {
-        let outcome = scorer.rescore(self.engine_mut().backend(), lm, join_words(words));
+        let outcome = (|| {
+            self.apply_context(
+                scorer.extras().cross_turn_context_turns,
+                scorer.config().format,
+            )?;
+            let engine = self.engine.as_mut().unwrap().borrow_mut();
+            // A raw replay has only one day affine. Never run Pass 2
+            // under the wrong calibration or with a partial recording
+            // (for example if a model was attached mid-turn).
+            let incomplete = self.context.recording.as_ref().is_some_and(|raw| {
+                self.context.mixed_calibration
+                    || raw.len() != self.context.encoded * engine.manifest().in_channels as usize
+            });
+            if scorer.extras().pass2_union_beam > 0
+                && (incomplete || self.context.encoded > engine.manifest().pass2_max_bins as usize)
+            {
+                return scorer.rescore_causal_fallback(engine.backend(), lm, join_words(words));
+            }
+            let revision = (scorer.extras().pass2_union_beam > 0).then(|| RevisionInput {
+                spikes: self.context.recording.as_deref().unwrap_or_default(),
+                bins: self.context.encoded as u32,
+                day: self.day.expect("active window has a recording day"),
+            });
+            scorer.rescore_with_revision(engine.backend(), lm, join_words(words), revision)
+        })();
         match outcome.map_err(classify_auxiliary) {
             Ok(Some(mut score)) => {
                 if !self.window.carry().is_empty() {
                     let with_carry = |text: &str| -> Result<String> {
                         Ok(join_words(
-                            &self.window.clone().merge(&normalized_words(text), 0)?.0,
+                            &self
+                                .window
+                                .clone()
+                                .merge(&candidate_words(text, self.preserve_digits), 0)?
+                                .0,
                         ))
                     };
                     score.live_text = join_words(&result.words);
@@ -661,7 +970,7 @@ impl<E: BorrowMut<StreamingSession>> StudioController<E> {
         spikes: &[f32],
         day: i32,
         first: Option<u32>,
-        rescorer: Option<RescoreContext<'_>>,
+        mut rescorer: Option<RescoreContext<'_>>,
     ) -> Result<ConversationPrediction> {
         if self.poisoned {
             return Err(BciError::SessionPoisoned(
@@ -697,13 +1006,16 @@ impl<E: BorrowMut<StreamingSession>> StudioController<E> {
         preroll.spikes[..day_start * c].fill(-100.);
         self.poisoned = true;
         if !self.rescore_disabled {
-            if let Some((scorer, _)) = &rescorer {
+            if let Some((scorer, lm)) = &mut rescorer {
                 self.set_rescorer(Some(scorer));
+                scorer.ensure_session(*lm)?;
             } else if self.rescorer.is_some() {
                 self.set_rescorer(None);
             }
         }
-        let result = self.advance(spikes, preroll, rescorer)?;
+        let before = self.engine().gate_only_calls();
+        let mut result = self.advance(spikes, preroll, rescorer)?;
+        result.gate_only_calls = self.engine().gate_only_calls() - before;
         self.poisoned = false;
         Ok(result)
     }
@@ -739,6 +1051,7 @@ impl<E: BorrowMut<StreamingSession>> StudioController<E> {
             && self.display.committed.len() < self.budget.saturating_sub(4).max(1) as usize
             && self.engine().can_chain_live()
         {
+            let beam = self.draft_beam();
             let (chunk, hyp) = self
                 .engine
                 .as_mut()
@@ -749,18 +1062,19 @@ impl<E: BorrowMut<StreamingSession>> StudioController<E> {
                     count as u32,
                     false,
                     &self.display.committed,
-                    self.options.beam,
+                    beam,
                     self.budget,
                     false,
                     self.display.uncommitted(),
                 )?;
-            self.context.record(&chunk, 0, &mut timing);
+            self.context.record(&chunk, spikes, 0, &mut timing);
             chained = Some(hyp);
         } else {
             // During speech a mixed packet uses the outgoing calibration.
             // The first complete packet of the new day changes the binding.
             if self.speaking() && self.bound_day != Some(day) && preroll.day_start == 0 {
                 self.engine_mut().bind_recording_day(day)?;
+                self.context.mixed_calibration = true;
                 self.bound_day = Some(day);
             }
             self.context.append(
@@ -825,7 +1139,9 @@ impl<E: BorrowMut<StreamingSession>> StudioController<E> {
                 }
             }
             // Release sees the warm cache. Four empty proposals also end a turn.
+            self.remember_endpoint(&result);
             self.reset_incremental_turn();
+            self.reset_capture();
             self.day = None;
             if result.endpoint == Endpoint::Quiet {
                 while self.history.len() > 8 {

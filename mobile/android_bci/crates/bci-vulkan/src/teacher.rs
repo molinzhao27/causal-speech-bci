@@ -1,4 +1,4 @@
-//! Prefix-sharing teacher forcing for silence-conditioned ILME. Tree indices
+//! Prefix-sharing teacher forcing for causal, revision and ILME scores. Tree indices
 //! are local to one bounded submission group; siblings never see each other.
 use crate::{context::*, tokenizer::WhisperTokenizer, weights::Tensor, *};
 use std::{collections::HashMap, sync::Arc};
@@ -247,7 +247,7 @@ impl Teacher {
                 if sum.is_finite() {
                     Ok(sum)
                 } else {
-                    Err(backend("Nonfinite ILME score"))
+                    Err(backend("Nonfinite teacher score"))
                 }
             })
             .collect()

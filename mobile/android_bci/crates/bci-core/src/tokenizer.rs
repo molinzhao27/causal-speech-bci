@@ -8,6 +8,10 @@ use std::collections::{HashMap, HashSet};
 use unicode_general_category::{get_general_category, GeneralCategory::*};
 use unicode_normalization::UnicodeNormalization;
 
+mod truecase;
+pub use truecase::truecase_for_lm;
+pub(crate) use truecase::Truecaser;
+
 pub type Words = Vec<String>;
 pub type Tokens = Vec<i32>;
 
@@ -15,9 +19,19 @@ pub type Tokens = Vec<i32>;
 /// This is not idempotent for every hyphen sequence. For already-normalized
 /// candidates (e.g. in MBR), use split_words instead.
 pub fn normalized_words(text: &str) -> Words {
+    candidate_words(text, false)
+}
+
+/// The optional display/LM path retains ASCII digits. Benchmark WER always
+/// uses normalized_words, irrespective of the active Studio settings.
+pub fn candidate_words(text: &str, preserve_digits: bool) -> Words {
     let filtered: String = text
         .bytes()
-        .filter(|b| b.is_ascii_alphabetic() || matches!(b, b' ' | b'-' | b'\''))
+        .filter(|b| {
+            b.is_ascii_alphabetic()
+                || (preserve_digits && b.is_ascii_digit())
+                || matches!(b, b' ' | b'-' | b'\'')
+        })
         .map(|b| char::from(b.to_ascii_lowercase()))
         .collect();
     split_words(

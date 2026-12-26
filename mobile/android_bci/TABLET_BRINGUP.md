@@ -2,7 +2,7 @@
 
 **Physical validation is pending on both tablets.** Run once per device and firmware. A passing host build cannot establish tablet latency, battery drain, driver reliability or clinical performance. Keep BIT-test locked. Every export, fixture generation, self-test and replay requires `--val-only`.
 
-[Run the full check](#one-command-per-tablet) · [Read the evidence](#acceptance-checks) · [Finish the physical checks](#manual-checks-on-each-tablet) · [Host measurements](#host-measurements)
+[Run the full check](#one-command-per-tablet) · [Optional Wave 4](#optional-wave-4-comparisons) · [Read the evidence](#acceptance-checks) · [Finish the physical checks](#manual-checks-on-each-tablet) · [Host measurements](#host-measurements)
 
 ## Prepare the host once
 
@@ -24,7 +24,7 @@ cargo fetch --locked --manifest-path "$android/Cargo.toml"
 bash "$verify/run_on_tablet.sh" --bringup --val-only --build-only --out "$work/build-check"
 ```
 
-Set `ANDROID_HOME` and `JAVA_HOME` before running the block. The first Gradle build may fetch dependencies. Cargo builds are offline and locked. The runner uses `glslc` from `PATH`, `GLSLC` or the NDK. It builds a fresh arm64 CLI and JNI library, verifies the 22 C exports and 16 JNI methods, then checks every ELF load segment, the JNI library's SONAME, byte identity and 16 KiB ZIP alignment in both app APKs. The 15 original JNI signatures remain available. Only positive live margins use the extra method.
+Set `ANDROID_HOME` and `JAVA_HOME` before running the block. The first Gradle build may fetch dependencies. Cargo builds are offline and locked. The runner uses `glslc` from `PATH`, `GLSLC` or the NDK. It builds a fresh arm64 CLI and JNI library, verifies the exported symbols against the C headers and Kotlin declarations, then checks every ELF load segment, the JNI library's SONAME, byte identity and 16 KiB ZIP alignment in both app APKs.
 
 Reports include trial IDs, neural inputs, decoded text and device data. Use a private local directory outside the checkout, with room for model copies, native builds and all parity captures. Keep packs immutable during the run. The runner rejects an existing output directory. Its only device staging areas are a unique directory under `/data/local/tmp/bci_verify` and a short-lived synthetic test folder in the debug app cache.
 
@@ -123,6 +123,42 @@ bash "$verify/run_on_tablet.sh" --bringup --val-only --connect "$tablet" \
 ```
 
 The runner builds the CLI, release Rust JNI, debug APK, unsigned release APK and instrumentation APK. It installs the debug app with `adb install -r -t`, stages only the verified synthetic test inputs, and runs `:app:connectedDebugAndroidTest` with Vulkan requested. It then runs independent parity suites, real-pack comparisons and a continuous paced 30-minute soak. The runner restores the screen timeout and removes its own staging files on normal exit or interruption. After a wireless disconnect, inspect `screen.json` for the exact restoration command and `adb.log` for the unique staging path. Preserve the report and use a fresh `--out` for a new run.
+
+## Optional Wave 4 comparisons
+
+The default run stays unchanged. Add `--wave4` for three extra 2B jobs and three silence controls. To include 4B, supply a **host directory** with a verified schema-2 linear 4B W4E8 pack. The runner checks the pack and stages it on the tablet with the other models. From a cached, trained Hugging Face Base snapshot, prepare it once with the following command.
+
+```bash
+q4="$work/Qwen35-4B-Base-W4E8"
+"$PYTHON" scripts/export_qwen35_metal.py --val-only --layout linear \
+  --model Qwen/Qwen3.5-4B-Base --bits 4 --embedding-bits 8 --out "$q4"
+```
+
+If you already have a schema-1 4B pack, run `"$PYTHON" "$verify/convert_qwen35_linear.py" --val-only --source "$metal4" --out "$q4"` instead. The converter streams complete 8-row tiles and checks dequantized FP16 bits against the Metal layout. Use trained weights for device benchmarks.
+
+Both [4B](https://huggingface.co/Qwen/Qwen3.5-4B-Base/raw/main/config.json) and [9B](https://huggingface.co/Qwen/Qwen3.5-9B-Base/raw/main/config.json) use 32 layers and 16 DeltaNet query/key heads. Each pair of adjacent value heads shares one query/key head after convolution. The 4B model shares its vocabulary and output weights. Its W4E8 weight file is 2,923,233,280 bytes. The exporter also accepts `--model Qwen/Qwen3.5-9B-Base` with a fresh output directory. Its independent W8 output head brings W4E8 weights to 6,510,936,064 bytes, requiring 64-bit offsets. The tablet slot accepts only 4B.
+
+After pairing and unplugging, run the following command using `inputs` from the host setup. Omit `--qwen-4b "$q4"` to run without the extra pack. For an offline check, replace `--connect "$tablet"` with `--preflight-only` and choose a new output directory.
+
+```bash
+run="$work/wave4-$(date -u +%Y%m%dT%H%M%SZ)"
+bash "$verify/run_on_tablet.sh" --bringup --val-only --connect "$tablet" \
+  --out "$run" "${inputs[@]}" --wave4 --qwen-4b "$q4" 2>&1 | tee "$run.log"
+```
+
+Each row below can also run independently by replacing `--wave4` with its flags. An explicit duration or beam overrides the preset. The normal 30-minute soak still runs last. Check the exact input IDs and hashes in `validation.json`, the per-job results under `benchmarks/` and the pass or failure of each step in `summary.json`.
+
+| Option | Required evidence and interpretation |
+| --- | --- |
+| `--idle-gate-seconds 120` | Three fresh paced runs use the same repeated dated pause and 376 arrivals each. CTC threshold 1 holds Vulkan and CPU closed. Require exactly one `encode_chunk_gate_only` call per closed arrival and no wake, text, endpoint or chained call. Threshold 0 forces the Vulkan open control to wake and chain. A dated speech clip follows the last scheduled bin only to satisfy Studio library validation. |
+| `--pass2-union-beam 8` | Use the same complete turns and 2B scorer as `qwen2b-stateless`. Require measured `pass2_ms` and a positive deduplicated `pass2_union_candidates` count matching the scored pool on every turn. Inspect changed winners, extra edits and turn p50/p95. A different winner is allowed. Beam 16 is also available. |
+| `--live-escalation-beam 8` | Paced Greedy with live 2B must exercise both Greedy fast paths and escalated beam searches, with real LM calls, no fallback and zero service or backlog deadline misses. Compare extra edits and service time against the matched Greedy run. Repeat with `--live-escalation-beam 5` in a fresh directory for Beam-5. The smoke test uses a 0.5-nat token surprisal threshold so the short sample exercises escalation. Use `--live-escalation-margin 1.5` for the native default. If no escalation occurs, coverage remains unverified. |
+| `--truecase --cross-turn-context 2` | Check incremental scoring of truecased candidates with both period and question suffixes. Require `question_scoring`, cache telemetry and history depths `0, 1, 2, 2, 0` across four complete same-day trials followed by a different recording day. Only past decoded winners condition the LM. This is a history, eviction and reset smoke test on a separate sequence, independent of `--speech-clips`. |
+| `--qwen-4b "$q4"` | Require both stateless and incremental whole-turn replay, identical final text and edit counts, nonzero measured LM time, per-turn latency and process peak RSS (`vm_hwm_bytes`). Compare with the 2B controls on the same IDs. RSS includes the replay process and does not measure all GPU allocations. |
+
+The idle duration is per arm, from 1 to 3,600 seconds. Short runs only check execution. For power comparisons use a duration long enough for the charge counter to change, and repeat at fixed brightness and similar thermal state. Each arm has its own `power.json` and `telemetry.jsonl`. Require both deadline counts to be zero and the same unplugged sensor checks as the long soak. Inspect `gate_only_calls` for one batched submission per closed arrival, including preroll rebuilds.
+
+`benchmarks/idle-comparison.json` reports mean, p50 and p95 service time, mAh and mAh/min over the observed process window. Negative signed differences mean Vulkan closed used less time or charge per minute than that control. Check `verified` before drawing conclusions. A missed deadline or missing sensor fails the comparison. A missing charge counter leaves the rate null. An unchanged counter cannot establish an energy saving. These runs include process startup, sampling and report transfer.
 
 ## Acceptance checks
 

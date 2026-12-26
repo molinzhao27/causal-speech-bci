@@ -41,6 +41,8 @@ internal class FakeEngine : Engine {
     var onIncrementalQwen: (Boolean) -> Unit = {}
     var onLiveQwen: (QwenSettings) -> Unit = {}
     val liveOptions = mutableListOf<QwenSettings>()
+    val qwenOptions = mutableListOf<QwenSettings>()
+    var onQwenOptions: (QwenSettings) -> Unit = {}
     val activeMargin get() = liveOptions.lastOrNull()?.takeIf { it.live }?.marginThreshold ?: 0.0
     var onClose: () -> Unit = {}
     var onOpen: (Settings) -> Unit = {}
@@ -82,6 +84,11 @@ internal class FakeEngine : Engine {
         called(if (options.live) "live-on" else "live-off")
         onLiveQwen(options)
         liveOptions += options
+    }
+    override fun setQwenOptions(handle: Long, options: QwenSettings) {
+        called("qwen-options")
+        onQwenOptions(options)
+        qwenOptions += options
     }
     override fun reset(handle: Long, day: Int) { called("reset") }
     override var mixedDays = false

@@ -74,17 +74,31 @@ data class QwenTelemetry(
     val liveQwenMs: Double?,
     val liveCalls: Int = 0,
     val marginSkips: Int = 0,
+    val escalations: Int = 0,
+    val greedyFastPaths: Int = 0,
+    val unionCandidates: Int = 0,
+    val pass2Ms: Double? = null,
+    val pass2Skipped: Boolean = false,
+    val contextTurns: Int? = null,
+    val questionScoring: Boolean = false,
 ) {
     companion object {
         fun parse(json: JSONObject): QwenTelemetry? {
             val calls = json.optInt("live_qwen_calls").coerceAtLeast(0)
             val skips = json.optInt("live_qwen_skipped_margin").coerceAtLeast(0)
-            if (json.isNull("cache_hit_tokens") && calls == 0 && skips == 0) return null
+            val escalations = json.optInt("live_escalations").coerceAtLeast(0)
+            val fast = json.optInt("live_greedy_fast_paths").coerceAtLeast(0)
+            val union = json.optInt("pass2_union_candidates").coerceAtLeast(0)
+            val skipped = json.optBoolean("pass2_skipped")
+            val context = json.optInt("cross_turn_context_turns", -1).takeIf { it in 0..2 }
+            val question = json.optBoolean("question_scoring")
+            if (json.isNull("cache_hit_tokens") && calls == 0 && skips == 0 &&
+                escalations == 0 && fast == 0 && union == 0 && !skipped && context == null && !question) return null
             return QwenTelemetry(
                 json.optInt("cache_hit_tokens").coerceAtLeast(0),
                 json.optInt("advanced_tokens").coerceAtLeast(0),
                 json.optBoolean("rolled_back"), json.optBoolean("memo_hit"), json.finite("live_qwen_ms"),
-                calls, skips,
+                calls, skips, escalations, fast, union, json.finite("pass2_ms"), skipped, context, question,
             )
         }
     }
@@ -119,7 +133,9 @@ data class Prediction(
                 else -> null
             }
             val lm = if (reason != null) json.optJSONObject("rescore") else null
-            val winner = lm?.optionalText("winning_text")?.takeIf { normalizedWords(it).isNotEmpty() }
+            val winner = lm?.optionalText("winning_text")?.takeIf { value ->
+                normalizedWords(value).isNotEmpty() || (lm.optBoolean("preserve_digits") && value.any { it in '0'..'9' })
+            }
             val error = json.optionalText("rescore_error") ?: lm?.optionalText("error")
             val live = lm?.optionalText("live_text") ?: text
             return Prediction(

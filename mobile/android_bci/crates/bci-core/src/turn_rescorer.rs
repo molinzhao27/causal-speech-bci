@@ -1,17 +1,20 @@
 //! Turn-end fusion. Search scores pool equivalent surface strings, but
 //! silence-conditioned teacher forcing follows one real token sequence.
 #![forbid(unsafe_code)]
-use crate::tokenizer::{join_words, normalized_words, split_words};
+use crate::tokenizer::{candidate_words, join_words, split_words, Truecaser};
 use crate::{
-    invalid, require, word_edits, Qwen35Backend, Qwen35IncrementalRun, Qwen35IncrementalSession,
-    Result, SirloinBackend, SirloinManifest, TurnCandidate, TurnRescoreConfig, TurnRescoreResult,
+    invalid, require, word_edits, Qwen35Backend, Qwen35Format, Qwen35IncrementalRun,
+    Qwen35IncrementalSession, Result, SirloinBackend, SirloinManifest, TurnCandidate,
+    TurnRescoreConfig, TurnRescoreExtras, TurnRescoreResult,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
 mod live;
+mod union;
 pub use live::{LiveIncrementalRescorer, LiveRescoreDecision};
+pub use union::RevisionInput;
 
 pub fn make_incremental_session<T: Qwen35Backend + ?Sized>(
     lm: &mut T,
@@ -31,6 +34,14 @@ pub struct QwenTelemetry {
     pub live_qwen_calls: u32,
     pub live_qwen_skipped_margin: u32,
     pub live_qwen_ms: f64,
+    pub live_escalations: u32,
+    pub live_greedy_fast_paths: u32,
+    pub pass2_union_candidates: u32,
+    pub pass2_ms: f64,
+    pub pass2_skipped: bool,
+    pub cross_turn_context_turns: Option<u32>,
+    pub question_scoring: bool,
+    pub preserve_digits: bool,
 }
 
 impl QwenTelemetry {
@@ -100,6 +111,7 @@ impl SilenceBackground {
 struct PrefixState {
     session: Option<Box<dyn Qwen35IncrementalSession>>,
     turn_end: bool,
+    prior_turns: u32,
 }
 impl std::fmt::Debug for PrefixState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -115,6 +127,9 @@ impl std::fmt::Debug for PrefixState {
 #[derive(Debug, Clone)]
 pub struct TurnRescorer {
     config: TurnRescoreConfig,
+    extras: TurnRescoreExtras,
+    truecaser: Option<Arc<Truecaser>>,
+    preserve_digits: bool,
     background: SilenceBackground,
     index: String,
     weight_sha256: String,
@@ -148,7 +163,21 @@ impl TurnRescorer {
         lm: &dyn Qwen35Backend,
         config: TurnRescoreConfig,
     ) -> Result<Self> {
+        Self::new_with_extras(whisper, lm, config, TurnRescoreExtras::default())
+    }
+
+    pub fn new_with_extras(
+        whisper: &mut dyn SirloinBackend,
+        lm: &dyn Qwen35Backend,
+        config: TurnRescoreConfig,
+        extras: TurnRescoreExtras,
+    ) -> Result<Self> {
         validate(&config)?;
+        Self::validate_extras(&extras)?;
+        require(
+            extras.pass2_union_beam == 0 || whisper.manifest().pass2_max_bins > 0,
+            "Pass-2 union requires a dual-mode pack",
+        )?;
         let index = whisper.manifest().val_index_sha256.clone();
         check_index(&index, lm)?;
         let background = SilenceBackground::for_manifest(whisper.manifest())?;
@@ -156,11 +185,47 @@ impl TurnRescorer {
         whisper.prepare_ilme_background()?;
         Ok(Self {
             config,
+            truecaser: (extras.truecase_and_question || !extras.user_lexicon.is_empty())
+                .then(|| Arc::new(Truecaser::new(&extras.user_lexicon))),
+            extras,
+            preserve_digits: false,
             background,
             index,
             weight_sha256,
             prefix: Arc::default(),
         })
+    }
+    pub fn validate_extras(extras: &TurnRescoreExtras) -> Result<()> {
+        if !matches!(extras.pass2_union_beam, 0 | 8 | 16)
+            || !(0.0..=1.0).contains(&extras.pass2_weight)
+            || extras.cross_turn_context_turns > 2
+        {
+            return Err(invalid(
+                "Invalid Pass-2 union beam, weight or conversation length",
+            ));
+        }
+        if extras.user_lexicon.len() > 4096
+            || extras
+                .user_lexicon
+                .iter()
+                .any(|s| s.len() > 256 || s.trim().is_empty() || s.chars().any(char::is_control))
+        {
+            return Err(invalid(
+                "Expected up to 4096 nonempty proper names of at most 256 UTF-8 bytes each",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn with_preserve_digits(mut self, enabled: bool) -> Self {
+        self.preserve_digits = enabled;
+        self
+    }
+    pub fn preserve_digits(&self) -> bool {
+        self.preserve_digits
+    }
+    pub fn extras(&self) -> &TurnRescoreExtras {
+        &self.extras
     }
     pub fn config(&self) -> &TurnRescoreConfig {
         &self.config
@@ -186,13 +251,44 @@ impl TurnRescorer {
         live: bool,
     ) -> Result<()> {
         let mut state = self.prefix();
-        if !turn_end && !live {
+        if !turn_end && !live && !self.needs_session() {
             state.session = None;
+            state.prior_turns = 0;
         } else if state.session.is_none() {
             check_index(&self.index, lm)?;
             state.session = Some(make_incremental_session(lm)?);
         }
         state.turn_end = turn_end;
+        Ok(())
+    }
+
+    fn needs_session(&self) -> bool {
+        self.extras.truecase_and_question || self.extras.cross_turn_context_turns > 0
+    }
+
+    pub(crate) fn ensure_session(&self, lm: &mut dyn Qwen35Backend) -> Result<()> {
+        if self.needs_session() && self.prefix().session.is_none() {
+            self.configure_incremental(lm, self.incremental_enabled(), false)?;
+        }
+        Ok(())
+    }
+
+    fn lm_text(&self, text: &str) -> String {
+        self.truecaser
+            .as_ref()
+            .map_or_else(|| text.to_owned(), |names| names.apply(text))
+    }
+
+    pub fn set_conversation_context(&self, turns: &[String], format: Qwen35Format) -> Result<()> {
+        require(turns.len() <= 2, "At most two prior turns are supported")?;
+        let turns = turns.iter().map(|s| self.lm_text(s)).collect::<Vec<_>>();
+        let mut state = self.prefix();
+        state
+            .session
+            .as_deref_mut()
+            .ok_or_else(|| invalid("Qwen session unavailable for context"))?
+            .set_conversation_context(&turns, format)?;
+        state.prior_turns = turns.len() as u32;
         Ok(())
     }
 
@@ -202,8 +298,9 @@ impl TurnRescorer {
 
     pub(crate) fn disable_live(&self) {
         let mut state = self.prefix();
-        if !state.turn_end {
+        if !state.turn_end && !self.needs_session() {
             state.session = None;
+            state.prior_turns = 0;
         }
     }
 
@@ -224,19 +321,35 @@ impl TurnRescorer {
         let mut state = self.prefix();
         if state.turn_end {
             if let Some(session) = &mut state.session {
-                session.prefill_prefix(committed_words, self.config.format)?;
+                if let Some(names) = &self.truecaser {
+                    session.prefill_prefix(
+                        &split_words(&names.apply(&join_words(committed_words))),
+                        self.config.format,
+                    )?;
+                } else {
+                    session.prefill_prefix(committed_words, self.config.format)?;
+                }
             }
         }
         Ok(())
     }
 
     pub fn reset_turn(&self) {
-        if let Some(session) = &mut self.prefix().session {
+        let mut state = self.prefix();
+        state.prior_turns = 0;
+        if let Some(session) = &mut state.session {
             session.reset_turn();
         }
     }
 
     pub fn deduplicate(paths: &[TurnCandidate]) -> Result<Vec<TurnCandidate>> {
+        Self::deduplicate_with_digits(paths, false)
+    }
+
+    fn deduplicate_with_digits(
+        paths: &[TurnCandidate],
+        preserve_digits: bool,
+    ) -> Result<Vec<TurnCandidate>> {
         let mut index = HashMap::<String, usize>::new();
         let mut seen = HashSet::new();
         let mut result = Vec::<TurnCandidate>::new();
@@ -249,7 +362,7 @@ impl TurnRescorer {
             if !seen.insert(&path.tokens) {
                 continue;
             }
-            let text = join_words(&normalized_words(&path.text));
+            let text = join_words(&candidate_words(&path.text, preserve_digits));
             if text.is_empty() {
                 continue;
             }
@@ -331,6 +444,31 @@ impl TurnRescorer {
         lm: &mut dyn Qwen35Backend,
         live_text: impl Into<String>,
     ) -> Result<Option<TurnRescoreOutput>> {
+        self.rescore_with_revision(whisper, lm, live_text, None)
+    }
+
+    pub(crate) fn rescore_causal_fallback(
+        &self,
+        whisper: &mut dyn SirloinBackend,
+        lm: &mut dyn Qwen35Backend,
+        live_text: String,
+    ) -> Result<Option<TurnRescoreOutput>> {
+        let mut causal = self.clone();
+        causal.extras.pass2_union_beam = 0;
+        let mut output = causal.rescore(whisper, lm, live_text)?;
+        if let Some(score) = &mut output {
+            score.qwen.pass2_skipped = true;
+        }
+        Ok(output)
+    }
+
+    pub fn rescore_with_revision(
+        &self,
+        whisper: &mut dyn SirloinBackend,
+        lm: &mut dyn Qwen35Backend,
+        live_text: impl Into<String>,
+        revision: Option<RevisionInput<'_>>,
+    ) -> Result<Option<TurnRescoreOutput>> {
         check_index(&self.index, lm)?;
         let m = whisper.manifest();
         require(
@@ -340,19 +478,49 @@ impl TurnRescorer {
             "turn-end model mismatch",
         )?;
         let start = Instant::now();
-        let candidates = Self::deduplicate(&whisper.turn_nbest(self.config.beam, 48)?)?;
+        let mut candidates = Self::deduplicate_with_digits(
+            &whisper.turn_nbest(self.config.beam, 48)?,
+            self.preserve_digits,
+        )?;
+        let whisper_top1 = candidates
+            .first()
+            .map(|c| c.text.clone())
+            .unwrap_or_default();
+        let mut qwen = QwenTelemetry {
+            preserve_digits: self.preserve_digits,
+            ..QwenTelemetry::default()
+        };
+        if self.extras.pass2_union_beam > 0 {
+            let pass2_start = Instant::now();
+            let input =
+                revision.ok_or_else(|| invalid("Pass-2 union requires a recording prefix"))?;
+            self.union(whisper, input, &mut candidates)?;
+            qwen.pass2_ms = pass2_start.elapsed().as_secs_f64() * 1000.;
+            qwen.pass2_union_candidates = candidates.len() as u32;
+        }
         if candidates.is_empty() {
             return Ok(None);
         }
         let searched = Instant::now();
         let paths: Vec<_> = candidates.iter().map(|p| p.tokens.clone()).collect();
-        let texts: Vec<_> = candidates.iter().map(|p| p.text.clone()).collect();
+        let texts: Vec<_> = candidates.iter().map(|p| self.lm_text(&p.text)).collect();
         let background = whisper.ilme_background_logprobs(&paths)?;
         let subtracted = Instant::now();
-        let mut qwen = QwenTelemetry::default();
-        let scores = if self.incremental_enabled() {
+        let scores = if self.incremental_enabled() || self.needs_session() {
+            self.ensure_session(lm)?;
+            qwen.question_scoring =
+                self.extras.truecase_and_question && self.config.format != Qwen35Format::RawLower;
+            if self.extras.cross_turn_context_turns > 0 {
+                qwen.cross_turn_context_turns = Some(self.prefix().prior_turns);
+            }
             let run = self.with_session(|session| {
-                session.score_incremental(&texts, self.config.format, true, None)
+                session.score_incremental_with_punct(
+                    &texts,
+                    self.config.format,
+                    true,
+                    self.extras.truecase_and_question,
+                    None,
+                )
             })?;
             qwen.record(&run, 0.);
             run.scores
@@ -363,8 +531,8 @@ impl TurnRescorer {
         let index = Self::winner(&candidates, &background, &scores, &self.config)?;
         let result = TurnRescoreResult {
             live_text: live_text.into(),
-            whisper_top1: texts[0].clone(),
-            winning_text: texts[index].clone(),
+            whisper_top1,
+            winning_text: candidates[index].text.clone(),
             candidate_count: texts.len() as u32,
             nbest_ms: (searched - start).as_secs_f64() * 1000.,
             ilme_ms: (subtracted - searched).as_secs_f64() * 1000.,

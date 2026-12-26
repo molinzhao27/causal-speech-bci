@@ -522,6 +522,41 @@ impl CpuSirloinBackend {
         select_day(&self.net.m.day_affines, &self.net.days, id)
     }
 
+    fn prepare_revision(
+        &mut self,
+        spikes: &[f32],
+        count: u32,
+        id: i32,
+    ) -> Result<(Tensor, KvBank)> {
+        // Never expose stale Pass-2 scores following a failed revision.
+        self.revision = None;
+        if !self.ready
+            || id < -1
+            || count == 0
+            || count > self.net.m.pass2_max_bins
+            || count as usize > self.live.offset - self.live.encoder.sink
+        {
+            return Err(invalid(
+                "Pass 2 requires a dual-mode pack and an arrived prefix",
+            ));
+        }
+        if spikes.is_empty() && self.reuse_frontend {
+            self.finish_gate()?;
+        }
+        let hidden = self.revision_encoder(spikes, count as usize, id)?;
+        let model = &self.net.model;
+        let mut bank = KvBank::new(
+            model.dec_layers,
+            model.heads,
+            model.d / model.heads,
+            hidden.rows,
+            self.live.encoder.sink,
+            storage(self.net.mode, Bank::Cross),
+        )?;
+        model.project_cross(&hidden, &mut bank, 0)?;
+        Ok((hidden, bank))
+    }
+
     fn revision_encoder(&self, spikes: &[f32], count: usize, id: i32) -> Result<Tensor> {
         let net = &self.net;
         let d = net.model.d;
@@ -672,8 +707,7 @@ impl SirloinBackend for CpuSirloinBackend {
                     .encode(&self.net, tap, offset, self.reuse_frontend)?;
             }
             self.net.ctc(&tap, &mut result, &mut self.live.winners)?;
-            // The public API has no separate retain/finish calls. Keep taps
-            // for a possible wake and project them only when needed.
+            // Keep taps for a possible wake and project only when needed.
             self.deferred.extend_from_slice(&tap.data);
         }
         self.live.reserved = self.live.offset + count.next_multiple_of(CHUNK);
@@ -683,6 +717,15 @@ impl SirloinBackend for CpuSirloinBackend {
         }
         result.encode_ms = start.elapsed().as_secs_f64() * 1000.0;
         Ok(result)
+    }
+
+    fn can_defer_gate_encode(&self) -> bool {
+        true
+    }
+
+    fn finish_gate_encode(&mut self) -> Result<f64> {
+        self.finish_gate()?;
+        Ok(0.) // CPU work is accounted in wall time, never GPU time.
     }
 
     fn set_capture_live_nbest(&mut self, enabled: bool) {
@@ -728,7 +771,7 @@ impl SirloinBackend for CpuSirloinBackend {
         let capture = self
             .candidates
             .as_mut()
-            .filter(|_| beam == 3)
+            .filter(|_| matches!(beam, 3 | 5 | 8))
             .map(NBest::Live);
         let mut out = self
             .net
@@ -757,30 +800,8 @@ impl SirloinBackend for CpuSirloinBackend {
         draft: &[i32],
     ) -> Result<DecodeOutput> {
         let start = Instant::now();
-        if !self.ready
-            || id < -1
-            || count == 0
-            || count > self.net.m.pass2_max_bins
-            || count as usize > self.live.offset - self.live.encoder.sink
-        {
-            return Err(invalid(
-                "Pass 2 requires a dual-mode pack and an arrived prefix",
-            ));
-        }
-        if spikes.is_empty() && self.reuse_frontend {
-            self.finish_gate()?;
-        }
-        let hidden = self.revision_encoder(spikes, count as usize, id)?;
+        let (hidden, bank) = self.prepare_revision(spikes, count, id)?;
         let model = &self.net.model;
-        let mut bank = KvBank::new(
-            model.dec_layers,
-            model.heads,
-            model.d / model.heads,
-            hidden.rows,
-            self.live.encoder.sink,
-            storage(self.net.mode, Bank::Cross),
-        )?;
-        model.project_cross(&hidden, &mut bank, 0)?;
         let encoded = Instant::now();
         let cross = Cross::from_bank(&bank);
         let mut out = model
@@ -840,19 +861,52 @@ impl SirloinBackend for CpuSirloinBackend {
             return Err(invalid("TurnSearch requires beam 8 or 16"));
         }
         self.prepare_source()?;
-        let mut finished = Vec::new();
-        let model = &self.net.model;
-        model
+        self.net
+            .model
             .decoder(&self.expanded, Storage::Float, false)
-            .search(
-                &model.tokens.prefix,
-                beam,
-                max_new.min(48),
-                true,
-                &[],
-                Some(NBest::Turn(&mut finished)),
-            )?;
+            .turn_search(beam, max_new)
+    }
+
+    fn turn_nbest_revision(
+        &mut self,
+        spikes: &[f32],
+        count: u32,
+        day: i32,
+        beam: u32,
+        max_new: u32,
+    ) -> Result<Vec<TurnCandidate>> {
+        if !matches!(beam, 8 | 16) || max_new == 0 {
+            return Err(invalid("Pass-2 TurnSearch requires beam 8 or 16"));
+        }
+        let (hidden, bank) = self.prepare_revision(spikes, count, day)?;
+        let cross = Cross::from_bank(&bank);
+        let finished = self
+            .net
+            .model
+            .decoder(&cross, Storage::Float, false)
+            .turn_search(beam, max_new)?;
+        self.revision = Some((hidden, bank));
         Ok(finished)
+    }
+
+    fn score_live_paths(&mut self, paths: &[Vec<i32>]) -> Result<Vec<f64>> {
+        self.prepare_source()?;
+        self.net
+            .model
+            .decoder(&self.expanded, Storage::Float, false)
+            .teacher(paths)
+    }
+
+    fn score_revision_paths(&mut self, paths: &[Vec<i32>]) -> Result<Vec<f64>> {
+        let (_, bank) = self
+            .revision
+            .as_ref()
+            .ok_or_else(|| invalid("Missing Pass-2 search state"))?;
+        let cross = Cross::from_bank(bank);
+        self.net
+            .model
+            .decoder(&cross, Storage::Float, false)
+            .teacher(paths)
     }
 
     fn ilme_background_logprobs(&mut self, paths: &[Vec<i32>]) -> Result<Vec<f64>> {

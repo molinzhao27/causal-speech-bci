@@ -131,7 +131,7 @@ void genericFlash() {
     uint n=step ? control[26]+control[2] : (cross ? p[6] : min(p[6],p[5]+b+1));
     // Reserve the full quantum in the FIFO but never visit a padded key.
     uint skip=p[7]>p[2] ? p[7]-p[2] : 0;
-    uint q=b*(cross ? d : 3*d)+h*width;
+    uint q=p[9]+b*(cross ? d : 3*d)+h*width;
     float query[8],acc[8];
     for(uint j=lane;j<width;j+=32) {
         query[j/32]=inputData[q+j]*inversesqrt(float(width));
@@ -170,7 +170,7 @@ void flash() {
     uint row=flashID/8, b=p[17]+row, col=4*(flashID&7u);
     uint head=64*groupX+col;
     bool cross=p[8]==3u;
-    uint q=min(b,p[15]-1u)*(cross?1:3)*p[0]+head;
+    uint q=p[9]+min(b,p[15]-1u)*(cross?1:3)*p[0]+head;
     uint visible=(cross?p[6]:min(p[6],p[5]+b+1))-p[16];
     uint start=groupZ*p[18],end=min(p[6]-p[16],start+p[18]);
     vec4 lo,hi;

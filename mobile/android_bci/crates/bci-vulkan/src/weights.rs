@@ -121,7 +121,14 @@ pub(crate) fn validate_directory(
     size: u64,
     layout: Layout,
 ) -> Result<()> {
-    if entries.is_empty() || entries.len() >= 4096 || size == 0 || size > u32::MAX as u64 {
+    // A 9B pack spans more than 4 GiB. File offsets stay u64 all the
+    // way to pread. Only the independently bounded GPU shards use u32.
+    if entries.is_empty()
+        || entries.len() >= 4096
+        || size == 0
+        || size > i64::MAX as u64
+        || (layout == Layout::Speech && size > u32::MAX as u64)
+    {
         return Err(pack_error("Invalid tensor directory or weight size"));
     }
     let mut sorted = entries.iter().collect::<Vec<_>>();
@@ -175,7 +182,7 @@ impl Weights {
             reader.pad_to(t.offset)?;
             let plane = planes(t, layout)?;
             let pitch = plane.iter().sum::<u64>();
-            let pages = layout != Layout::Speech && name == "vocab";
+            let pages = layout != Layout::Speech && matches!(name.as_str(), "vocab" | "lm_head");
             let step = if pages || t.bytes > limit {
                 if t.raw || pitch * 512 > limit {
                     return Err(pack_error("Parameter cannot fit a Vulkan weight page"));
@@ -306,6 +313,9 @@ pub(crate) enum Projection {
     Auto,
     Warp,
     Tile,
+    /// A decimated live U-Net stage stays below the cooperative tile
+    /// per quantum, even when a preroll groups several quanta.
+    PortableTile,
     Vocabulary,
 }
 #[derive(Clone, Copy, Default)]
@@ -361,7 +371,7 @@ impl Linear {
         let ops: &[u32] = match self.order {
             Projection::Auto => &[0, 1, 4],
             Projection::Warp => &[0],
-            Projection::Tile => &[1, 4],
+            Projection::Tile | Projection::PortableTile => &[1, 4],
             Projection::Vocabulary => &[3],
         };
         for &op in ops {

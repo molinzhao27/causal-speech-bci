@@ -85,6 +85,55 @@ impl Rescore {
     }
 }
 
+/// Private Android options envelope. Decode all fields before mutating the
+/// Studio handle. The LM format always follows the loaded model.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QwenOptions {
+    turn: TurnRescoreExtras,
+    preserve_digits: bool,
+    incremental: bool,
+    live: bool,
+    lambda: f64,
+    hysteresis_delta: f64,
+    word_boundary_only: bool,
+    margin_threshold: f64,
+    delay_terminal_collection: bool,
+    escalation_beam: u32,
+    escalation_margin: f64,
+}
+
+impl QwenOptions {
+    fn parse(text: &str) -> Result<Self> {
+        if text.len() > 2 * 1024 * 1024 {
+            return Err(invalid("Studio Qwen options exceed 2 MiB"));
+        }
+        let options: Self =
+            serde_json::from_str(text).map_err(|_| invalid("Invalid Studio Qwen options"))?;
+        TurnRescorer::validate_extras(&options.turn)?;
+        // Inactive sliders are still part of the atomic update. Validate
+        // their values now, before a subsequent live toggle can use them.
+        LiveIncrementalRescorer::validate_config(&options.live_config(Qwen35Format::SpokenPrompt))?;
+        Ok(options)
+    }
+
+    fn live_config(&self, format: Qwen35Format) -> LiveRescoreConfig {
+        LiveRescoreConfig {
+            format,
+            lambda: self.lambda,
+            hysteresis_delta: self.hysteresis_delta,
+            include_suffix: false,
+            word_boundary_only: self.word_boundary_only,
+            margin_threshold: self.margin_threshold,
+            delay_terminal_collection: self.delay_terminal_collection,
+            escalation_beam: self.escalation_beam,
+            escalation_margin: self.escalation_margin,
+            truecase_and_question: self.turn.truecase_and_question,
+            cross_turn_context_turns: self.turn.cross_turn_context_turns,
+        }
+    }
+}
+
 struct Studio {
     controller: StudioController,
     policy: DecodePolicy,
@@ -179,6 +228,31 @@ impl StudioHandle {
         Ok(())
     }
 
+    pub(crate) fn set_qwen_options(&self, text: &str) -> Result<()> {
+        let options = QwenOptions::parse(text)?;
+        let mut state = self.lock();
+        let Studio {
+            controller,
+            rescore,
+            ..
+        } = &mut *state;
+        let current = rescore
+            .as_mut()
+            .ok_or_else(|| invalid("Enable a Qwen model first"))?;
+        let config = current.scorer.config().clone();
+        let live = options.live.then(|| options.live_config(config.format));
+        let next = TurnRescorer::new_with_extras(
+            controller.engine_mut().backend(),
+            current.model.as_ref(),
+            config,
+            options.turn,
+        )?
+        .with_preserve_digits(options.preserve_digits);
+        controller.install_rescorer(&next, current.model.as_mut(), options.incremental, live)?;
+        current.scorer = next;
+        Ok(())
+    }
+
     // JNI supplies an unsigned byte and C supplies an int. Check the raw
     // flags before converting them, including when disabling live scoring.
     pub(crate) fn set_incremental_qwen(&self, enabled: i32) -> Result<()> {
@@ -241,6 +315,7 @@ impl StudioHandle {
             include_suffix: false,
             word_boundary_only: word_boundary_only != 0,
             margin_threshold,
+            ..LiveRescoreConfig::default()
         };
         controller.set_live_qwen_rescore(Some(config), Some(rescore.model.as_mut()))
     }
@@ -314,8 +389,13 @@ impl StudioHandle {
         controller.rewind(false);
         let (model, existing) = match rescore.as_mut().map(Rescore::context) {
             Some((scorer, model)) => {
-                options.incremental_qwen = scorer.incremental_enabled();
-                (Some(model), options.incremental_qwen.then_some(scorer))
+                let turn = options.modes.split(',').any(|m| m.trim() == "turn_rescore");
+                if turn {
+                    options.incremental_qwen = scorer.incremental_enabled();
+                    options.turn_extras = scorer.extras().clone();
+                    options.preserve_digits = scorer.preserve_digits();
+                }
+                (Some(model), turn.then_some(scorer))
             }
             None => (None, None),
         };
@@ -395,6 +475,35 @@ impl FettuccineHandle {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn android_options_validate_live_and_turn_values_before_any_model_change() {
+        let options = json!({
+            "turn": TurnRescoreExtras::default(), "preserve_digits": false,
+            "incremental": false, "live": false, "lambda": 0.3, "hysteresis_delta": 2.,
+            "word_boundary_only": false, "margin_threshold": 1.5, "delay_terminal_collection": true,
+            "escalation_beam": 8, "escalation_margin": 0.5,
+        });
+        assert!(QwenOptions::parse(&options.to_string()).is_ok());
+        for (key, bad) in [
+            ("lambda", -1.),
+            ("hysteresis_delta", -0.1),
+            ("margin_threshold", -1.),
+            ("escalation_margin", -1.),
+            ("unknown", 1.),
+        ] {
+            let mut invalid = options.clone();
+            invalid[key] = json!(bad);
+            assert!(QwenOptions::parse(&invalid.to_string()).is_err());
+        }
+        let mut invalid = options.clone();
+        invalid["escalation_beam"] = json!(6);
+        assert!(QwenOptions::parse(&invalid.to_string()).is_err());
+        let mut invalid = options;
+        invalid["turn"]["user_lexicon"] = json!(["A\nB"]);
+        assert!(QwenOptions::parse(&invalid.to_string()).is_err());
+        assert!(QwenOptions::parse(&" ".repeat(2 * 1024 * 1024 + 1)).is_err());
+    }
 
     #[test]
     fn drop_old_lm_before_loading_and_keep_disabled_on_error() {

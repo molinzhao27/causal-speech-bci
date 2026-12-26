@@ -32,8 +32,10 @@ from convert_qwen35_linear import (
     TOKENIZER,
     WEIGHTS,
     _validate,
+    panel_rows,
     unpack_linear,
     unpack_metal,
+    validate_model,
 )
 from pack_io import new_directory, read_json, validation, verify_file, write_json
 from qwen35_reference import FORMATS, tokenize
@@ -131,33 +133,43 @@ class Tokenizer:
         return ids
 
 
-def weights(seed):
+def weights(seed, *, model=None):
+    """Shrink the residual and MLP while preserving both attention layouts."""
     rng = torch.Generator().manual_seed(seed)
+    cfg = q35.model_config(model or q35.SUPPORTED_MODELS[0])
+    k = cfg["linear_num_key_heads"] * cfg["linear_key_head_dim"]
+    heads = cfg["linear_num_value_heads"]
+    v = heads * cfg["linear_value_head_dim"]
+    q = cfg["num_attention_heads"] * cfg["head_dim"]
+    kv = cfg["num_key_value_heads"] * cfg["head_dim"]
+    bits = 4 if model in q35.LARGE_MODELS else 8
 
     def rand(*shape, std=0.023):
         return torch.randn(*shape, generator=rng) * std
 
     # bits=0 retains unquantized FP32. Gate norm is already an un-offset scale.
     tensors = {"vocab": (rand(V, D), 8), "norm": (1 + rand(D), 0)}
+    if not cfg["tie_word_embeddings"]:
+        tensors["lm_head"] = (rand(V, D), 8)
     for i, kind in enumerate(LAYERS):
         p = f"{i}."
         tensors[p + "pre"] = (1 + rand(D), 0)
         tensors[p + "post"] = (1 + rand(D), 0)
         if kind == "linear_attention":
-            tensors[p + "in"] = (rand(8192, D), 8)
-            tensors[p + "ab"] = (rand(32, D), 0)
-            tensors[p + "conv"] = (rand(4, 6144, std=0.25), 0)
-            tensors[p + "gate"] = (torch.cat([rand(16), rand(16) - 1, 1 + rand(128)]), 0)
+            tensors[p + "in"] = (rand(2 * k + 2 * v, D), bits)
+            tensors[p + "ab"] = (rand(2 * heads, D), 0)
+            tensors[p + "conv"] = (rand(4, 2 * k + v, std=0.25), 0)
+            tensors[p + "gate"] = (torch.cat([rand(heads), rand(heads) - 1, 1 + rand(128)]), 0)
         else:
-            tensors[p + "in"] = (rand(5120, D), 8)
+            tensors[p + "in"] = (rand(2 * (q + kv), D), bits)
             tensors[p + "qk"] = (1 + rand(512), 0)
-        tensors[p + "out"] = (rand(D, 2048, std=0.006), 8)
-        tensors[p + "ff"] = (rand(2 * FF, D), 8)
-        tensors[p + "down"] = (rand(D, FF), 8)
+        tensors[p + "out"] = (rand(D, v if kind == "linear_attention" else q, std=0.006), bits)
+        tensors[p + "ff"] = (rand(2 * FF, D), bits)
+        tensors[p + "down"] = (rand(D, FF), bits)
     return tensors
 
 
-def write_pack(directory, tensors, layout, index, *, val_only):
+def write_pack(directory, tensors, layout, index, *, val_only, model=None):
     if not val_only:
         raise ValueError("Expected --val-only")
     validation({"split": "val", "val_index_sha256": index})
@@ -187,6 +199,9 @@ def write_pack(directory, tensors, layout, index, *, val_only):
                 "split": "val",
                 "val_index_sha256": index,
             }
+            if model in q35.LARGE_MODELS:
+                manifest["modelName"] = "synthetic/" + model.split("/")[1].replace("-Base", "-tiny-Base")
+                manifest.update(q35.head_metadata(q35.model_config(model)))
         if layout == "linear":
             manifest = q35.linear_manifest(manifest, index)
         write_json(root / MANIFEST, manifest)
@@ -209,33 +224,82 @@ def load_tiny(directory, index, *, val_only):
     return _unpack_tensors(directory, manifest)
 
 
+class _PackedWeights:
+    """Project from disk in row panels without a ~36 GB FP32 copy of 9B."""
+
+    def __init__(self, directory, manifest):
+        self.path = directory / WEIGHTS
+        self.entries = manifest["tensors"]
+        self.linear = manifest["schema"] == 2
+        if (manifest["schema"], manifest.get("layout", "metal_simd")) not in ((1, "metal_simd"), (2, "linear")):
+            raise ValueError("Invalid Qwen schema or layout")
+        tied = "lm_head" not in self.entries
+        if manifest.get("tieWordEmbeddings", tied) is not tied:
+            raise ValueError("Qwen output head disagrees with tieWordEmbeddings")
+        _validate(self.entries, manifest["weightBytes"])
+
+    def __contains__(self, name):
+        return name in self.entries
+
+    def _panel(self, file, name, start, count):
+        entry = self.entries[name]
+        base, rows, cols, bits = (entry[k] for k in ("offset", "rows", "cols", "bits"))
+        stride = entry["bytes"] // rows
+        # Schema 2 stores every group's metadata after the entire code plane.
+        codes = cols * bits // 8 if self.linear and bits in (4, 6, 8) else stride
+        meta = stride - codes
+        file.seek(base + start * codes)
+        block = file.read(count * codes)
+        if meta:
+            file.seek(base + rows * codes + start * meta)
+            block += file.read(count * meta)
+        unpack = unpack_linear if self.linear else unpack_metal
+        panel = unpack(block, bits, count, cols)
+        if not np.isfinite(panel).all():
+            raise ValueError(f"Nonfinite Qwen tensor {name}")
+        return torch.from_numpy(panel.astype("f4"))
+
+    def panels(self, name):
+        entry = self.entries[name]
+        rows = entry["rows"]
+        step = panel_rows(entry["cols"], 1024)
+        with self.path.open("rb") as file:
+            for start in range(0, rows, step):
+                yield start, self._panel(file, name, start, min(rows - start, step))
+
+    def __getitem__(self, name):
+        # The streamed scorer only requests complete, small FP32 coefficients.
+        entry = self.entries[name]
+        w = torch.empty(entry["rows"], entry["cols"], dtype=torch.float32)
+        for start, panel in self.panels(name):
+            w[start : start + len(panel)].copy_(panel)
+        return w
+
+    def embed(self, tokens):
+        # One Metal tile covers eight adjacent tokens. Read each touched tile once.
+        ids = tokens.tolist()
+        with self.path.open("rb") as file:
+            tiles = {i: self._panel(file, "vocab", 8 * i, 8) for i in {token // 8 for token in ids}}
+        return torch.stack([tiles[token // 8][token % 8] for token in ids])
+
+
+def _linear(x, weights, name):
+    # A tiny trie can switch BLAS from GEMM to a different reduction kernel
+    # than the flat batch. Stabilize ties before the next FP16 rounding.
+    count = len(x)
+    if count < 8 and name not in ("vocab", "lm_head"):
+        x = F.pad(x, (0, 0, 0, 8 - count))
+    if not isinstance(weights, _PackedWeights):
+        return F.linear(x, weights[name])[:count]
+    out = x.new_empty((len(x), weights.entries[name]["rows"]))
+    for start, panel in weights.panels(name):
+        out[:, start : start + len(panel)] = F.linear(x, panel)
+    return out[:count]
+
+
 def _unpack_tensors(directory, manifest):
-    """Convert to FP32 in bounded panels, including the tied 248k-token head."""
-    _validate(manifest["tensors"], manifest["weightBytes"])
-    linear = manifest["schema"] == 2
-    unpack = unpack_linear if linear else unpack_metal
-    arrays = {}
-    with (directory / WEIGHTS).open("rb") as file:
-        for name, entry in manifest["tensors"].items():
-            base, rows, cols, bits = (entry[k] for k in ("offset", "rows", "cols", "bits"))
-            stride = entry["bytes"] // rows
-            # Schema 2 stores every group's metadata after the entire code plane.
-            codes = cols * bits // 8 if linear and bits in (4, 6, 8) else stride
-            meta = stride - codes
-            w = torch.empty(rows, cols, dtype=torch.float32)
-            for start in range(0, rows, 1024):
-                n = min(rows - start, 1024)
-                file.seek(base + start * codes)
-                block = file.read(n * codes)
-                if meta:
-                    file.seek(base + rows * codes + start * meta)
-                    block += file.read(n * meta)
-                panel = unpack(block, bits, n, cols)
-                if not np.isfinite(panel).all():
-                    raise ValueError(f"Nonfinite Qwen tensor {name}")
-                w[start : start + n].copy_(torch.from_numpy(panel.astype("f4")))
-            arrays[name] = w
-    return arrays
+    reader = _PackedWeights(directory, manifest)
+    return {name: reader[name] for name in reader.entries}
 
 
 @torch.inference_mode()
@@ -249,13 +313,11 @@ def packed_reference(directory, manifest, corpus, *, val_only):
     if manifest.get("is_architecture_stub"):
         packed = load_tiny(directory, index, val_only=True)
     else:
-        if (
-            q35.MODELS.get(manifest["modelName"]) != (manifest["hidden"], manifest["intermediate"])
-            or manifest["layerTypes"] != q35.LAYERS
-            or manifest["vocabulary"] != q35.VOCAB
-        ):
-            raise ValueError("Unexpected Qwen architecture")
-        packed = _unpack_tensors(directory, manifest)
+        validate_model(manifest)
+        if manifest["modelName"] in q35.LARGE_MODELS:
+            packed = _PackedWeights(directory, manifest)
+        else:
+            packed = _unpack_tensors(directory, manifest)
     tok = Tokenizer(read_json(directory / TOKENIZER))
     rows, values, batch = [], [], []
 
@@ -305,16 +367,29 @@ def _rms(x, weight):
 
 def _delta(mixed, x, parents, depths, w, p):
     n = len(x)
-    convolved = torch.zeros(n, 6144)
+    conv, ab = w[p + "conv"], w[p + "ab"]
+    qkv_dim = conv.shape[-1]
+    heads = ab.shape[0] // 2
+    value_dim = mixed.shape[-1] - qkv_dim
+    key_dim = (qkv_dim - value_dim) // 2
+    key_heads = key_dim // 128
+    if key_heads == 0 or heads % key_heads or value_dim != heads * 128:
+        raise ValueError("Invalid grouped DeltaNet geometry")
+    convolved = torch.zeros(n, qkv_dim)
     ancestor = torch.arange(n)
-    for tap in reversed(w[p + "conv"]):
-        convolved += mixed[ancestor, :6144] * tap * (ancestor >= 0)[:, None]
+    for tap in reversed(conv):
+        convolved += mixed[ancestor, :qkv_dim] * tap * (ancestor >= 0)[:, None]
         ancestor = torch.where(ancestor >= 0, parents[ancestor], -1)
-    q, k, v = F.silu(convolved).reshape(n, 3, 16, 128).unbind(1)
+    q, k, v = F.silu(convolved).split([key_dim, key_dim, value_dim], -1)
+    q, k, v = (t.reshape(n, -1, 128) for t in (q, k, v))
+    if heads != key_heads:
+        # V heads 2i and 2i+1 share Q/K head i, but have separate recurrent states.
+        q = q.repeat_interleave(heads // key_heads, dim=1)
+        k = k.repeat_interleave(heads // key_heads, dim=1)
     q = q * torch.rsqrt(q.square().sum(-1, keepdim=True) + 1e-6) / math.sqrt(128)
     k = k * torch.rsqrt(k.square().sum(-1, keepdim=True) + 1e-6)
-    a, b = F.linear(x, w[p + "ab"]).chunk(2, -1)
-    log_a, bias, norm = w[p + "gate"].flatten().split([16, 16, 128])
+    a, b = F.linear(x, ab).chunk(2, -1)
+    log_a, bias, norm = w[p + "gate"].flatten().split([heads, heads, 128])
     decay = (-log_a.exp() * F.softplus(a + bias)).exp()
     beta = b.sigmoid()
     # Each query walks the ancestor chain independently. No dense recurrent
@@ -328,13 +403,16 @@ def _delta(mixed, x, parents, depths, w, p):
         y += coeff * v[ancestor]
         q = decay[ancestor, :, None] * (q - coeff * keys)
         ancestor = torch.where(alive, parents[ancestor], -1)
-    return _rms(y, norm).flatten(1) * F.silu(mixed[:, 6144:])
+    return _rms(y, norm).flatten(1) * F.silu(mixed[:, qkv_dim:])
 
 
 def _gqa(mixed, parents, depths, w, p):
     n = len(mixed)
-    q, gate = mixed[:, :4096].reshape(n, 8, 512).chunk(2, -1)
-    k, v = mixed[:, 4096:].reshape(n, 2, 2, 256).unbind(1)
+    # Each KV head serves four gated queries, all with 256 channels.
+    kv_heads = mixed.shape[-1] // (10 * 256)
+    q_width = 4 * kv_heads * 512
+    q, gate = mixed[:, :q_width].reshape(n, 4 * kv_heads, 512).chunk(2, -1)
+    k, v = mixed[:, q_width:].reshape(n, 2, kv_heads, 256).unbind(1)
     qnorm, knorm = w[p + "qk"].flatten().chunk(2)
     angle = depths[:, None, None] * 1e7 ** (-torch.arange(32).float() / 32)
 
@@ -351,11 +429,16 @@ def _gqa(mixed, parents, depths, w, p):
         ancestors.append(row)
         row = torch.where(row >= 0, parents[row], -1)
     ancestor = torch.stack(ancestors, dim=1)
-    k = k[ancestor].repeat_interleave(4, dim=2)
-    v = v[ancestor].repeat_interleave(4, dim=2)
-    logits = (q[:, None] * k).sum(-1) / 16
-    probs = logits.masked_fill(ancestor[:, :, None] < 0, -torch.inf).softmax(1)
-    return ((probs[..., None] * v).sum(1) * gate.sigmoid()).flatten(1)
+    output = torch.empty_like(q)
+    # A 256-token path across 16 heads would otherwise gather 1 GiB per operand.
+    batch = max(1, (1 << 22) // (ancestor.shape[1] * q.shape[1] * 256))
+    for start in range(0, n, batch):
+        rows = slice(start, start + batch)
+        path = ancestor[rows]
+        logits = (q[rows, None] * k[path].repeat_interleave(4, dim=2)).sum(-1) / 16
+        probs = logits.masked_fill(path[:, :, None] < 0, -torch.inf).softmax(1)
+        output[rows] = (probs[..., None] * v[path].repeat_interleave(4, dim=2)).sum(1)
+    return (output * gate.sigmoid()).flatten(1)
 
 
 @torch.inference_mode()
@@ -364,24 +447,24 @@ def score(weights, sequences, *, trie, dtype=torch.float16, layers=LAYERS):
     tokens, parents, depths, paths = _tree(sequences, trie)
     if not len(tokens):
         return [-50.0] * len(paths), [[] for _ in paths]
-    x = weights["vocab"][tokens]
+    x = weights.embed(tokens) if isinstance(weights, _PackedWeights) else weights["vocab"][tokens]
     for i, layer in enumerate(layers):
         p = f"{i}."
         norm = _rms(x, weights[p + "pre"]).to(dtype).float()
-        mixed = F.linear(norm, weights[p + "in"])
+        mixed = _linear(norm, weights, p + "in")
         if layer == "linear_attention":
             attention = _delta(mixed, norm, parents, depths, weights, p)
         else:
             attention = _gqa(mixed, parents, depths, weights, p)
-        x = x + F.linear(attention.to(dtype).float(), weights[p + "out"])
+        x = x + _linear(attention.to(dtype).float(), weights, p + "out")
         norm = _rms(x, weights[p + "post"]).to(dtype).float()
-        up = F.linear(norm, weights[p + "ff"])
+        up = _linear(norm, weights, p + "ff")
         h = F.silu(up[:, ::2]) * up[:, 1::2]
-        x = x + F.linear(h.to(dtype).float(), weights[p + "down"])
+        x = x + _linear(h.to(dtype).float(), weights, p + "down")
     norm = _rms(x, weights["norm"]).to(dtype).float()
     scores = {}
     for start in range(0, len(norm), 32):
-        logits = F.linear(norm[start : start + 32], weights["vocab"])
+        logits = _linear(norm[start : start + 32], weights, "lm_head" if "lm_head" in weights else "vocab")
         logp = logits.log_softmax(-1)
         for path in paths:
             for node, token in path:

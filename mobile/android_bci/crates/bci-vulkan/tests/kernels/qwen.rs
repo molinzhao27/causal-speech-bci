@@ -12,8 +12,12 @@ fn failed_advance_invalidates_state_and_memo_but_a_read_failure_does_not() -> Re
     let prefix = [long.clone(), "next".into()];
     let texts = [format!("{long}x!"), format!("{long}y")];
     let reference = model.score_candidates(&texts, raw, false)?;
-    for compact in [false, true] {
-        let mut session = incremental::Session::with_layout(Arc::clone(&model.model), compact)?;
+    for layout in [
+        CacheLayout::Factors,
+        CacheLayout::Compact,
+        CacheLayout::Dense,
+    ] {
+        let mut session = incremental::Session::with_layout(Arc::clone(&model.model), layout)?;
         session.prefill_prefix(&["a".repeat(62), "next".into()], raw)?;
         assert_eq!(session.cached_token_count(), 63);
         let first = session.score_incremental(&texts, raw, true, None)?;
@@ -46,13 +50,13 @@ fn failed_advance_invalidates_state_and_memo_but_a_read_failure_does_not() -> Re
         assert!(!retry.rolled_back && !retry.memo_hit);
         assert_eq!(retry.cache_hit_tokens, 65);
         let expected = model.score_candidates(&fresh, raw, false)?;
-        if compact {
+        if layout == CacheLayout::Dense {
             assert!((retry.scores[0] - expected[0]).abs() < 0.01);
         } else {
             assert_eq!(retry.scores, expected);
         }
 
-        // Exercise a successful in-place compact promotion as well.
+        // Exercise successful growth through the dense promotion point too.
         session.reset_turn();
         session.prefill_prefix(&["a".repeat(62), "next".into()], raw)?;
         session.prefill_prefix(&prefix, raw)?;

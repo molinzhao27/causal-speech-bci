@@ -1112,3 +1112,208 @@ fn qwen_gqa_growth_to_256_reset_and_session_lifetime() {
         .unwrap();
     assert_eq!(r.tokens, r2.tokens);
 }
+
+#[test]
+fn qwen_question_forks_share_the_prefix_and_keep_the_winning_terms() {
+    use Qwen35Format::*;
+    let dir = qwen_pack(2);
+    let mut model = CpuQwen35Backend::new(&dir.source(), &Default::default()).unwrap();
+    let mut session = model.create_incremental_session().unwrap().unwrap();
+    let candidates = ["yes please", "yes there", "yes", "yes please"].map(String::from);
+    for format in [SentPeriod, SpokenPrompt] {
+        session.reset_turn();
+        let period = session
+            .score_incremental(&candidates, format, true, None)
+            .unwrap();
+        let alt: Vec<_> = candidates
+            .iter()
+            .map(|s| format!("{s}{}", if format == SentPeriod { "?" } else { "?\"" }))
+            .collect();
+        let question = session
+            .score_incremental(&alt, format, false, None)
+            .unwrap();
+        let both = session
+            .score_incremental_with_punct(&candidates, format, true, true, None)
+            .unwrap();
+        assert!(!both.memo_hit);
+        assert!(both.nodes < period.nodes + question.nodes);
+        assert!(both.rows < period.rows + question.rows);
+        if format == SentPeriod {
+            assert_eq!((period.nodes, period.rows), (both.nodes, both.rows));
+        }
+        for i in 0..candidates.len() {
+            let expected = if question.scores[i] > period.scores[i] {
+                &question
+            } else {
+                &period
+            };
+            assert_eq!(both.scores[i], expected.scores[i]);
+            assert_eq!(both.tokens[i], expected.tokens[i]);
+        }
+        assert!(
+            session
+                .score_incremental_with_punct(&candidates, format, true, true, None)
+                .unwrap()
+                .memo_hit
+        );
+        let committed = ["yes".into(), "next".into()];
+        session.prefill_prefix(&committed, format).unwrap();
+        let cached = session
+            .score_incremental_with_punct(&candidates, format, true, true, Some(&committed))
+            .unwrap();
+        assert_eq!(cached.tokens, both.tokens);
+        let pending = session
+            .score_incremental_with_punct(&candidates, format, false, true, None)
+            .unwrap();
+        assert_eq!(
+            pending.tokens,
+            session
+                .score_incremental(&candidates, format, false, None)
+                .unwrap()
+                .tokens
+        );
+    }
+}
+
+#[test]
+fn qwen_conversation_conditions_current_terms_only_and_survives_prefix_rollback() {
+    use Qwen35Format::*;
+    let dir = qwen_pack(2);
+    let mut model = CpuQwen35Backend::new(&dir.source(), &Default::default()).unwrap();
+    let mut session = model.create_incremental_session().unwrap().unwrap();
+    let previous = ["yes".into(), "go".into()];
+    let candidates = ["next".into(), "no".into()];
+    for (format, formatted, prefix) in [
+        (RawLower, "yes\ngo\nnext", "yes\ngo\n"),
+        (SentPeriod, "\nYes.\nGo.\nNext.", "\nYes.\nGo.\n"),
+        (
+            SpokenPrompt,
+            "The person said: \"Yes.\"\nThe person said: \"Go.\"\nThe person said: \"Next.\"",
+            "The person said: \"Yes.\"\nThe person said: \"Go.\"\nThe person said: \"",
+        ),
+    ] {
+        session.set_conversation_context(&previous, format).unwrap();
+        let before = session.cached_token_count();
+        assert!(before > 1);
+        let run = session
+            .score_incremental(&candidates, format, true, None)
+            .unwrap();
+        assert_eq!(run.cache_hit_tokens, before);
+        model
+            .score_candidates(&[formatted.into(), prefix.into()], RawLower, true)
+            .unwrap();
+        let flat = model.token_scores();
+        let current: Vec<f32> = flat[0][flat[1].len()..].iter().map(|&x| x as f32).collect();
+        assert_eq!(run.tokens[0], current);
+        session
+            .prefill_prefix(&["wrong".into(), "hold".into()], format)
+            .unwrap();
+        let rollback = session
+            .score_incremental(&candidates, format, true, None)
+            .unwrap();
+        assert!(rollback.rolled_back);
+        assert_eq!(rollback.tokens, run.tokens);
+        session.reset_turn();
+        let bare = session
+            .score_incremental(&candidates, format, true, None)
+            .unwrap();
+        assert_ne!(bare.tokens, run.tokens);
+        assert_eq!(
+            bare.scores,
+            model.score_candidates(&candidates, format, false).unwrap()
+        );
+        session.set_conversation_context(&previous, format).unwrap();
+        session.set_conversation_context(&[], format).unwrap();
+        assert_eq!(session.cached_token_count(), 0);
+        assert_eq!(
+            session
+                .score_incremental(&candidates, format, true, None)
+                .unwrap()
+                .scores,
+            bare.scores
+        );
+    }
+    session
+        .set_conversation_context(&["z".repeat(500)], RawLower)
+        .unwrap();
+    assert_eq!(session.cached_token_count(), 129);
+    let max = ["z".repeat(256)];
+    let run = session
+        .score_incremental(&max, RawLower, true, None)
+        .unwrap();
+    assert_eq!(
+        run.scores,
+        model.score_candidates(&max, RawLower, false).unwrap()
+    );
+}
+
+#[test]
+fn pass2_and_live_teachers_match_their_own_nbest_without_mutating_either_source() {
+    let dir = speech_pack(true, true);
+    let mut model = open_sirloin(&dir.source(), &live_config(KvCacheMode::Q8Cross)).unwrap();
+    let spikes = signal(79 * C);
+    model.reset(8).unwrap();
+    replay(&mut *model, &spikes, true);
+    assert!(model.can_defer_gate_encode());
+    assert_eq!(model.finish_gate_encode().unwrap(), 0.);
+    assert_eq!(model.finish_gate_encode().unwrap(), 0.);
+    let before = live_probe(&mut *model);
+    assert!(model.score_revision_paths(&[vec![4]]).is_err());
+    assert!(model.turn_nbest_revision(&[], 79, 8, 3, 10).is_err());
+    assert!(model.turn_nbest_revision(&[], 80, 8, 8, 10).is_err());
+    for beam in [8, 16] {
+        let causal = model.turn_nbest(beam, 10).unwrap();
+        let revision = model.turn_nbest_revision(&spikes, 79, 8, beam, 10).unwrap();
+        assert_eq!(revision.len(), beam as usize);
+        assert_eq!(
+            model.turn_nbest_revision(&[], 79, 8, beam, 10).unwrap(),
+            revision
+        );
+        let paths: Vec<_> = causal
+            .iter()
+            .chain(&revision)
+            .map(|p| p.tokens.clone())
+            .collect();
+        let live = model.score_live_paths(&paths).unwrap();
+        let pass2 = model.score_revision_paths(&paths).unwrap();
+        assert_eq!((live.len(), pass2.len()), (paths.len(), paths.len()));
+        assert_ne!(live, pass2);
+        for (t, lp) in causal
+            .iter()
+            .zip(&live)
+            .chain(revision.iter().zip(&pass2[causal.len()..]))
+        {
+            assert!(
+                (lp - t.raw_logprob).abs() < 1e-5,
+                "{} vs {lp}",
+                t.raw_logprob
+            );
+        }
+        assert_eq!(model.score_live_paths(&paths).unwrap(), live);
+        assert!(model.score_revision_paths(&[vec![WAIT]]).is_err());
+        assert!(model.score_live_paths(&[vec![EOS]]).is_err());
+        assert_same(&before, &live_probe(&mut *model));
+    }
+    model.reset(8).unwrap();
+    assert!(model.score_revision_paths(&[vec![4]]).is_err());
+}
+
+#[test]
+fn live_beam_five_and_eight_capture_preserves_the_acoustic_winner() {
+    let dir = speech_pack(true, true);
+    let mut model = open_sirloin(&dir.source(), &live_config(KvCacheMode::Fp16)).unwrap();
+    model.reset(8).unwrap();
+    replay(&mut *model, &signal(32 * C), false);
+    for beam in [5, 8] {
+        model.set_capture_live_nbest(false);
+        let acoustic = model.decode_live(PREFIX, beam, 8, false).unwrap();
+        model.set_capture_live_nbest(true);
+        let captured = model.decode_live(PREFIX, beam, 8, false).unwrap();
+        same_prediction(&acoustic, &captured);
+        let paths = model.last_live_candidates();
+        assert_eq!(paths.len(), beam as usize);
+        assert!(paths.iter().all(|p| p.acoustic_tail_sum.is_finite()
+            && matches!(p.hypothesis.stop, Some(StopReason::Eos | StopReason::Wait))));
+        same_prediction(&captured, &paths[0].hypothesis);
+    }
+}

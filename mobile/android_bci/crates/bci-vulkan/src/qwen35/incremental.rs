@@ -3,7 +3,7 @@
 use super::*;
 use bci_types::incremental::QWEN_MEMO_LIMIT;
 
-type MemoKey = (Qwen35Format, bool, Vec<String>);
+type MemoKey = (Qwen35Format, bool, bool, Vec<String>);
 
 struct Memo {
     scores: Vec<f64>,
@@ -14,6 +14,9 @@ pub(super) struct Session {
     model: Arc<Model>,
     cache: PrefixCache,
     format: Option<Qwen35Format>,
+    context: Vec<u32>,
+    context_format: Option<Qwen35Format>,
+    prior_len: usize,
     ids: Vec<u32>,
     log_probs: Vec<f32>,
     memo: HashMap<MemoKey, Memo>,
@@ -22,19 +25,29 @@ pub(super) struct Session {
 
 impl Session {
     pub(super) fn new(model: Arc<Model>) -> Result<Self> {
-        let compact = matches!(
+        let layout = if std::env::var_os("BCI_VULKAN_QWEN_COMPACT_CACHE").is_some_and(|v| v == "1")
+        {
+            CacheLayout::Compact
+        } else if matches!(
             option_env!("BCI_VK_QWEN_COMPACT_STATE"),
             Some("1" | "ON" | "true")
-        );
-        Self::with_layout(model, compact)
+        ) {
+            CacheLayout::Dense
+        } else {
+            CacheLayout::Factors
+        };
+        Self::with_layout(model, layout)
     }
 
-    pub(super) fn with_layout(model: Arc<Model>, compact: bool) -> Result<Self> {
-        let cache = PrefixCache::new(&model.lock()?.ctx.gpu, &model.m, compact)?;
+    pub(super) fn with_layout(model: Arc<Model>, layout: CacheLayout) -> Result<Self> {
+        let cache = PrefixCache::new(&model.lock()?.ctx.gpu, &model.m, layout)?;
         Ok(Self {
             model,
             cache,
             format: None,
+            context: Vec::new(),
+            context_format: None,
+            prior_len: 0,
             ids: Vec::new(),
             log_probs: Vec::new(),
             memo: HashMap::new(),
@@ -42,15 +55,35 @@ impl Session {
         })
     }
 
-    fn prepare(&mut self, format: Qwen35Format, common: &[u32]) -> bool {
+    fn prior(&self, format: Qwen35Format, room: usize) -> &[u32] {
+        if self.context_format == Some(format) {
+            &self.context[self.context.len().saturating_sub(room)..]
+        } else {
+            &[]
+        }
+    }
+
+    fn clear_prefix(&mut self) {
+        self.ids.clear();
+        self.log_probs.clear();
+        self.memo.clear();
+        self.format = None;
+        self.prior_len = 0;
+        self.valid = true;
+    }
+
+    fn prepare(&mut self, format: Qwen35Format, prior_len: usize, common: &[u32]) -> bool {
         // Empty candidates carry no evidence that a live prefix was edited.
         let rollback = !self.valid
-            || self.format.is_some_and(|old| old != format)
+            || self
+                .format
+                .is_some_and(|old| old != format || self.prior_len != prior_len)
             || (!common.is_empty() && !common.starts_with(&self.ids));
         if rollback {
-            self.reset_turn();
+            self.clear_prefix();
         }
         self.format = Some(format);
+        self.prior_len = prior_len;
         rollback
     }
 
@@ -112,11 +145,26 @@ impl Session {
 
 impl Qwen35IncrementalSession for Session {
     fn reset_turn(&mut self) {
-        self.ids.clear();
-        self.log_probs.clear();
-        self.memo.clear();
-        self.format = None;
-        self.valid = true;
+        self.clear_prefix();
+        self.context.clear();
+        self.context_format = None;
+    }
+
+    fn set_conversation_context(
+        &mut self,
+        previous: &[String],
+        format: Qwen35Format,
+    ) -> Result<()> {
+        if previous.len() > 2 || previous.iter().any(|text| text.len() > 4096) {
+            return Err(invalid("Invalid Qwen conversation history"));
+        }
+        self.reset_turn();
+        self.context = self.model.tokenizer.conversation_tokens(previous, format);
+        if !self.context.is_empty() {
+            self.context_format = Some(format);
+            self.prefill_prefix(&[], format)?;
+        }
+        Ok(())
     }
 
     fn cached_token_count(&self) -> u32 {
@@ -130,12 +178,14 @@ impl Qwen35IncrementalSession for Session {
     fn prefill_prefix(&mut self, committed: &[String], format: Qwen35Format) -> Result<()> {
         let model = Arc::clone(&self.model);
         let mut engine = model.lock()?;
-        let prefix = self.safe(committed, format);
-        let target = prefix.ids.len();
-        if target > MAX_PREFIX as usize {
+        let mut prefix = self.safe(committed, format);
+        if prefix.ids.len() > MAX_PREFIX as usize {
             return Err(invalid("Qwen prefix exceeds the token budget"));
         }
-        self.prepare(format, &prefix.ids);
+        let prior = self.prior(format, MAX_PREFIX as usize - prefix.ids.len());
+        prefix.prepend(prior);
+        let target = prefix.ids.len();
+        self.prepare(format, prior.len(), &prefix.ids);
         if target > self.ids.len() {
             self.execute(
                 &mut engine,
@@ -156,10 +206,39 @@ impl Qwen35IncrementalSession for Session {
         include_suffix: bool,
         committed: Option<&[String]>,
     ) -> Result<Qwen35IncrementalRun> {
+        self.score_incremental_with_punct(candidates, format, include_suffix, false, committed)
+    }
+
+    fn score_incremental_with_punct(
+        &mut self,
+        candidates: &[String],
+        format: Qwen35Format,
+        include_suffix: bool,
+        allow_question: bool,
+        committed: Option<&[String]>,
+    ) -> Result<Qwen35IncrementalRun> {
         // In particular, a memo hit must not mask VK_ERROR_DEVICE_LOST.
         let model = Arc::clone(&self.model);
         let mut engine = model.lock()?;
-        let sequences = self.model.sequences(candidates, format, include_suffix)?;
+        let punct = include_suffix && allow_question && format != Qwen35Format::RawLower;
+        let mut sequences = model.sequences(candidates, format, include_suffix)?;
+        if punct {
+            for i in 0..candidates.len() {
+                let alternate = model.tokenizer.question(&sequences[i], format);
+                sequences.push(alternate);
+            }
+        }
+        // Use one retained history for all paths, including both suffixes.
+        let longest = sequences.iter().map(|s| s.ids.len()).max().unwrap_or(0);
+        let room = (MAX_PREFIX as usize + 1)
+            .checked_sub(longest)
+            .ok_or_else(|| invalid("Qwen context exceeds 257 tokens"))?;
+        let prior = self.prior(format, room);
+        let prior_len = prior.len();
+        for seq in &mut sequences {
+            seq.prepend(prior);
+        }
+        let slots = sequences.len();
         let (indices, scored): (Vec<_>, Vec<_>) = sequences
             .into_iter()
             .enumerate()
@@ -177,7 +256,7 @@ impl Qwen35IncrementalSession for Session {
             common = &common[..matching];
         }
         let mut run = Qwen35IncrementalRun {
-            rolled_back: self.prepare(format, common),
+            rolled_back: self.prepare(format, prior_len, common),
             ..Default::default()
         };
         let length = self.ids.len();
@@ -185,7 +264,8 @@ impl Qwen35IncrementalSession for Session {
         if !scored.is_empty() {
             run.cache_hit_tokens = length as u32;
             if let Some(words) = committed {
-                let prefix = self.safe(words, format);
+                let mut prefix = self.safe(words, format);
+                prefix.prepend(self.prior(format, prior_len));
                 // Compare even the final shared token. It can veto a commit
                 // although it has no transformer node of its own.
                 let check = common.len().min(prefix.ids.len());
@@ -195,7 +275,7 @@ impl Qwen35IncrementalSession for Session {
                 }
             }
         }
-        let key = (format, include_suffix, candidates.to_vec());
+        let key = (format, include_suffix, punct, candidates.to_vec());
         if target == length {
             if let Some(saved) = self.memo.get(&key) {
                 run.tokens.clone_from(&saved.tokens);
@@ -204,7 +284,7 @@ impl Qwen35IncrementalSession for Session {
                 return Ok(run);
             }
         }
-        run.tokens.resize_with(candidates.len(), Vec::new);
+        run.tokens.resize_with(slots, Vec::new);
         if !scored.is_empty() {
             self.execute(&mut engine, &scored, target, false, &indices, &mut run)?;
         }
@@ -219,6 +299,17 @@ impl Qwen35IncrementalSession for Session {
                 }
             })
             .collect();
+        if punct {
+            let n = candidates.len();
+            for i in 0..n {
+                if run.scores[i + n] > run.scores[i] {
+                    run.scores.swap(i, i + n);
+                    run.tokens.swap(i, i + n);
+                }
+            }
+            run.scores.truncate(n);
+            run.tokens.truncate(n);
+        }
         if self.memo.len() >= QWEN_MEMO_LIMIT && !self.memo.contains_key(&key) {
             self.memo.clear();
         }

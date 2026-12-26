@@ -100,6 +100,116 @@ fn exact(a: &Arrival, b: &Arrival) {
 }
 
 const BUDGET: u32 = 12;
+
+/// Optional colon-separated validation fixture directories, each containing
+/// pack/ and fp16/trial_0.f32. Time idle packets separately from wake-up.
+#[test]
+fn paired_gate_idle_and_batched_wake() -> Result<()> {
+    type GateSnapshot = (Vec<f32>, ForcedLogitsResult, DecodeOutput, [Vec<u32>; 2]);
+    let paths = std::env::var_os("BCI_VULKAN_GATE_BENCH_PACKS");
+    let local = paths.is_none().then(|| support::speech(2));
+    let cases = match paths {
+        Some(paths) => std::env::split_paths(&paths)
+            .map(|p| (PackSource::from_dir(p.join("pack")), Some(p)))
+            .collect::<Vec<_>>(),
+        None => vec![(local.as_ref().unwrap().source(), None)],
+    };
+    for (source, dir) in cases {
+        let mut e = VulkanSirloinBackend::open(&source, &RuntimeConfig::default())?;
+        let m = e.manifest();
+        assert!(m.is_architecture_stub && m.split == "val");
+        let (d, tap, c) = (m.d_model, m.ctc_tap, m.in_channels as usize);
+        let samples = if let Some(p) = &dir {
+            assert_eq!((d, m.n_enc_layers, m.n_dec_layers), (768, 12, 12));
+            std::fs::read(p.join("fp16/trial_0.f32"))?
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .take(PREROLL as usize * c)
+                .map(|x| f32::from_le_bytes(*x))
+                .collect::<Vec<_>>()
+        } else {
+            support::spikes(PREROLL as usize)
+        };
+        assert_eq!(samples.len(), PREROLL as usize * c);
+        let prefix = e.whisper.prefix().to_vec();
+        let mut full = vec![];
+        let mut idle = vec![];
+        let mut preroll = vec![];
+        let mut wake = vec![];
+        let rounds = if dir.is_some() { 13 } else { 3 };
+        for i in 0..rounds {
+            let mut reference: Option<GateSnapshot> = None;
+            for (gate, batch) in [(i % 2 != 0, false), (i % 2 == 0, false), (true, true)] {
+                e.reset(8)?;
+                let mut ctc = Vec::new();
+                let step = if batch { PREROLL } else { QUANTUM };
+                let start = e.ctx.submissions;
+                for x in samples.chunks_exact(step as usize * c) {
+                    let result = if gate {
+                        e.encode_chunk_gate_only(x, step, false)?
+                    } else {
+                        e.encode_chunk(x, step, false)?
+                    };
+                    if i > 1 {
+                        if batch {
+                            &mut preroll
+                        } else if gate {
+                            &mut idle
+                        } else {
+                            &mut full
+                        }
+                        .push(result.gpu_ms);
+                    }
+                    for (blank, nonblank) in result
+                        .ctc_blank_prob_fp16
+                        .into_iter()
+                        .zip(result.ctc_nonblank_prob_fp32)
+                    {
+                        ctc.extend([blank, nonblank]);
+                    }
+                }
+                let before = e.ctx.submissions;
+                assert_eq!(before - start, u64::from(PREROLL / step));
+                let gpu = e.finish_gate_encode()?;
+                assert_eq!(e.ctx.submissions - before, u64::from(gate));
+                if gate && !batch && i > 1 {
+                    wake.push(gpu);
+                }
+                let probe = e.probe_forced(&prefix, false)?;
+                let out = e.decode_live(&prefix, 3, 4, false)?;
+                let kv = packed(&mut e)?;
+                if let Some((prob, prior, dec, rings)) = &reference {
+                    same_floats(&ctc, prob);
+                    same_floats(&probe.encoder_hidden, &prior.encoder_hidden);
+                    same_floats(&probe.logits, &prior.logits);
+                    same_decode(&out, dec);
+                    assert!(kv == *rings, "deferred KV mismatch, D={d}, {tap:?}");
+                }
+                reference = Some((ctc, probe, out, kv));
+            }
+        }
+        let mut paired = full
+            .iter()
+            .zip(&idle)
+            .map(|(a, b)| a - b)
+            .collect::<Vec<_>>();
+        let mut nine = idle
+            .as_chunks::<9>()
+            .0
+            .iter()
+            .map(|x| x.iter().sum())
+            .collect::<Vec<_>>();
+        let (normal, gate) = (median(&mut full), median(&mut idle));
+        eprintln!(
+            "Gate D={d} {tap:?} n={} GPU p50 {normal:.4} -> {gate:.4} ms per 16 bins, saving {:.4} ms ({:.3}x), paired median {:.4} ms, 144-bin wake p50 {:.4} ms, 144-bin preroll (9 calls vs 1) {:.4} -> {:.4} ms",
+            full.len(), normal - gate, normal / gate, median(&mut paired), median(&mut wake), median(&mut nine), median(&mut preroll)
+        );
+    }
+    assert_eq!(validation_counts().0, 0);
+    Ok(())
+}
+
 #[test]
 fn paired_live_replay_and_compact_activation_parity() -> Result<()> {
     let path = std::env::var_os("BCI_VULKAN_BENCH_PACK").map(std::path::PathBuf::from);

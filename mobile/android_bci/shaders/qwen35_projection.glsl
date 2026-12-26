@@ -24,26 +24,44 @@ vec4 tileInput(uint t,uint k) {
     return vec4(unpackHalf(x[j]),unpackHalf(x[j+1]));
 }
 #include "common_tile.glsl"
+float residual(uint row,uint i) {
+    uint at=row*p[0]+i;
+    float a=uintBitsToFloat(x[at]);
+    if(row<p[3]) for(uint z=0;z<p[2];++z) a+=uintBitsToFloat(edges[z*p[3]*p[0]+at]);
+    return a;
+}
+void emitNorm(uint row,uint t,uint d,uint j,float inv,vec2 a) {
+    if(p[2]!=0) {
+        x[row*d+j]=floatBitsToUint(a.x);
+        x[row*d+j+1]=floatBitsToUint(a.y);
+    }
+    vec2 scale=uintBitsToFloat(uvec2(w[j],w[j+1]));
+    y[(t*d+j)/2]=packHalf(a*inv*scale);
+}
 void q35Norm() {
     uint d=p[0],t=groupX,row=p[1]!=0 ? offsets[t] : t;
+    uint lid=localIndex,stripe=lid&31u;
+    uint stop=FUSION==0u ? d : 2048u;
     float sum=0.0;
-    for(uint i=lane;i<d;i+=32) {
-        uint at=row*d+i;
-        float a=uintBitsToFloat(x[at]);
-        if(row<p[3]) for(uint z=0;z<p[2];++z) a+=uintBitsToFloat(edges[z*p[3]*d+at]);
+    for(uint i=stripe;i<stop;i+=32) {
+        float a=residual(row,i);
         sum+=a*a;
-        if(owner) tileW[i]=a;
+        if(lid<32u) tileW[i]=a;
+    }
+    // Keep the same lane-stripe sum and reuse the GEMM tile. Both
+    // overflow loops specialize away through D=2048.
+    if(FUSION!=0u) for(uint i=2048+stripe;i<d;i+=32) {
+        float a=residual(row,i);
+        sum+=a*a;
     }
     float inv=inversesqrt(warp32_sum(sum)/float(d)+1.e-6);
     barrier();
-    if(owner) for(uint j=lane*2;j<d;j+=64) {
-        vec2 a=vec2(tileW[j],tileW[j+1]);
-        if(p[2]!=0) {
-            x[row*d+j]=floatBitsToUint(a.x);
-            x[row*d+j+1]=floatBitsToUint(a.y);
-        }
-        vec2 scale=uintBitsToFloat(uvec2(w[j],w[j+1]));
-        y[(t*d+j)/2]=packHalf(a*inv*scale);
+    if(lid<32u) {
+        for(uint j=lid*2;j<stop;j+=64)
+            emitNorm(row,t,d,j,inv,vec2(tileW[j],tileW[j+1]));
+        // Only the writer of each pair rereads it after the barrier.
+        if(FUSION!=0u) for(uint j=2048+lid*2;j<d;j+=64)
+            emitNorm(row,t,d,j,inv,vec2(residual(row,j),residual(row,j+1)));
     }
 }
 // p = cols, shard rows, token count, shard start, full width, input

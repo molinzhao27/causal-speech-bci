@@ -15,6 +15,11 @@ FIXTURE_COUNTS = {"sirloin": 7, "fettuccine": 30, "qwen35": 6, "studio": 1}
 FRAME_BYTES = 512 * 2
 
 
+def scheduled_arrivals(seconds):
+    # First arrival at zero, last at or after the requested duration.
+    return (seconds * 1000 + 319) // 320 + 1
+
+
 def fixture_archive(root, out):
     """Stage only files the native instrumentation suite uses, including its optional LM."""
     from qwen35_fixture import weights, write_pack
@@ -64,20 +69,27 @@ def qwen_precision(manifest, size):
     )
     bits = {v["bits"] for k, v in manifest["tensors"].items() if k != "vocab"} - {0}
     require(manifest["tensors"]["vocab"]["bits"] == 8, "Expected 8-bit tied Qwen vocabulary")
+    if size == "4B":
+        from convert_qwen35_linear import validate_model
+
+        validate_model(manifest)
     if bits == {4}:
         return "W4E8"
-    require(size == "0.8B" and bits == {8}, "Expected W4E8 for 2B, W4E8 or W8 for 0.8B")
+    require(size == "0.8B" and bits == {8}, "Expected W4E8 for 2B or 4B, W4E8 or W8 for 0.8B")
     return "W8"
 
 
 def load_models(args, index, offline_index):
     packs, manifests, info = {}, {}, {}
-    for name, pipeline, size in (
+    models = [
         ("sirloin", "sirloin", None),
         ("fettuccine", "fettuccine", None),
         ("qwen08b", "qwen35", "0.8B"),
         ("qwen2b", "qwen35", "2B"),
-    ):
+    ]
+    if getattr(args, "qwen4b", None):
+        models.append(("qwen4b", "qwen35", "4B"))
+    for name, pipeline, size in models:
         root = getattr(args, name).resolve(strict=True)
         manifest, files = load_pack(pipeline, root, offline_index if name == "fettuccine" else index, val_only=True)
         if size:
@@ -150,6 +162,36 @@ def _offline_window(path, corpus, manifest, folder):
     _window(folder, "fettuccine", data[:1500], row["day"], row["id"], index)
 
 
+def _idle_library(folder, studio, paused, speech, view, seconds):
+    """Repeat the same recorded pause past the final scheduled quantum."""
+    idle = folder / "idle"
+    idle.mkdir()
+    count = scheduled_arrivals(seconds) * 16
+    rows = []
+    silence = view(paused)
+    with (idle / "conversation_pack.bin").open("xb") as out:
+        while out.tell() < count * FRAME_BYTES:
+            rows.append(dict(paused, id=f"idle-{len(rows)}", offset_bins=out.tell() // FRAME_BYTES))
+            silence.tofile(out)
+        # The Studio loader requires one dated speech clip. It is never played.
+        rows.append(dict(speech, offset_bins=out.tell() // FRAME_BYTES))
+        view(speech).tofile(out)
+    manifest = dict(studio, clips=rows, sha256=sha256(idle / "conversation_pack.bin"))
+    manifest.pop("sequences", None)
+    write_json(idle / "conversation_pack.json", manifest)
+    return {"pause": paused["id"], "scheduled_bins": count, "speech_offset_bins": rows[-1]["offset_bins"]}
+
+
+def _context_selection(speech, turns):
+    """Exercise filling, eviction and a recording-day reset without inventing references."""
+    by_day = {}
+    for row in speech:
+        by_day.setdefault(row["day"], []).append(row)
+    group = next((rows for rows in by_day.values() if len(rows) >= turns + 2), None)
+    require(group and len(by_day) >= 2, f"Context smoke needs {turns + 2} same-day speech clips and a second day")
+    return [*group[: turns + 2], next(row for row in speech if row["day"] != group[0]["day"])]
+
+
 def prepare(args, folder):
     """Bind all inputs and hash all sidecars before starting adb."""
     require(args.val_only, "Expected --val-only")
@@ -203,26 +245,27 @@ def prepare(args, folder):
     require(paused is not None, "Studio needs a recorded silence control for closed-gate timing")
     clips = studio["clips"] if args.speech_clips == "all" else [*selection, paused]
     folder.mkdir(parents=True)
-    subset, rows = [], []
+    subset = []
     with (folder / "conversation_pack.bin").open("xb") as out:
         for row in clips:
             subset.append(dict(row, offset_bins=out.tell() // FRAME_BYTES))
             view(row).tofile(out)
     write_json(folder / "conversation_pack.json", dict(studio, clips=subset, sha256=sha256(folder / studio["file"])))
-    for i, row in enumerate(selection):
-        file = folder / f"speech-{i}.f16"
+
+    def speech_row(row, name):
+        file = folder / name
         view(row).tofile(file)
-        rows.append(
-            {
-                "id": row["id"],
-                "day": row["day"],
-                "num_bins": row["bins"],
-                "spikes": file.name,
-                "dtype": "<f2",
-                "spikes_sha256": sha256(file),
-                "reference": " ".join(word["text"] for word in row["words"]),
-            }
-        )
+        return {
+            "id": row["id"],
+            "day": row["day"],
+            "num_bins": row["bins"],
+            "spikes": file.name,
+            "dtype": "<f2",
+            "spikes_sha256": sha256(file),
+            "reference": " ".join(word["text"] for word in row["words"]),
+        }
+
+    rows = [speech_row(row, f"speech-{i}.f16") for i, row in enumerate(selection)]
     write_json(folder / "turns.json", {"split": "val", "val_index_sha256": index, "trials": rows})
     # Keep the prefill probes bounded even on a full-cohort run. Use the
     # exporter fixture's two lexical IDs after the pack's own prompt.
@@ -258,13 +301,33 @@ def prepare(args, folder):
         "pass2.f32",
         *(row["spikes"] for row in rows),
     ]
+    wave = {
+        key: getattr(args, key)
+        for key in ("idle_gate_seconds", "pass2_union_beam", "live_escalation_beam", "truecase", "cross_turn_context")
+        if getattr(args, key, None)
+    }
+    if getattr(args, "live_escalation_margin", None) is not None:
+        wave["live_escalation_margin"] = args.live_escalation_margin
+    extra = {}
+    if wave:
+        extra["wave4"] = wave
+    if seconds := wave.get("idle_gate_seconds"):
+        extra["idle"] = _idle_library(folder, studio, paused, selection[0], view, seconds)
+        generated.extend(["idle/conversation_pack.json", "idle/conversation_pack.bin"])
+    if turns := wave.get("cross_turn_context"):
+        context = [speech_row(row, f"context-{i}.f16") for i, row in enumerate(_context_selection(speech, turns))]
+        write_json(folder / "context.json", {"split": "val", "val_index_sha256": index, "trials": context})
+        extra["context_ids"] = [row["id"] for row in context]
+        generated.extend(["context.json", *(row["spikes"] for row in context)])
     inventory = {
+        **extra,
         "split": "val",
         "val_index_sha256": index,
         "offline_index": offline_index,
         "models": info,
         "clips": [row["id"] for row in clips],
         "speech_count": count,
+        "speech_ids": [row["id"] for row in rows],
         "studio_sha256": studio["sha256"],
         "files": {name: sha256(folder / name) for name in generated},
     }

@@ -76,6 +76,8 @@ private fun Transport(vm: StudioViewModel, s: StudioState, power: PowerSnapshot?
                 OutlinedButton(onClick = { vm.play(appendRest = true) }, enabled = canPlay) { Text("+10 s rest & replay") }
             }
         }
-        DiagnosticsHUD(s.take.timing, power, compact = true, liveQwen = s.take.lastLiveQwen.takeIf { s.qwen.live })
+        DiagnosticsHUD(s.take.timing, power, compact = true,
+            liveQwen = s.take.lastLiveQwen.takeIf { s.qwen.live },
+            turnQwen = s.take.lastTurnQwen, greedyFastPaths = s.take.greedyFastPaths, escalations = s.take.escalations)
     }
 }

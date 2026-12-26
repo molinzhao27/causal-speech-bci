@@ -67,6 +67,20 @@ void windows(bool revision) {
         }
         return;
     }
+    // A fresh preroll spans up to nine quanta. Stream its windows
+    // directly and update each channel's halo only after its last read.
+    // An ascending copy also handles a stationary halo longer than n.
+    if(n>16u) {
+        for(uint t=0;t<n;++t) for(uint k=0;k<3;++k) {
+            uint src=t+k*d;
+            y[(t*3+k)*C+j]=src<left ? halo[src*C+j] : windowSample(src-left,j,C,p[3]);
+        }
+        for(uint i=0;i<left;++i) {
+            uint src=n+i;
+            halo[i*C+j]=src<left ? halo[src*C+j] : windowSample(src-left,j,C,p[3]);
+        }
+        return;
+    }
     float signal[48];
     for(uint i=0;i<left;++i) signal[i]=halo[i*C+j];
     for(uint t=0;t<n;++t) {

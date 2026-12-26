@@ -449,6 +449,16 @@ pub extern "system" fn Java_org_bitexperiments_bci_NativeBridge_studioSetTurnRes
     invoke(env, "studioSetTurnRescore", |env| {
         let files = Detached::capture(env, &fds, None)?;
         let handle = studio(id)?;
+        // Real pack sources are absolute POSIX paths or descriptor/name
+        // pairs. Reserve a versioned non-path only for descriptor-free
+        // updates of the loaded model, preserving all JNI signatures.
+        if enabled == JNI_TRUE && !dir.is_null() && fds.is_null() && names.is_null() {
+            let source = String::from(JavaStr::from_env(env, &dir)?);
+            if let Some(options) = source.strip_prefix("bci+qwen:v1:") {
+                handle.set_qwen_options(options)?;
+                return Ok(());
+            }
+        }
         let pack = files.bind(env, &dir, &names, false, enabled != 0)?;
         handle.set_rescore((enabled != 0).then_some(&pack))?;
         Ok(())

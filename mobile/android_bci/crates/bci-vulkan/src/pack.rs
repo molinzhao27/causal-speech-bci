@@ -799,16 +799,46 @@ pub(crate) fn qwen(
     };
     let tiny = (m.hidden, m.intermediate, m.vocabulary, m.num_layers) == (64, 128, 320, 2);
     let full = matches!(
-        (m.model_name.as_str(), m.hidden, m.intermediate),
-        ("Qwen/Qwen3.5-0.8B-Base", 1024, 3584) | ("Qwen/Qwen3.5-2B-Base", 2048, 6144)
+        (
+            m.model_name.as_str(),
+            m.hidden,
+            m.intermediate,
+            m.num_layers
+        ),
+        ("Qwen/Qwen3.5-0.8B-Base", 1024, 3584, 24)
+            | ("Qwen/Qwen3.5-2B-Base", 2048, 6144, 24)
+            | ("Qwen/Qwen3.5-4B-Base", 2560, 9216, 32)
+            | ("Qwen/Qwen3.5-9B-Base", 4096, 12288, 32)
     );
     ensure(
-        (tiny || (full && m.vocabulary == 248320 && m.num_layers == 24))
+        (tiny || (full && m.vocabulary == 248320))
+            && m.has_separate_lm_head() == (m.hidden == 4096)
             && m.group_size == 32
             && !m.revision.is_empty()
             && hash(&m.weight_sha256)
             && hash(&m.tokenizer_sha256),
         "Unsupported Qwen3.5 architecture or digest",
+    )?;
+    // Legacy packs omit the explicit fields. A supplied value must agree
+    // with the geometry used for every descriptor, push and dispatch.
+    for (key, expected) in [
+        ("linearNumKeyHeads", m.linear_num_key_heads()),
+        ("linearNumValueHeads", m.linear_num_value_heads()),
+        ("linearKeyHeadDim", 128),
+        ("linearValueHeadDim", 128),
+        ("numAttentionHeads", m.num_attention_heads()),
+        ("numKeyValueHeads", m.num_key_value_heads()),
+        ("headDim", m.head_dim()),
+    ] {
+        ensure(
+            r.get(key).is_none_or(|v| *v == expected),
+            "Inconsistent Qwen attention geometry",
+        )?;
+    }
+    ensure(
+        r.get("tieWordEmbeddings")
+            .is_none_or(|v| *v == !m.has_separate_lm_head()),
+        "Inconsistent Qwen output head",
     )?;
     let mut n = 0;
     let mut check = |key: &str, rows, cols, raw| -> Result<()> {
@@ -823,6 +853,9 @@ pub(crate) fn qwen(
         Ok(())
     };
     check("vocab", m.vocabulary, m.hidden, false)?;
+    if m.has_separate_lm_head() {
+        check("lm_head", m.vocabulary, m.hidden, false)?;
+    }
     check("norm", 1, m.hidden, true)?;
     for (i, kind) in m.layer_types.iter().enumerate() {
         let delta = if tiny { i == 0 } else { i % 4 != 3 };
@@ -837,19 +870,28 @@ pub(crate) fn qwen(
         for (key, r, c, raw) in [
             ("pre", 1, m.hidden, true),
             ("post", 1, m.hidden, true),
-            ("in", if delta { 8192 } else { 5120 }, m.hidden, false),
-            ("out", m.hidden, 2048, false),
+            (
+                "in",
+                if delta {
+                    m.linear_in_dim()
+                } else {
+                    m.gqa_in_dim()
+                },
+                m.hidden,
+                false,
+            ),
+            ("out", m.hidden, m.attn_out_dim(), false),
             ("ff", 2 * m.intermediate, m.hidden, false),
             ("down", m.hidden, m.intermediate, false),
         ] {
             check(&format!("{i}.{key}"), r, c, raw)?;
         }
         if delta {
-            check(&format!("{i}.ab"), 32, m.hidden, true)?;
-            check(&format!("{i}.conv"), 4, 6144, true)?;
-            check(&format!("{i}.gate"), 1, 160, true)?;
+            check(&format!("{i}.ab"), m.linear_ab_rows(), m.hidden, true)?;
+            check(&format!("{i}.conv"), 4, m.linear_qkv_dim(), true)?;
+            check(&format!("{i}.gate"), 1, m.linear_gate_len(), true)?;
         } else {
-            check(&format!("{i}.qk"), 1, 512, true)?;
+            check(&format!("{i}.qk"), 1, 2 * m.head_dim(), true)?;
         }
     }
     ensure(n == m.tensors.len(), "Unexpected Qwen tensors")?;

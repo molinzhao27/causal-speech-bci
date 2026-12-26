@@ -5,6 +5,7 @@ use crate::weights::Layout;
 mod kernels;
 #[path = "../../tests/support/qwen.rs"]
 mod qwen;
+mod wide;
 use half::f16;
 use sha2::{Digest, Sha256};
 use std::{
@@ -163,7 +164,7 @@ fn full_vocabulary_active_pages_and_global_normalization() -> Result<()> {
 }
 
 #[test]
-fn fixed_split_k_residual_and_gathered_rms_at_both_model_widths() -> Result<()> {
+fn fixed_split_k_residual_and_gathered_rms_at_all_model_widths() -> Result<()> {
     const N: usize = 131; // second dispatch and a partial group of four
     const K: usize = 256;
     let selected = [130u32, 0, 128, 29, 127];
@@ -179,7 +180,7 @@ fn fixed_split_k_residual_and_gathered_rms_at_both_model_widths() -> Result<()> 
     let contexts = contexts.chain(VkContext::with_scalar_matrix_reference()?.map(Ok));
     for ctx in contexts {
         let mut ctx = ctx?;
-        for (width, splits) in [(1024usize, 8usize), (2048, 1)] {
+        for (width, splits) in [(1024usize, 8usize), (2048, 1), (2560, 1), (4096, 1)] {
             let weight = (0..width * K)
                 .map(|i| f16::from_f32(((i * 137 % 227) as f32 - 113.) / 6550.))
                 .collect::<Vec<_>>();

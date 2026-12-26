@@ -1,5 +1,5 @@
 //! Adapt the frozen device traits to the Studio runtime without giving up
-//! exact CTC winners, CPU batching or in-turn day changes.
+//! exact CTC winners, batched gate preroll or in-turn day changes.
 #![forbid(unsafe_code)]
 
 use bci_core::*;
@@ -22,7 +22,7 @@ impl Device for CpuSirloinBackend {
     }
 }
 impl Device for VulkanSirloinBackend {
-    const BATCH_PREROLL: bool = false;
+    const BATCH_PREROLL: bool = true;
     fn winners(&self) -> &[u8] {
         self.ctc_blank_winners()
     }
@@ -95,14 +95,19 @@ impl<D: Device> SirloinBackend for Live<D> {
         n: u32,
         flush: bool,
     ) -> Result<EncoderChunkResult> {
-        // CPU completes deferred work on its next decode. A distinct idle
-        // model gets replayed on the main model. A shared Vulkan stream
-        // must build cross-KV immediately to remain decodable on wake.
-        if self.idle_only || D::BATCH_PREROLL {
+        // An idle-only model is replayed on the main device. A shared
+        // stream must either retain its taps or build cross-KV immediately.
+        if self.idle_only || self.can_defer_gate_encode() {
             self.model.encode_chunk_gate_only(x, n, flush)
         } else {
             self.model.encode_chunk(x, n, flush)
         }
+    }
+    fn can_defer_gate_encode(&self) -> bool {
+        self.model.can_defer_gate_encode()
+    }
+    fn finish_gate_encode(&mut self) -> Result<f64> {
+        self.model.finish_gate_encode()
     }
     fn decode_live(
         &mut self,
@@ -166,6 +171,22 @@ impl<D: Device> SirloinBackend for Live<D> {
     }
     fn turn_nbest(&mut self, beam: u32, n: u32) -> Result<Vec<TurnCandidate>> {
         self.model.turn_nbest(beam, n)
+    }
+    fn turn_nbest_revision(
+        &mut self,
+        x: &[f32],
+        bins: u32,
+        day: i32,
+        beam: u32,
+        n: u32,
+    ) -> Result<Vec<TurnCandidate>> {
+        self.model.turn_nbest_revision(x, bins, day, beam, n)
+    }
+    fn score_live_paths(&mut self, paths: &[Vec<i32>]) -> Result<Vec<f64>> {
+        self.model.score_live_paths(paths)
+    }
+    fn score_revision_paths(&mut self, paths: &[Vec<i32>]) -> Result<Vec<f64>> {
+        self.model.score_revision_paths(paths)
     }
     fn ilme_background_logprobs(&mut self, paths: &[Vec<i32>]) -> Result<Vec<f64>> {
         self.model.ilme_background_logprobs(paths)

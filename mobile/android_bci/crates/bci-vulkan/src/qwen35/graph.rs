@@ -1,9 +1,25 @@
 //! Persistent prefix buffers and the shared, sliced Qwen compute graph.
 use super::*;
 
-const FACTOR_WORDS: u64 = 16 * 65 * 4; // 16 heads, 65 vec4s per head
-const DENSE_BYTES: u64 = 16 * 128 * 128 * 4;
-const COMPACT_LIMIT: u32 = 4096 / 65;
+const DENSE_FACTOR_LIMIT: u32 = 4096 / 65;
+fn dense_bytes(m: &Qwen35Manifest) -> u64 {
+    u64::from(m.linear_num_value_heads()) * 128 * 128 * 4
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum CacheLayout {
+    Factors,
+    Compact,
+    Dense,
+}
+
+/// Save the exact packed activations that feed each Delta projection.
+/// Rebuild one layer's factors at a time, keeping the reverse FMA order
+/// even for long histories. GQA, convolution and the boundary stay cached.
+struct Compact {
+    inputs: Buffer,
+    chain: Buffer,
+}
 
 impl Product<'_> {
     /// Only the in/out/down matrices use cooperative tiles. Vocabulary,
@@ -26,37 +42,72 @@ impl Product<'_> {
 /// rows unreachable, even when a prior submission failed during an advance.
 pub(super) struct PrefixCache {
     delta_state: Option<Buffer>,
+    compact: Option<Compact>,
     delta_conv: Buffer,
     gqa_kv: Buffer,
     last_residual: Buffer,
     full_layers: u32,
+    kv_stride: u64,
     gqa_capacity: u32,
     factor_layers: u32,
+    factor_stride: u64,
     factor_capacity: u32,
 }
 
 impl PrefixCache {
-    pub(super) fn new(gpu: &Arc<Device>, m: &Qwen35Manifest, compact: bool) -> Result<Self> {
+    pub(super) fn new(gpu: &Arc<Device>, m: &Qwen35Manifest, layout: CacheLayout) -> Result<Self> {
         let full_layers = m
             .layer_types
             .iter()
             .filter(|s| *s == "full_attention")
             .count() as u32;
         let delta = m.num_layers - full_layers;
-        let max_bytes = u64::from(MAX_PREFIX) * u64::from(delta) * FACTOR_WORDS * 4;
-        let compact = compact || max_bytes > gpu.caps.max_storage_buffer_range;
-        // The first 4096 * 16 vec2s hold the current graph's decay and beta.
+        let heads = m.linear_num_value_heads();
+        let factor_stride = u64::from(delta) * u64::from(heads) * 65 * 4;
+        let kv_stride = u64::from(full_layers * 2 * m.num_key_value_heads() * m.head_dim());
+        let max_bytes = u64::from(MAX_PREFIX) * factor_stride * 4;
+        let layout =
+            if layout == CacheLayout::Factors && max_bytes > gpu.caps.max_storage_buffer_range {
+                CacheLayout::Compact
+            } else {
+                layout
+            };
+        let (delta_state, compact, factor_layers) = match layout {
+            CacheLayout::Factors => (None, None, delta),
+            CacheLayout::Dense => (
+                Some(gpu.allocate(dense_bytes(m) * u64::from(delta), Memory::Device)?),
+                None,
+                0,
+            ),
+            CacheLayout::Compact => {
+                let nodes = (0..MAX_PREFIX)
+                    .map(|i| [0, i.wrapping_sub(1), i, 0])
+                    .collect::<Vec<_>>();
+                let compact = Compact {
+                    inputs: gpu
+                        .allocate(u64::from(delta * MAX_PREFIX * m.hidden) * 2, Memory::Device)?,
+                    chain: gpu.upload(nodes.as_flattened())?,
+                };
+                (
+                    Some(gpu.floats(MAX_PREFIX * heads * 65 * 4)?),
+                    Some(compact),
+                    1,
+                )
+            }
+        };
+        // One vec2 per (node, value head) holds decay and beta.
         // The last three unfiltered Q/K/V rows per DeltaNet layer follow.
         Ok(Self {
-            delta_state: compact
-                .then(|| gpu.allocate(DENSE_BYTES * u64::from(delta), Memory::Device))
-                .transpose()?,
-            delta_conv: gpu.floats(MAX_NODES * 32 + delta * 3 * 6144)?,
-            gqa_kv: gpu.floats(64 * full_layers * 1024)?,
+            delta_state,
+            compact,
+            delta_conv: gpu.floats(MAX_NODES * 2 * heads + delta * 3 * m.linear_qkv_dim())?,
+            gqa_kv: gpu.floats(64 * kv_stride)?,
             last_residual: gpu.floats(m.hidden)?,
             full_layers,
+            kv_stride,
             gqa_capacity: 64,
-            factor_layers: if compact { 0 } else { delta },
+            factor_layers,
+            factor_stride,
             factor_capacity: 0,
         })
     }
@@ -66,13 +117,13 @@ impl PrefixCache {
             return Err(invalid("Invalid Qwen prefix extent"));
         }
         let need = prefix + advance;
-        if self.factor_layers != 0 && need > self.factor_capacity {
+        if self.compact.is_none() && self.factor_layers != 0 && need > self.factor_capacity {
             let next = if need <= 32 {
                 need.next_power_of_two().max(16)
             } else {
                 need.next_multiple_of(64)
             };
-            let stride = u64::from(self.factor_layers) * FACTOR_WORDS;
+            let stride = self.factor_stride;
             let next_state = b.gpu().floats(u64::from(next) * stride)?;
             if prefix != 0 {
                 b.copy(
@@ -88,7 +139,7 @@ impl PrefixCache {
         }
         if need > self.gqa_capacity {
             let next = need.next_multiple_of(64);
-            let stride = u64::from(self.full_layers) * 1024;
+            let stride = self.kv_stride;
             let next_kv = b.gpu().floats(u64::from(next) * stride)?;
             if prefix != 0 {
                 b.copy(&self.gqa_kv, &next_kv, u64::from(prefix) * stride * 4, 0, 0)?;
@@ -159,6 +210,7 @@ impl Workspace {
 }
 
 struct Attention<'a> {
+    m: &'a Qwen35Manifest,
     nodes: &'a Buffer,
     mixed: &'a Buffer,
     output: &'a Buffer,
@@ -181,50 +233,45 @@ impl Attention<'_> {
         let gate = part("gate").single();
         let prefix = self.prefix;
         let layers = self.cache.map_or(0, |c| c.factor_layers);
-        let state = self
-            .cache
-            .filter(|_| prefix != 0)
-            .map(PrefixCache::state)
-            .transpose()?;
-        b.dispatch(
-            k("qwen35_attention", if prefix == 0 { 0 } else { 4 }),
-            bind![
-                self.mixed,
-                self.nodes,
-                part("conv").single(),
-                &a.norm,
-                part("ab").single(),
-                gate,
-                self.factors,
-                self.params
-            ],
-            &[a.hidden, layer, prefix],
-            [16, self.count, 1],
-        )?;
-        b.dispatch(
-            k("qwen35_attention", if prefix == 0 { 1 } else { 5 }),
-            bind![
-                self.mixed,
-                self.nodes,
-                state,
-                self.output,
-                None,
-                gate,
-                self.factors,
-                self.params
-            ],
-            &[layer, prefix, layers],
-            [16, self.count, 1],
-        )?;
-        if let Some(cache) = self.cache.filter(|_| self.advance != 0) {
-            let state = cache.state()?;
-            // At the compact 63->64 promotion both half-head workgroups
-            // need the old factors before either can overwrite the matrix.
-            if let Some(tmp) = self.transition {
-                b.copy(state, tmp, DENSE_BYTES, u64::from(layer) * DENSE_BYTES, 0)?;
-            }
+        let m = self.m;
+        let heads = m.linear_num_value_heads();
+        // The four operation-specific words precede the shape shared by
+        // all Delta kernels. Shader strides after the head counts are vec4s.
+        let args = |op: [u32; 4]| {
+            [
+                op[0],
+                op[1],
+                op[2],
+                op[3],
+                heads,
+                m.linear_num_key_heads(),
+                m.linear_qkv_dim() / 4,
+                m.linear_in_dim() / 4,
+                m.attn_out_dim() / 4,
+                MAX_NODES * heads,
+            ]
+        };
+        let prepare = |b: &mut Batch<'_>, nodes: &Buffer, input: &Buffer, count, cached| {
+            Product::Linear(1).run(b, part("in"), input, self.mixed, count)?;
             b.dispatch(
-                k("qwen35_attention", 6),
+                attention_kernel(m, if cached == 0 { 0 } else { 4 }),
+                bind![
+                    self.mixed,
+                    nodes,
+                    part("conv").single(),
+                    input,
+                    part("ab").single(),
+                    gate,
+                    self.factors,
+                    self.params
+                ],
+                &args([a.hidden, layer, cached, 0]),
+                [heads, count, 1],
+            )
+        };
+        let append = |b: &mut Batch<'_>, state: &Buffer, op| {
+            b.dispatch(
+                attention_kernel(m, 6),
                 bind![
                     None,
                     None,
@@ -235,40 +282,113 @@ impl Attention<'_> {
                     self.factors,
                     self.params
                 ],
-                &[layer, prefix, self.advance, layers],
-                [16, 2, 1],
-            )?;
+                &args(op),
+                [heads, 2, 1],
+            )
+        };
+        let state = self
+            .cache
+            .filter(|_| prefix != 0)
+            .map(PrefixCache::state)
+            .transpose()?;
+        let compact = self.cache.and_then(|c| c.compact.as_ref());
+        if let Some(history) = compact {
+            let row = u64::from(a.hidden) * 2;
+            let offset = row * u64::from(layer * MAX_PREFIX);
+            if let Some(state) = state {
+                // Attention outputs are not live yet and O >= D for every
+                // geometry. Reuse their packed buffer to stage this layer.
+                b.copy(
+                    &history.inputs,
+                    self.output,
+                    row * u64::from(prefix),
+                    offset,
+                    0,
+                )?;
+                prepare(b, &history.chain, self.output, prefix, 0)?;
+                append(b, state, [0, 0, prefix, 1])?;
+            }
+            if self.advance != 0 {
+                b.copy(
+                    &a.norm,
+                    &history.inputs,
+                    row * u64::from(self.advance),
+                    0,
+                    offset + row * u64::from(prefix),
+                )?;
+            }
+        }
+        prepare(b, self.nodes, &a.norm, self.count, prefix)?;
+        let state_layer = if compact.is_some() { 0 } else { layer };
+        b.dispatch(
+            attention_kernel(m, if prefix == 0 { 1 } else { 5 }),
+            bind![
+                self.mixed,
+                self.nodes,
+                state,
+                self.output,
+                None,
+                gate,
+                self.factors,
+                self.params
+            ],
+            &args([state_layer, prefix, layers, 0]),
+            [heads, self.count, 1],
+        )?;
+        if let Some(cache) = self.cache.filter(|_| self.advance != 0) {
+            if compact.is_none() {
+                let state = cache.state()?;
+                // During dense promotion both half-head workgroups need
+                // the old factors before either can overwrite the matrix.
+                if let Some(tmp) = self.transition {
+                    let bytes = dense_bytes(m);
+                    b.copy(state, tmp, bytes, u64::from(layer) * bytes, 0)?;
+                }
+                append(b, state, [layer, prefix, self.advance, layers])?;
+            }
             b.dispatch(
-                k("qwen35_attention", 7),
+                attention_kernel(m, 7),
                 bind![self.mixed, None, None, None, None, None, None, self.params],
-                &[layer, prefix, self.advance],
-                [48, 1, 1],
+                &args([layer, prefix, self.advance, 0]),
+                [m.linear_qkv_dim() / 128, 1, 1],
             )?;
         }
         Ok(())
     }
 
     fn gqa(&self, b: &mut Batch<'_>, layer: u32, scale: &Buffer, rope: &Buffer) -> Result<()> {
-        let args = [layer, self.prefix, self.cache.map_or(0, |c| c.full_layers)];
+        let m = self.m;
+        let q = m.num_attention_heads();
+        let kv_heads = m.num_key_value_heads();
+        let args = [
+            layer,
+            self.prefix,
+            self.cache.map_or(0, |c| c.full_layers),
+            q,
+            kv_heads,
+            m.head_dim() / 4,
+            m.gqa_in_dim() / 4,
+            m.attn_out_dim() / 4,
+        ];
         b.dispatch(
-            k("qwen35_attention", 2),
+            attention_kernel(m, 2),
             bind![self.mixed, self.nodes, scale, None, rope],
-            &[],
-            [10, self.count, 1],
+            &args,
+            [q + kv_heads, self.count, 1],
         )?;
         let kv = self.cache.filter(|_| self.prefix != 0).map(|c| &c.gqa_kv);
         b.dispatch(
-            k("qwen35_attention", if self.prefix == 0 { 3 } else { 8 }),
+            attention_kernel(m, if self.prefix == 0 { 3 } else { 8 }),
             bind![self.mixed, self.nodes, kv, self.output],
             &args,
-            [8, self.count, 1],
+            [q, self.count, 1],
         )?;
         if let Some(cache) = self.cache.filter(|_| self.advance != 0) {
             b.dispatch(
-                k("qwen35_attention", 9),
+                attention_kernel(m, 9),
                 bind![self.mixed, None, &cache.gqa_kv],
                 &args,
-                [8, self.advance, 1],
+                [2 * kv_heads * m.head_dim() / 128, self.advance, 1],
             )?;
         }
         Ok(())
@@ -280,9 +400,28 @@ impl Engine {
         &mut self,
         m: &Qwen35Manifest,
         trie: &Trie,
+        cache: Option<&mut PrefixCache>,
+        prefix: u32,
+        advance: u32,
+    ) -> Result<(Vec<f32>, f64)> {
+        self.execute_limited(
+            m,
+            trie,
+            cache,
+            prefix,
+            advance,
+            self.ctx.gpu.caps.max_storage_buffer_range,
+        )
+    }
+
+    pub(super) fn execute_limited(
+        &mut self,
+        m: &Qwen35Manifest,
+        trie: &Trie,
         mut cache: Option<&mut PrefixCache>,
         prefix: u32,
         advance: u32,
+        limit: u64,
     ) -> Result<(Vec<f32>, f64)> {
         let count = trie.nodes.len() as u32;
         let rows = trie.gather.len() as u32;
@@ -300,10 +439,53 @@ impl Engine {
         let hidden = m.hidden;
         let splits = if hidden == 1024 { 8 } else { 1 };
         let tiles = m.vocabulary / 16;
-        let limit = SLAB_LIMIT.min(self.ctx.gpu.caps.max_storage_buffer_range);
-        let chunk = rows.min(64).min((limit / (8 * u64::from(tiles))) as u32);
-        if (rows != 0 && chunk == 0) || count > MAX_NODES || u64::from(count) * 8192 * 4 > limit {
+        let chunk = rows
+            .min(64)
+            .min((SLAB_LIMIT.min(limit) / (8 * u64::from(tiles))) as u32);
+        let width = m
+            .linear_in_dim()
+            .max(m.gqa_in_dim())
+            .max(m.intermediate.div_ceil(2));
+        // Q/K are shared in the input projection but expanded in the
+        // recurrence. Its temporary factors therefore use three V widths.
+        let factor_width = (3 * m.attn_out_dim()).max(splits * hidden);
+        let scratch_rows = if cache.as_ref().is_some_and(|c| c.compact.is_some()) {
+            count.max(prefix)
+        } else {
+            count
+        }
+        .next_multiple_of(16);
+        if (rows != 0 && chunk == 0) || count > MAX_NODES {
             return Err(invalid("Qwen projection exceeds descriptor range"));
+        }
+        // At 32 Delta heads a 4096-node mixed projection occupies 192 MiB,
+        // above Vulkan's minimum 128 MiB maxStorageBufferRange. Keep all
+        // targets from the same row (including both suffixes) together.
+        if u64::from(scratch_rows) * u64::from(width.max(factor_width)) * 4 > limit {
+            if rows < 2 {
+                return Err(invalid("Qwen path exceeds descriptor range"));
+            }
+            let mid = rows as usize / 2;
+            // The first batch owns the prefix advance. Submit it last so
+            // every branch reads the same unmodified KV and convolution.
+            let (last, tail_ms) = self.execute_limited(
+                m,
+                &trie.subset(mid..rows as usize, 0),
+                cache.as_deref_mut(),
+                prefix,
+                0,
+                limit,
+            )?;
+            let (mut first, head_ms) = self.execute_limited(
+                m,
+                &trie.subset(0..mid, advance),
+                cache,
+                prefix,
+                advance,
+                limit,
+            )?;
+            first.extend(last);
+            return Ok((first, head_ms + tail_ms));
         }
 
         // A failed wait may have left an in-flight read of a mapped slot.
@@ -321,7 +503,7 @@ impl Engine {
         };
         let work = ws.work.device(
             gpu,
-            4 * u64::from((8192 * n).max(2 * chunk.next_multiple_of(16) * tiles)),
+            4 * u64::from((width * scratch_rows).max(2 * chunk.next_multiple_of(16) * tiles)),
         )?;
         let head = (rows != 0)
             .then(|| ws.head(gpu, trie, extent))
@@ -339,19 +521,26 @@ impl Engine {
             nodes.write(trie.nodes.as_flattened(), 0)?;
             let partials = ws
                 .factors
-                .device(gpu, 4 * u64::from(n) * u64::from(6144.max(splits * hidden)))?;
+                .device(gpu, 4 * u64::from(scratch_rows) * u64::from(factor_width))?;
             let params = match cache {
                 Some(c) => c.delta_conv.clone(),
-                None => ws.params.device(gpu, 4 * 32 * u64::from(n))?,
+                None => ws.params.device(
+                    gpu,
+                    8 * u64::from(m.linear_num_value_heads()) * u64::from(n),
+                )?,
             };
-            let output = ws.attention.device(gpu, 4096 * u64::from(n))?;
+            let output = ws.attention.device(
+                gpu,
+                2 * u64::from(m.attn_out_dim()) * u64::from(scratch_rows),
+            )?;
             let transition = (cache.is_some_and(|c| c.factor_layers == 0)
                 && prefix != 0
-                && prefix <= COMPACT_LIMIT
-                && prefix + advance > COMPACT_LIMIT)
-                .then(|| gpu.allocate(DENSE_BYTES, Memory::Device))
+                && prefix <= DENSE_FACTOR_LIMIT
+                && prefix + advance > DENSE_FACTOR_LIMIT)
+                .then(|| gpu.allocate(dense_bytes(m), Memory::Device))
                 .transpose()?;
             let attention = Attention {
+                m,
                 nodes: &nodes,
                 mixed: &work,
                 output: &output,
@@ -375,11 +564,11 @@ impl Engine {
                     residual,
                     None,
                 )?;
-                Product::Linear(1).run(&mut b, part("in"), &a.norm, &work, count)?;
                 if kind == "linear_attention" {
                     attention.delta(&mut b, delta, &a, part)?;
                     delta += 1;
                 } else {
+                    Product::Linear(1).run(&mut b, part("in"), &a.norm, &work, count)?;
                     attention.gqa(&mut b, full, part("qk").single(), &self.rope)?;
                     full += 1;
                 }
@@ -426,7 +615,12 @@ impl Engine {
                     b.split()?;
                 }
                 let width = chunk.min(rows - base);
-                Product::Vocabulary(h, base).run(&mut b, &w["vocab"], &a.norm, &work, width)?;
+                let table = if m.has_separate_lm_head() {
+                    "lm_head"
+                } else {
+                    "vocab"
+                };
+                Product::Vocabulary(h, base).run(&mut b, &w[table], &a.norm, &work, width)?;
                 // q35Finish consumes the whole set of independent shards.
                 // A regular dispatch publishes all tile and target writes.
                 b.dispatch(

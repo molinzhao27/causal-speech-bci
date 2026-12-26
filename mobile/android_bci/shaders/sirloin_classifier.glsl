@@ -180,31 +180,32 @@ void finishPath(uint index,uint length) {
     control[4]=index;
     haltSearch(1,p[16]);
 }
-// Capture is opt-in for live Beam-3 only. The unused token slots of
-// control hold count [12], lengths [13..15] and rank bits [19..21].
+// Never overlap the next-token IDs, including during an indirect slice.
+// control[24] counts lengths and ranks stored before the live scores.
 // Keep ties in step/parent order and copy the stop along with the tail.
 void insertTerminal(uint source,uint step,float rank,uint stop,float lp) {
-    uint count=control[12], stride=p[8], first=2*p[3];
-    for(uint i=0;i<3;++i) {
-        if(i<count && rank<=uintBitsToFloat(control[19+i])) continue;
-        for(uint j=min(count,2u);j>i;--j) {
-            control[19+j]=control[18+j];
-            control[13+j]=control[12+j];
-            copyPath((first+j)*stride,(first+j-1)*stride,control[13+j]+1);
+    uint count=control[24],stride=p[8],width=p[3],first=2*width;
+    uint lengths=p[16]-32,ranks=lengths+8;
+    for(uint i=0;i<width;++i) {
+        if(i<count && rank<=uintBitsToFloat(control[ranks+i])) continue;
+        for(uint j=min(count,width-1);j>i;--j) {
+            control[ranks+j]=control[ranks+j-1];
+            control[lengths+j]=control[lengths+j-1];
+            copyPath((first+j)*stride,(first+j-1)*stride,control[lengths+j]+1);
         }
-        control[19+i]=floatBitsToUint(rank);
-        control[13+i]=step;
+        control[ranks+i]=floatBitsToUint(rank);
+        control[lengths+i]=step;
         copyPath((first+i)*stride,source*stride,step);
         setPath((first+i)*stride+step,stop,lp);
-        control[12]=min(count+1,3u);
-        control[6]=control[19]; control[5]=control[13];
+        control[24]=min(count+1,width);
+        control[6]=control[ranks]; control[5]=control[lengths];
         break;
     }
 }
 void expandBeam(uint row) {
     uint step=control[2],width=p[3],cache=p[8],position=control[26]+step;
     uint from=(step&1u)*width,to=width-from,terminalSlot=2*width;
-    bool capture=p[17]!=0 && width==3;
+    bool capture=p[17]!=0 && width>1 && width<=8;
     float penalty=uintBitsToFloat(control[32+step]);
     float bound=uintBitsToFloat(control[32+p[7]-1]);
     uint ids[16],parents[16]; float scores[16],lp[16];
@@ -238,7 +239,7 @@ void expandBeam(uint row) {
     }
     // A capped live winner is distinct from the K stopped hypotheses.
     // At the budget the ordinary top-one bound still decides the result.
-    if(capture && control[12]==3 && scores[0]/bound<=uintBitsToFloat(control[21])) {
+    if(capture && control[24]==width && scores[0]/bound<=uintBitsToFloat(control[p[16]-24+width-1])) {
         finishPath(terminalSlot,control[5]);
         return;
     }

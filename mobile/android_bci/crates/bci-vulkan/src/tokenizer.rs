@@ -153,10 +153,21 @@ pub(crate) struct QwenTokenizer {
     ranks: HashMap<(u32, u32), (usize, u32)>,
     prefixes: [Vec<u32>; 3],
     suffixes: [Vec<u32>; 3],
+    questions: [Vec<u32>; 3],
 }
 pub(crate) struct Sequence {
     pub ids: Vec<u32>,
     pub start: usize,
+}
+impl Sequence {
+    pub fn prepend(&mut self, prior: &[u32]) {
+        if !prior.is_empty() {
+            // Keep a single BOS. History and prompt condition the current
+            // path but neither contributes to its returned log likelihood.
+            self.ids.splice(1..1, prior.iter().copied());
+            self.start += prior.len();
+        }
+    }
 }
 fn letter(c: char) -> bool {
     matches!(
@@ -300,10 +311,15 @@ impl QwenTokenizer {
             ranks,
             prefixes: Default::default(),
             suffixes: Default::default(),
+            questions: Default::default(),
         };
-        for (i, (prefix, suffix)) in [("", ""), ("\n", "."), ("The person said: \"", ".\"")]
-            .into_iter()
-            .enumerate()
+        for (i, (prefix, suffix, question)) in [
+            ("", "", ""),
+            ("\n", ".", "?"),
+            ("The person said: \"", ".\"", "?\""),
+        ]
+        .into_iter()
+        .enumerate()
         {
             let mut start = vec![bos];
             tok.encode(prefix, &mut start);
@@ -311,6 +327,9 @@ impl QwenTokenizer {
             let mut end = vec![];
             tok.encode(suffix, &mut end);
             tok.suffixes[i] = end;
+            let mut alternative = Vec::new();
+            tok.encode(question, &mut alternative);
+            tok.questions[i] = alternative;
         }
         Ok(tok)
     }
@@ -377,5 +396,32 @@ impl QwenTokenizer {
             ids.extend_from_slice(&self.suffixes[idx]);
         }
         Sequence { ids, start }
+    }
+
+    pub fn conversation_tokens(&self, turns: &[String], format: Qwen35Format) -> Vec<u32> {
+        let mut prior = Vec::new();
+        for turn in turns.iter().filter(|s| !s.trim().is_empty()) {
+            let seq = self.sequence(turn, format, true);
+            prior.extend_from_slice(&seq.ids[1..]);
+            if format != Qwen35Format::SentPeriod {
+                self.encode("\n", &mut prior);
+            }
+        }
+        // Leave at least 64 active positions even with a byte-level prompt.
+        prior.drain(..prior.len().saturating_sub(128));
+        prior
+    }
+
+    /// Replace the separately encoded ending without tokenizing the body
+    /// again. A quote may share a token with the punctuation.
+    pub fn question(&self, period: &Sequence, format: Qwen35Format) -> Sequence {
+        let i = format as usize;
+        let end = period.ids.len() - self.suffixes[i].len();
+        let mut ids = period.ids[..end].to_vec();
+        ids.extend_from_slice(&self.questions[i]);
+        Sequence {
+            ids,
+            start: period.start,
+        }
     }
 }

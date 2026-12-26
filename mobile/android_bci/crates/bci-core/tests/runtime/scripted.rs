@@ -13,6 +13,7 @@ pub struct State {
     pub drafts: Vec<(u32, Vec<i32>)>,
     pub chains: usize,
     pub gates: usize,
+    pub generic_deferral: bool,
     pub finishes: usize,
     pub day: i32,
     pub proposal: i32,
@@ -30,6 +31,13 @@ pub struct State {
     pub paths: Vec<Vec<i32>>,
     pub candidates: Vec<TurnCandidate>,
     pub live_paths: Vec<LiveBeamCandidate>,
+    pub capture_log: Vec<(u32, bool)>,
+    pub pass2_search: Vec<(Vec<f32>, u32, i32, u32)>,
+    pub revision_candidates: Vec<TurnCandidate>,
+    pub forced_live: Vec<Vec<i32>>,
+    pub forced_revision: Vec<Vec<i32>>,
+    pub live_scores: Vec<f64>,
+    pub revision_scores: Vec<f64>,
     pub committed: Vec<i32>,
     pub capture: bool,
     pub forced: usize,
@@ -136,6 +144,15 @@ impl SirloinBackend for Scripted {
         self.state.lock().unwrap().day_override = [w, b].concat();
         Ok(())
     }
+    fn can_defer_gate_encode(&self) -> bool {
+        self.state.lock().unwrap().generic_deferral
+    }
+    fn finish_gate_encode(&mut self) -> Result<f64> {
+        let mut s = self.state.lock().unwrap();
+        assert!(s.generic_deferral);
+        s.finishes += 1;
+        Ok(0.125)
+    }
     fn encode_chunk_gate_only(
         &mut self,
         x: &[f32],
@@ -204,7 +221,9 @@ impl SirloinBackend for Scripted {
         let mut s = self.state.lock().unwrap();
         s.calls += 1;
         if !s.live_paths.is_empty() {
-            assert!(!s.capture || beam == 3);
+            assert!(!s.capture || matches!(beam, 3 | 5 | 8));
+            let capture = s.capture;
+            s.capture_log.push((beam, capture));
             s.committed = prefix[1..].to_vec();
             return Ok(s.live_paths[0].hypothesis.clone());
         }
@@ -288,6 +307,32 @@ impl SirloinBackend for Scripted {
             return Ok(s.candidates.clone());
         }
         Ok(vec![path(0, -1., "yes"), path(1, -2., "no")])
+    }
+    fn turn_nbest_revision(
+        &mut self,
+        x: &[f32],
+        bins: u32,
+        day: i32,
+        beam: u32,
+        n: u32,
+    ) -> Result<Vec<TurnCandidate>> {
+        assert!(matches!(beam, 8 | 16));
+        assert_eq!(n, 48);
+        let mut s = self.state.lock().unwrap();
+        s.pass2_search.push((x.to_vec(), bins, day, beam));
+        Ok(s.revision_candidates.clone())
+    }
+    fn score_live_paths(&mut self, paths: &[Vec<i32>]) -> Result<Vec<f64>> {
+        assert!(!paths.is_empty());
+        let mut s = self.state.lock().unwrap();
+        s.forced_live = paths.to_vec();
+        Ok(s.live_scores.clone())
+    }
+    fn score_revision_paths(&mut self, paths: &[Vec<i32>]) -> Result<Vec<f64>> {
+        assert!(!paths.is_empty());
+        let mut s = self.state.lock().unwrap();
+        s.forced_revision = paths.to_vec();
+        Ok(s.revision_scores.clone())
     }
     fn ilme_background_logprobs(&mut self, paths: &[Vec<i32>]) -> Result<Vec<f64>> {
         self.state.lock().unwrap().paths = paths.to_vec();
@@ -501,6 +546,8 @@ pub struct Trace {
     pub sessions: usize,
     pub resets: usize,
     pub prefills: Vec<(Vec<String>, Qwen35Format)>,
+    pub prior: Vec<(Vec<String>, Qwen35Format)>,
+    pub punct: Vec<(bool, bool)>,
     pub live: usize,
     pub releases: usize,
     pub cached: u32,
@@ -530,6 +577,21 @@ impl Qwen35IncrementalSession for Session {
         trace.prefills.push((words.to_vec(), format));
         trace.cached = 7;
         trace.prefill_error.take().map_or(Ok(()), Err)
+    }
+    fn set_conversation_context(&mut self, turns: &[String], format: Qwen35Format) -> Result<()> {
+        self.0.lock().unwrap().prior.push((turns.to_vec(), format));
+        Ok(())
+    }
+    fn score_incremental_with_punct(
+        &mut self,
+        texts: &[String],
+        format: Qwen35Format,
+        suffix: bool,
+        question: bool,
+        words: Option<&[String]>,
+    ) -> Result<Qwen35IncrementalRun> {
+        self.0.lock().unwrap().punct.push((suffix, question));
+        self.score_incremental(texts, format, suffix, words)
     }
     fn score_incremental(
         &mut self,

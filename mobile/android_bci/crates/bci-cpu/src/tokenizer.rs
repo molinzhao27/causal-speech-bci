@@ -153,7 +153,7 @@ impl WhisperTokenizer {
     }
 }
 
-const SPLIT: &str = concat!(
+pub(crate) const SPLIT: &str = concat!(
     r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}|",
     r" ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+"
 );
@@ -374,6 +374,34 @@ impl QwenTokenizer {
 
     pub fn prefix_tokens(&self, format: Qwen35Format) -> &[i32] {
         &self.prefixes[format as usize]
+    }
+
+    pub fn conversation_tokens(&self, turns: &[String], format: Qwen35Format) -> Vec<i32> {
+        let mut context = Vec::new();
+        for text in turns.iter().filter(|s| !s.trim().is_empty()) {
+            let (tokens, _) = self.sequence(text, format, true);
+            context.extend_from_slice(&tokens[1..]); // exactly one BOS per conversation
+            if format != Qwen35Format::SentPeriod {
+                self.encode("\n", &mut context);
+            }
+        }
+        context.drain(..context.len().saturating_sub(128));
+        context
+    }
+
+    /// Encode punctuation independently of the candidate, just as for the
+    /// ordinary suffix. A closing quotation mark may be in the same BPE.
+    pub fn question_suffix(&self, format: Qwen35Format) -> Vec<i32> {
+        let mut ids = Vec::new();
+        self.encode(
+            if format == Qwen35Format::SpokenPrompt {
+                "?\""
+            } else {
+                "?"
+            },
+            &mut ids,
+        );
+        ids
     }
 
     pub fn sequence(

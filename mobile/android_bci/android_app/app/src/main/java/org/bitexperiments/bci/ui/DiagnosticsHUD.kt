@@ -31,6 +31,7 @@ internal fun Metric(label: String, value: String, color: Color = Primary) {
 @Composable
 internal fun DiagnosticsHUD(
     timing: Timing, power: PowerSnapshot?, compact: Boolean = false, liveQwen: QwenTelemetry? = null,
+    turnQwen: QwenTelemetry? = null, greedyFastPaths: Int = 0, escalations: Int = 0,
 ) {
     val reading = power?.reading
     val hwm = reading?.vmHwmKiB?.let { "%.0f MiB".format(it / 1024.0) } ?: "—"
@@ -51,6 +52,19 @@ internal fun DiagnosticsHUD(
                 Metric("Cached tokens", liveQwen.cacheHitTokens.toString())
                 Metric("Memo", if (liveQwen.memoHit) "Hit" else "Miss", if (liveQwen.memoHit) Mint else Primary)
             }
+        }
+        if (escalations > 0 || greedyFastPaths > 0) {
+            Metric("Greedy fast paths · take", greedyFastPaths.toString())
+            Metric("Beam escalations · take", escalations.toString())
+        }
+        (liveQwen?.contextTurns ?: turnQwen?.contextTurns)?.let { Metric("Prior turns", it.toString()) }
+        if (turnQwen != null) {
+            if (turnQwen.pass2Skipped) Metric("Pass-2", "Skipped", Amber)
+            if (turnQwen.unionCandidates > 0) {
+                Metric("Union candidates", turnQwen.unionCandidates.toString())
+                Metric("Last Pass-2", turnQwen.pass2Ms.ms())
+            }
+            if (turnQwen.questionScoring) Metric("End punctuation", ". or ?")
         }
         if (compact) {
             Metric("VmHWM", hwm)

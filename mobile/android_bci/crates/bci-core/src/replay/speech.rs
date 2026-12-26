@@ -6,10 +6,10 @@ use super::{
 };
 use crate::json::{field, optional};
 use crate::telemetry::{monotonic_ms, Pacer};
-use crate::tokenizer::{join_words, normalized_words};
+use crate::tokenizer::{candidate_words, join_words};
 use crate::{
     invalid, require, DecodeOutput, DecodePolicy, EncoderChunkResult, Qwen35Backend, Result,
-    SearchPolicy, SilenceBackground, StopReason, StreamingSession, TurnRescorer,
+    RevisionInput, SearchPolicy, SilenceBackground, StopReason, StreamingSession, TurnRescorer,
 };
 use serde_json::{json, Value};
 use std::path::Path;
@@ -110,8 +110,13 @@ pub fn speech_with_rescorer(
     options.validate()?;
     let m = engine.manifest();
     let modes = Modes::parse(&options.modes, false)?;
+    let union = existing
+        .map_or(&options.turn_extras, TurnRescorer::extras)
+        .pass2_union_beam
+        > 0;
+    require(!union || modes.turn, "Pass-2 union requires turn_rescore")?;
     require(
-        !modes.pass2 || m.pass2_max_bins > 0,
+        !(modes.pass2 || union) || m.pass2_max_bins > 0,
         "Pass 2 requires a dual-mode pack with pass2_max_bins > 0",
     )?;
     let root = read_corpus(path, Some(&m.val_index_sha256))?;
@@ -125,7 +130,7 @@ pub fn speech_with_rescorer(
     require(flush <= m.neural_capacity, "invalid flush length")?;
     let c = m.in_channels as usize;
     for trial in &trials {
-        if modes.pass2 {
+        if modes.pass2 || union {
             if let Some(n) = optional::<u32>(trial.entry, "revision_bins")? {
                 require(
                     n > 0 && n <= m.pass2_max_bins && n <= trial.bins,
@@ -170,7 +175,13 @@ pub fn speech_with_rescorer(
                 .turn_config
                 .clone()
                 .unwrap_or_else(|| default_turn_config(model));
-            let scorer = TurnRescorer::new(engine.backend(), model, config)?;
+            let scorer = TurnRescorer::new_with_extras(
+                engine.backend(),
+                model,
+                config,
+                options.turn_extras.clone(),
+            )?
+            .with_preserve_digits(options.preserve_digits);
             scorer.configure_incremental(model, options.incremental_qwen, false)?;
             scorer
         };
@@ -186,6 +197,11 @@ pub fn speech_with_rescorer(
     let mut gpu_active = 0.;
     let mut shared_gpu = 0.;
     let mut rows = Vec::with_capacity(trials.len());
+    // Only preceding hypotheses from this invocation and day may be used.
+    // Never read references or later trials into the conditioning context.
+    let mut prior = Vec::new();
+    let mut prior_day = None;
+    let (mut pooled, mut pass2_ms) = (0u64, 0.);
     for (row, trial) in trials.iter().enumerate() {
         options.check_cancel()?;
         let capture = trial.future || options.probes.is_some();
@@ -255,13 +271,54 @@ pub fn speech_with_rescorer(
         if let (Some(scorer), Some(model)) = (&rescorer, lm.as_deref_mut()) {
             options.check_cancel()?;
             let start = monotonic_ms();
-            let score = scorer.rescore(
-                engine.backend(),
-                model,
-                join_words(&normalized_words(&first.text)),
-            );
+            let keep = scorer.extras().cross_turn_context_turns as usize;
+            if keep > 0 {
+                if prior_day != Some(trial.day) {
+                    prior.clear();
+                    prior_day = Some(trial.day);
+                }
+                scorer.ensure_session(model)?;
+                scorer.set_conversation_context(&prior, scorer.config().format)?;
+            }
+            let live = join_words(&candidate_words(&first.text, scorer.preserve_digits()));
+            let score = if union {
+                let bins = optional::<u32>(trial.entry, "revision_bins")?.unwrap_or(trial.bins);
+                if bins > engine.manifest().pass2_max_bins {
+                    // Avoid applying a bidirectional prefix to the wrong suffix.
+                    scorer.rescore_causal_fallback(engine.backend(), model, live)
+                } else {
+                    let input = RevisionInput {
+                        spikes: if engine.config().reuse_frontend {
+                            &[]
+                        } else {
+                            &spikes[..bins as usize * c]
+                        },
+                        bins,
+                        day: trial.day,
+                    };
+                    scorer.rescore_with_revision(engine.backend(), model, live, Some(input))
+                }
+            } else {
+                scorer.rescore(engine.backend(), model, live)
+            };
             scorer.reset_turn();
             let score = score?;
+            if let Some(s) = &score {
+                pooled += u64::from(s.qwen.pass2_union_candidates);
+                pass2_ms += s.qwen.pass2_ms;
+            }
+            if keep > 0 {
+                let text = score.as_ref().map_or_else(
+                    || join_words(&candidate_words(&first.text, scorer.preserve_digits())),
+                    |s| s.winning_text.clone(),
+                );
+                if !text.is_empty() {
+                    prior.push(text);
+                    if prior.len() > keep {
+                        prior.remove(0);
+                    }
+                }
+            }
             times
                 .mode("turn_rescore")
                 .record(start, monotonic_ms(), None, 0.);
@@ -299,6 +356,10 @@ pub fn speech_with_rescorer(
         rows.push(out);
     }
     report["trials"] = Value::Array(rows);
+    if union {
+        report["pass2_union_candidates"] = json!(pooled);
+        report["pass2_ms"] = json!(pass2_ms);
+    }
     report["gpu_active_ms"] = json!(gpu_active);
     report["shared_encoder_gpu_ms"] = json!(shared_gpu);
     times.write(&mut report)?;

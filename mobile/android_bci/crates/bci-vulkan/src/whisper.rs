@@ -4,7 +4,7 @@ use crate::{
     attention::{revision_attention, Kind, KvCache, Shape, Source, View},
     context::*,
     npz::Archive,
-    search::{Beam, Classify, Live, Turn},
+    search::{capture_width, Beam, Classify, Live, Turn},
     teacher::Teacher,
     tokenizer::WhisperTokenizer,
     unet::layer_norm,
@@ -496,12 +496,7 @@ impl Whisper {
             }
             Linear::default().run(b, &w[&format!("{key}.qkv")], &s.norm, &s.qkv, n)?;
             if let Some((kv, first)) = live {
-                let view = View {
-                    reserved: first + 16,
-                    ..View::stream(Kind::Encoder, first, n)
-                };
-                kv.append(b, l, &s.qkv, n, view, [d, 3 * d])?;
-                kv.attend(b, l, &s.qkv, &s.norm, n, view)?;
+                kv.causal(b, l, &s.qkv, &s.norm, n, first)?;
             } else {
                 revision_attention(b, &s.qkv, &s.norm, d, heads, n)?;
             }
@@ -536,14 +531,24 @@ impl Whisper {
                 ..Default::default()
             }
             .run(b, &g.weights["cross_kv"], hidden, &s.qkv, n)?;
-            kv.append(
-                b,
-                l,
-                &s.qkv,
-                n,
-                View::stream(Kind::Cross, first, n),
-                [0, 2 * d],
-            )?;
+            // A deferred block can span a short ring more than once.
+            // Keep the writes to any physical slot strictly ordered.
+            let span = if first == 0 {
+                n
+            } else {
+                kv.shape.capacity - kv.shape.sink
+            };
+            for row in (0..n).step_by(span as usize) {
+                let len = (n - row).min(span);
+                kv.append(
+                    b,
+                    l,
+                    &s.qkv,
+                    len,
+                    View::stream(Kind::Cross, first + row, len),
+                    [row * 2 * d, 2 * d],
+                )?;
+            }
         }
         Ok(())
     }
@@ -576,8 +581,8 @@ impl Whisper {
             capture,
         } = request;
         let g = &self.graph;
-        if capture.is_some() && (beam != 3 || g.model.offline) {
-            return Err(invalid("Live capture requires Beam-3"));
+        if capture.is_some() && (!capture_width(beam) || g.model.offline) {
+            return Err(invalid("Live capture requires Beam-3, 5 or 8"));
         }
         g.check(prompt)?;
         let committed = prompt
@@ -853,7 +858,10 @@ impl Whisper {
         let g = &self.graph;
         let mut scores = Vec::with_capacity(paths.len());
         while scores.len() < paths.len() {
-            let tree = Teacher::build(&ctx.gpu, &paths[scores.len()..], &g.tok, g.model.cache)?;
+            // A two-source Beam-16 union can have 32 distinct paths. Each
+            // teacher dispatch has just 16 outgoing slots per trie node.
+            let end = (scores.len() + 16).min(paths.len());
+            let tree = Teacher::build(&ctx.gpu, &paths[scores.len()..end], &g.tok, g.model.cache)?;
             let s = g.reserve(&ctx.gpu, &mut self.scratch, tree.count)?;
             let mut b = ctx.record()?;
             g.decode(

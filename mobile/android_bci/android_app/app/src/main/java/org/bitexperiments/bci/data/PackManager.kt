@@ -239,8 +239,11 @@ open class PackManager(
                 "Convert the Qwen pack to schema 2 linear layout"
             }
             val modelName = m.getString("modelName")
-            require(modelName in setOf("Qwen/Qwen3.5-0.8B-Base", "Qwen/Qwen3.5-2B-Base")) {
-                "Expected Qwen3.5-0.8B or 2B Base"
+            require(modelName in setOf(
+                "Qwen/Qwen3.5-0.8B-Base", "Qwen/Qwen3.5-2B-Base",
+                "Qwen/Qwen3.5-4B-Base", "Qwen/Qwen3.5-9B-Base",
+            )) {
+                "Expected Qwen3.5 Base in 0.8B, 2B, 4B or 9B"
             }
             name = modelName.substringAfter('/').removeSuffix("-Base")
             channels = 0

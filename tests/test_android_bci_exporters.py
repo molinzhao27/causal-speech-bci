@@ -257,13 +257,13 @@ def test_standalone_fettuccine_simulation(tmp_path):
     assert got["greedy_ids"] == [expected[0].tokens]
 
 
-def test_qwen_exporter_cli_and_direct_conversion(tmp_path, monkeypatch):
+@pytest.mark.parametrize("model", q35.MODELS)
+def test_qwen_exporter_cli_and_direct_conversion(tmp_path, monkeypatch, model):
     """Use an offline two-layer snapshot to exercise the real exporter traversal."""
     import huggingface_hub
     from safetensors.torch import save_file
 
     d, ff, vocab = qfixture.D, qfixture.FF, qfixture.V
-    model = next(iter(q35.MODELS))
     monkeypatch.setitem(q35.MODELS, model, (d, ff))
     monkeypatch.setattr(q35, "LAYERS", qfixture.LAYERS)
     monkeypatch.setattr(q35, "VOCAB", vocab)
@@ -321,8 +321,11 @@ def test_qwen_exporter_cli_and_direct_conversion(tmp_path, monkeypatch):
         "k_norm.weight": (256,),
     }.items():
         shapes["layers.1.self_attn." + k] = shape
-    gen = torch.Generator().manual_seed(42)
-    tensors = {q35.PREFIX + k: torch.randn(v, generator=gen) * 0.125 for k, v in shapes.items()}
+    # Exact dyadic values keep the frozen bytes independent of the platform's normal RNG.
+    tensors = {}
+    for i, (key, shape) in enumerate(shapes.items()):
+        codes = (17 * torch.arange(int(np.prod(shape)), dtype=torch.int32) + i) % 127
+        tensors[q35.PREFIX + key] = (codes.view(shape) - 63).float() / 256
     save_file(tensors, snapshot / "weights.safetensors")
     write_json(snapshot / "model.safetensors.index.json", {"weight_map": dict.fromkeys(tensors, "weights.safetensors")})
 
@@ -347,6 +350,8 @@ def test_qwen_exporter_cli_and_direct_conversion(tmp_path, monkeypatch):
             "--val-index-sha256",
             INDEX,
         ]
+        if model != q35.SUPPORTED_MODELS[0]:
+            args += ["--model", model]
         if layout != "default":
             args += ["--layout", layout]
         monkeypatch.setattr(sys, "argv", args)
@@ -362,8 +367,409 @@ def test_qwen_exporter_cli_and_direct_conversion(tmp_path, monkeypatch):
     manifest = read_json(converted / convert.MANIFEST)
     assert manifest["schema"] == 2 and manifest["layout"] == "linear" and manifest["val_index_sha256"] == INDEX
     assert manifest["linearLayout"]["alignment"] == 256
+    # Captured from the original offline traversal for both small models.
+    # Each manifest hash covers the legacy JSON bytes and the two payload hashes.
+    frozen = {
+        "Qwen/Qwen3.5-0.8B-Base": (
+            "7fe0e9daf585bc25013a07f80865316a021606c1eab4bfd0eac89d3e5c0ce075",
+            "d4548c862215174a743f4810fd25161203b0c6bdd6f1ed6660bdae77c52e9d96",
+        ),
+        "Qwen/Qwen3.5-2B-Base": (
+            "6fc1f2623ec6670dae18b509e68556260c48c617b0cb1f3c6826dc85cf891d89",
+            "fddd642a5fa2033ebec94c56d9e2ceeb0c43a5c2f51da6f1ebdac3217034e7f4",
+        ),
+    }
+    assert tuple(sha256(tmp_path / layout / convert.MANIFEST) for layout in q35.LAYOUTS) == frozen[model]
     with pytest.raises(ValueError, match="val-only"):
         q35.export(SimpleNamespace(val_only=False))
+
+
+# Published Qwen Base configs and text-only safetensors shapes. Both use 16
+# DeltaNet keys, including 9B, whose embedding and logits matrices are distinct.
+WIDE_QWEN = [
+    ("Qwen/Qwen3.5-4B-Base", 2560, 9216, True, 2_923_233_280),
+    ("Qwen/Qwen3.5-9B-Base", 4096, 12288, False, 6_510_936_064),
+]
+
+
+def _wide_snapshot(root, monkeypatch, model, d, ff, tied, *, small=False):
+    import huggingface_hub
+
+    config = {
+        "model_type": "qwen3_5_text",
+        "hidden_size": d,
+        "intermediate_size": ff,
+        "num_hidden_layers": 32,
+        "layer_types": (["linear_attention"] * 3 + ["full_attention"]) * 8,
+        "hidden_act": "silu",
+        "attention_bias": False,
+        "attn_output_gate": True,
+        "num_attention_heads": 16,
+        "num_key_value_heads": 4,
+        "head_dim": 256,
+        "linear_num_key_heads": 16,
+        "linear_num_value_heads": 32,
+        "linear_key_head_dim": 128,
+        "linear_value_head_dim": 128,
+        "linear_conv_kernel_dim": 4,
+        "rms_norm_eps": 1e-6,
+        "vocab_size": 248320,
+        "eos_token_id": 248044,
+        "rope_parameters": {"rope_type": "default", "rope_theta": 10_000_000, "partial_rotary_factor": 0.25},
+    }
+    if tied:
+        config["tie_word_embeddings"] = True  # 9B only declares this on the outer config.
+    if small:
+        d, ff = qfixture.D, qfixture.FF
+        monkeypatch.setitem(q35.LARGE_MODELS, model, (d, ff))
+        monkeypatch.setattr(q35, "VOCAB", qfixture.V)
+        monkeypatch.setattr(q35, "LARGE_LAYERS", qfixture.LAYERS)
+        config.update(hidden_size=d, intermediate_size=ff, vocab_size=qfixture.V, layer_types=qfixture.LAYERS)
+    snapshot = root / "local-snapshot"
+    snapshot.mkdir()
+    write_json(snapshot / "config.json", {"text_config": config, "tie_word_embeddings": tied})
+    shapes = {q35.PREFIX + "embed_tokens.weight": (q35.VOCAB, d), q35.PREFIX + "norm.weight": (d,)}
+    if not tied:
+        shapes["lm_head.weight"] = (q35.VOCAB, d)
+    for i, kind in enumerate(config["layer_types"]):
+        p = q35.PREFIX + f"layers.{i}."
+        shapes[p + "input_layernorm.weight"] = shapes[p + "post_attention_layernorm.weight"] = (d,)
+        shapes[p + "mlp.gate_proj.weight"] = shapes[p + "mlp.up_proj.weight"] = (ff, d)
+        shapes[p + "mlp.down_proj.weight"] = (d, ff)
+        if kind == "linear_attention":
+            p += "linear_attn."
+            shapes[p + "in_proj_qkv.weight"] = (8192, d)
+            shapes[p + "in_proj_z.weight"] = (4096, d)
+            shapes[p + "out_proj.weight"] = (d, 4096)
+            shapes[p + "in_proj_a.weight"] = shapes[p + "in_proj_b.weight"] = (32, d)
+            shapes[p + "conv1d.weight"] = (8192, 1, 4)
+            shapes[p + "A_log"] = shapes[p + "dt_bias"] = (32,)
+            shapes[p + "norm.weight"] = (128,)
+        else:
+            p += "self_attn."
+            shapes[p + "q_proj.weight"] = (8192, d)
+            shapes[p + "k_proj.weight"] = shapes[p + "v_proj.weight"] = (1024, d)
+            shapes[p + "o_proj.weight"] = (d, 4096)
+            shapes[p + "q_norm.weight"] = shapes[p + "k_norm.weight"] = (256,)
+    write_json(snapshot / "model.safetensors.index.json", {"weight_map": dict.fromkeys(shapes, "text.safetensors")})
+
+    def local(name, *, local_files_only):
+        assert name == model and local_files_only
+        return str(snapshot)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", local)
+    monkeypatch.setattr(q35, "tokenizer_pack", lambda _: qfixture.tokenizer_spec())
+    return config, shapes, snapshot
+
+
+def _wide_export(root, model, layout):
+    args = SimpleNamespace(
+        val_only=True,
+        model=model,
+        out=root,
+        layout=layout,
+        refine=2,
+        bits=4,
+        embedding_bits=8,
+        attention_bits=None,
+        val_index_sha256=INDEX,
+    )
+    q35.export(args)
+    return read_json(root / convert.MANIFEST)
+
+
+@pytest.mark.parametrize("model,d,ff,tied,size", WIDE_QWEN)
+def test_wide_qwen_all_source_shapes_and_64bit_offsets(tmp_path, monkeypatch, model, d, ff, tied, size):
+    """Traverse all 426/427 original tensors on PyTorch meta without allocating their payloads."""
+    from contextlib import nullcontext
+
+    from tablet_inputs import qwen_precision
+
+    cfg, shapes, _ = _wide_snapshot(tmp_path, monkeypatch, model, d, ff, tied)
+    assert len(shapes) == (426 if tied else 427)
+    for key, wrong in (
+        ("linear_num_key_heads", 32),
+        ("linear_num_value_heads", 16),
+        ("num_key_value_heads", 2),
+        ("num_attention_heads", 8),
+        ("tie_word_embeddings", not tied),
+        ("layer_types", q35.LAYERS),
+        ("num_hidden_layers", 24),
+        ("linear_key_head_dim", 64),
+        ("intermediate_size", 6144),
+    ):
+        with pytest.raises(ValueError, match=key):
+            q35.validate_config(model, dict(cfg, **{key: wrong}))
+    with pytest.raises(ValueError, match="tie_word_embeddings"):
+        q35.validate_config(model, cfg, tie_word_embeddings=not tied)
+
+    class ShapeWriter(q35.Writer):
+        def align(self, alignment):
+            self.file.seek(-self.file.tell() % alignment, 1)
+
+        def tensor(self, name, x, bits=0, refine=2):
+            self.align(256)
+            rows, cols = x.shape if x.ndim == 2 else (1, x.numel())
+            assert x.is_meta
+            length = rows * cols * {0: 1024, 4: 160, 8: 272}[bits] // 256
+            self.tensors[name] = {"offset": self.file.tell(), "bytes": length, "rows": rows, "cols": cols, "bits": bits}
+            self.file.seek(length, 1)
+
+    source = SimpleNamespace(get_tensor=lambda key: torch.empty(shapes[key], device="meta"))
+    monkeypatch.setattr(q35, "safe_open", lambda *a, **kw: nullcontext(source))
+    monkeypatch.setattr(q35, "Writer", ShapeWriter)
+    for layout in q35.LAYOUTS:
+        manifest = _wide_export(tmp_path / layout, model, layout)
+        convert.validate_model(manifest)
+        tensors = manifest["tensors"]
+        assert manifest["schema"] == (2 if layout == "linear" else 1)
+        if tied and layout == "linear":
+            assert qwen_precision(manifest, "4B") == "W4E8"
+            with pytest.raises(ValueError, match="linearNumKeyHeads"):
+                qwen_precision(dict(manifest, linearNumKeyHeads=32), "4B")
+            with pytest.raises(ValueError, match="real linear"):
+                qwen_precision(dict(manifest, is_architecture_stub=True), "4B")
+        else:
+            with pytest.raises(ValueError, match="real linear"):
+                qwen_precision(manifest, "4B")
+        assert manifest["weightBytes"] == size
+        assert len(tensors) == (274 if tied else 275)
+        assert manifest["tieWordEmbeddings"] is tied and ("lm_head" in tensors) != tied
+        assert (manifest["linearNumKeyHeads"], manifest["linearNumValueHeads"]) == (16, 32)
+        assert (manifest["numAttentionHeads"], manifest["numKeyValueHeads"]) == (16, 4)
+        assert manifest["layerTypes"] == cfg["layer_types"]
+        assert (tensors["31.down"]["offset"] > (1 << 32)) == (not tied)
+        if not tied:
+            assert tensors["lm_head"]["rows"] == 248320 and tensors["lm_head"]["bits"] == 8
+        for i in range(32):
+            delta = i % 4 != 3
+            assert tensors[f"{i}.in"]["rows"] == (12288 if delta else 10240)
+            assert tensors[f"{i}.out"]["cols"] == 4096
+            assert tensors[f"{i}.ff"]["rows"] == 2 * ff and tensors[f"{i}.down"]["cols"] == ff
+            if delta:
+                assert tensors[f"{i}.conv"]["cols"] == 8192 and tensors[f"{i}.ab"]["rows"] == 64
+                assert tensors[f"{i}.gate"]["cols"] == 192
+    victim = "lm_head" if not tied else "31.qk"
+    del tensors[victim]
+    with pytest.raises(ValueError, match=victim):
+        convert.validate_model(manifest)
+    shapes[q35.PREFIX + "layers.0.linear_attn.in_proj_qkv.weight"] = (12288, d)
+    with pytest.raises(ValueError, match=r"in_proj_qkv.weight.*8192"):
+        _wide_export(tmp_path / "bad", model, "linear")
+    assert not (tmp_path / "bad").exists()
+
+
+@pytest.mark.parametrize("model,d,ff,tied,size", WIDE_QWEN)
+def test_wide_qwen_safetensors_conversion_and_projection_order(tmp_path, monkeypatch, model, d, ff, tied, size):
+    """Real W4E8 serialization with reduced hidden width and unscaled attention heads."""
+    from safetensors.torch import save_file
+
+    _, shapes, snapshot = _wide_snapshot(tmp_path, monkeypatch, model, d, ff, tied, small=True)
+    gen = torch.Generator().manual_seed(835)
+    tensors = {k: (torch.randn(shape, generator=gen) * 0.025).bfloat16() for k, shape in shapes.items()}
+    save_file(tensors, snapshot / "text.safetensors")
+    metal, direct, converted = [tmp_path / key for key in ("metal", "direct", "converted")]
+    _wide_export(metal, model, "metal_simd")
+    manifest = _wide_export(direct, model, "linear")
+    assert manifest == convert.convert(metal, converted, val_only=True, chunk_rows=24, val_index_sha256=INDEX)
+    for filename in (convert.MANIFEST, convert.TOKENIZER, convert.WEIGHTS):
+        assert (direct / filename).read_bytes() == (converted / filename).read_bytes()
+    packed = qfixture._unpack_tensors(direct, manifest)
+
+    def param(name):
+        return tensors[q35.PREFIX + name]
+
+    def quantized(w, bits=4):
+        codes, scales = q35.quantize(w, bits, 2)
+        if bits == 8:
+            data = codes.view("i1").astype("f4") * scales
+        else:
+            data = codes.astype("f4") * scales[:, :1] + scales[:, 1:]
+        return torch.from_numpy(data.reshape(w.shape)).half().float()
+
+    assert torch.equal(packed["vocab"], quantized(param("embed_tokens.weight"), 8))
+    if not tied:
+        assert torch.equal(packed["lm_head"], quantized(tensors["lm_head.weight"], 8))
+        assert not torch.equal(packed["lm_head"], packed["vocab"])
+    a = "layers.0.linear_attn."
+    for key, actual in zip(("qkv", "z"), packed["0.in"].split([8192, 4096]), strict=True):
+        assert torch.equal(actual, quantized(param(a + f"in_proj_{key}.weight")))
+    assert torch.equal(packed["0.conv"], param(a + "conv1d.weight").squeeze(1).T.float())
+    assert torch.equal(packed["0.ab"], torch.cat([param(a + f"in_proj_{k}.weight") for k in "ab"]).float())
+    assert torch.equal(
+        packed["0.gate"].flatten(), torch.cat([param(a + k) for k in ("A_log", "dt_bias", "norm.weight")]).float()
+    )
+    for key, actual in zip("qkv", packed["1.in"].split([8192, 1024, 1024]), strict=True):
+        assert torch.equal(actual, quantized(param(f"layers.1.self_attn.{key}_proj.weight")))
+    for i, key in enumerate(("gate", "up")):
+        assert torch.equal(packed["1.ff"][i::2], quantized(param(f"layers.1.mlp.{key}_proj.weight")))
+    if not tied:
+        index = snapshot / "model.safetensors.index.json"
+        mapping = read_json(index)
+        del mapping["weight_map"]["lm_head.weight"]
+        write_json(index, mapping)
+        with pytest.raises(ValueError, match="lm_head.weight"):
+            _wide_export(tmp_path / "missing", model, "linear")
+
+
+@pytest.mark.parametrize("model", q35.LARGE_MODELS)
+def test_wide_qwen_pytorch_trie_flat_streamed_and_output_head(tmp_path, model):
+    original = qfixture.weights(127, model=model)
+    corpus = {
+        "split": "val",
+        "val_index_sha256": INDEX,
+        "candidates": ["", "yes", "yes a", "yes b", "yes"],
+        "format": "rawLower",
+    }
+    tokenizer = qfixture.Tokenizer(qfixture.tokenizer_spec())
+    sequences = [qfixture.tokenize(tokenizer, "rawLower", text) for text in corpus["candidates"]]
+    for layout in q35.LAYOUTS:
+        directory = tmp_path / layout
+        manifest = qfixture.write_pack(directory, original, layout, INDEX, val_only=True, model=model)
+        with pytest.raises(ValueError, match="output head"):
+            qfixture._PackedWeights(directory, dict(manifest, tieWordEmbeddings=not manifest["tieWordEmbeddings"]))
+        with pytest.raises(ValueError, match="layout"):
+            qfixture._PackedWeights(directory, dict(manifest, layout="unexpected"))
+        w = qfixture.load_tiny(directory, INDEX, val_only=True)
+        scores = qfixture.score(w, sequences, trie=False)
+        reference = qfixture.packed_reference(directory, manifest, corpus, val_only=True)
+        streamed = qfixture.score(qfixture._PackedWeights(directory, manifest), sequences, trie=True)
+        assert reference["scores"][0] == -50 and reference["scores"][1] == reference["scores"][-1]
+        for flat, tree, panel in zip(scores[1], reference["token_scores"], streamed[1], strict=True):
+            np.testing.assert_allclose(tree, flat, atol=1e-5, rtol=0)
+            np.testing.assert_allclose(panel, tree, atol=1e-5, rtol=0)
+        if model == q35.UNTIED_MODEL:
+            # A 9B implementation that silently reuses the input table must fail this test.
+            wrong = qfixture.score(dict(w, lm_head=w["vocab"]), sequences, trie=True)
+            assert not np.allclose(wrong[0], scores[0])
+        if layout == "metal_simd":
+            baseline = reference
+        else:
+            assert reference == baseline
+            # Use the original, pre-quantization synthetic checkpoint for
+            # the same BF16 sentence and token gates as parity_metrics.qwen35.
+            golden = qfixture.golden(w, original, tokenizer, corpus["format"], corpus["candidates"])
+            for key, limit in (("scores", 0.18), ("token_scores", 0.07)):
+                assert golden[key] == reference[key]
+                actual = np.asarray(reference[key]) if key == "scores" else np.concatenate(reference[key])
+                bf16 = golden["bf16_" + key]
+                expected = np.asarray(bf16) if key == "scores" else np.concatenate(bf16)
+                assert np.sqrt(np.mean((actual - expected) ** 2)) <= limit
+
+
+def test_grouped_delta_matches_dense_pytorch_recurrence_and_gqa_sdpa():
+    """Independent convolution, recurrent-state update and attention on a fork."""
+    from torch.nn import functional as F
+
+    weights = {key: value for key, (value, _) in qfixture.weights(159, model=q35.UNTIED_MODEL).items()}
+    x = torch.randn(6, qfixture.D, generator=torch.Generator().manual_seed(17))
+    parents = torch.tensor([-1, 0, 1, 1, 3, 4])
+    depths = torch.tensor([0, 1, 2, 2, 3, 4])
+    mixed = F.linear(x, weights["0.in"])
+    actual = qfixture._delta(mixed, x, parents, depths, weights, "0.")
+    full = F.linear(x, weights["1.in"])
+    attended = qfixture._gqa(full, parents, depths, weights, "1.")
+    for chain in ([0, 1, 2], [0, 1, 3, 4, 5]):
+        length = len(chain)
+        convolved = F.conv1d(mixed[chain, :8192].T[None], weights["0.conv"].T[:, None, :], padding=3, groups=8192)[
+            0, :, :length
+        ].T
+        q, k, v = F.silu(convolved).view(length, 64, 128).split((16, 16, 32), 1)
+        paired = torch.arange(32) // 2
+        q = q[:, paired] / (q[:, paired].square().sum(-1, keepdim=True) + 1e-6).sqrt() / 128**0.5
+        k = k[:, paired] / (k[:, paired].square().sum(-1, keepdim=True) + 1e-6).sqrt()
+        a, b = F.linear(x[chain], weights["0.ab"]).chunk(2, -1)
+        log_a, bias, norm = weights["0.gate"].split([32, 32, 128])
+        decay = (-log_a.exp() * F.softplus(a + bias)).exp()
+        state = torch.zeros(32, 128, 128)
+        expected = []
+        for t in range(length):
+            state *= decay[t, :, None, None]
+            error = v[t] - torch.einsum("hi,hij->hj", k[t], state)
+            state += b[t, :, None, None].sigmoid() * torch.einsum("hi,hj->hij", k[t], error)
+            y = torch.einsum("hi,hij->hj", q[t], state)
+            expected.append(F.rms_norm(y, (128,), norm, eps=1e-6).flatten())
+        expected = torch.stack(expected) * F.silu(mixed[chain, 8192:])
+        torch.testing.assert_close(actual[chain], expected, rtol=2e-5, atol=2e-6)
+
+        q, k, v = full[chain].split([8192, 1024, 1024], -1)
+        q, gate = q.view(length, 16, 512).chunk(2, -1)
+        qnorm, knorm = weights["1.qk"].chunk(2)
+        angles = torch.outer(torch.arange(length).float(), 1e7 ** (-torch.arange(32).float() / 32))
+        rotation = torch.polar(torch.ones_like(angles), angles)[:, None, :]
+
+        def rope(t, scale, rotation=rotation):
+            t = F.rms_norm(t, (256,), scale, eps=1e-6)
+            z = torch.complex(t[..., :32], t[..., 32:64]) * rotation
+            return torch.cat([z.real, z.imag, t[..., 64:]], -1).transpose(0, 1)
+
+        repeated = torch.arange(16) // 4
+        expected = (
+            F.scaled_dot_product_attention(
+                rope(q, qnorm),
+                rope(k.view(length, 4, 256), knorm)[repeated],
+                v.view(length, 4, 256).transpose(0, 1)[repeated],
+                is_causal=True,
+            ).transpose(0, 1)
+            * gate.sigmoid()
+        )
+        torch.testing.assert_close(attended[chain], expected.flatten(1), rtol=2e-5, atol=2e-6)
+
+
+@pytest.mark.parametrize("width", [9216, 12288])
+def test_wide_converter_caps_panels_and_verifies_written_bytes(tmp_path, monkeypatch, width):
+    import tracemalloc
+
+    path = tmp_path / "metal"
+    path.mkdir()
+    (path / convert.TOKENIZER).write_bytes(b"{}")
+    rows = convert.panel_rows(width, 1 << 30)
+    assert rows % 8 == 0 and rows * width <= 1 << 20 < (rows + 8) * width
+    raw = torch.randn(2 * rows + 8, width, generator=torch.Generator().manual_seed(7))
+    with (path / convert.WEIGHTS).open("wb") as file:
+        writer = q35.Writer(file)
+        writer.tensor("vocab", raw, 4)
+        writer.align(q35.PAGE)
+        manifest = {
+            "schema": 1,
+            "groupSize": 32,
+            "tensors": writer.tensors,
+            "weightBytes": file.tell(),
+            "weightSHA256": writer.sha.hexdigest(),
+            "tokenizerSHA256": sha256(path / convert.TOKENIZER),
+        }
+    write_json(path / convert.MANIFEST, manifest)
+    original_read = convert._read
+    lengths = []
+
+    def bounded(handle, offset, size):
+        lengths.append(size)
+        assert size <= 1 << 20
+        return original_read(handle, offset, size)
+
+    monkeypatch.setattr(convert, "_read", bounded)
+    tracemalloc.start()
+    try:
+        result = convert.convert(path, tmp_path / "linear", val_only=True, chunk_rows=1 << 30)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 64 * (1 << 20)  # NumPy/Python scratch only, independent of interpreter and Torch imports.
+    assert lengths.count(rows * width * 5 // 8) == 4  # two full source panels, each read twice
+    direct = q35.pack_linear(raw, 4).tobytes()
+    assert (tmp_path / "linear" / convert.WEIGHTS).read_bytes()[: len(direct)] == direct
+    assert result["weightBytes"] == manifest["weightBytes"]
+
+    def corrupt(handle, offset, size):
+        blob = bounded(handle, offset, size)
+        if handle.mode == "rb+" and offset == rows * width // 2:
+            return bytes([blob[0] ^ 1]) + blob[1:]
+        return blob
+
+    monkeypatch.setattr(convert, "_read", corrupt)
+    with pytest.raises(ValueError, match=f"bitwise verification at row {rows}"):
+        convert.convert(path, tmp_path / "bad", val_only=True, chunk_rows=1 << 30)
+    assert not (tmp_path / "bad").exists()
 
 
 def save_local_backbone(directory, model, tokens):

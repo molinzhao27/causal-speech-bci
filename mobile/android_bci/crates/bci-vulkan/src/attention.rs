@@ -40,6 +40,8 @@ pub(crate) struct KvCache {
     pub shape: Shape,
     layers: Vec<(Buffer, u32)>,
     partials: Option<Buffer>,
+    #[cfg(test)]
+    layer_words: u64,
 }
 // Peak, mass, two padding words and the 64 unnormalized values per query.
 const PART_WORDS: u64 = 16 * 68;
@@ -188,7 +190,28 @@ impl KvCache {
             shape,
             layers: slabs,
             partials,
+            #[cfg(test)]
+            layer_words: words,
         })
+    }
+    #[cfg(test)]
+    pub fn packed_rows(&self, ctx: &mut VkContext, visible: u32) -> Result<Vec<u32>> {
+        let rows = visible.min(self.shape.capacity);
+        let count = self.layer_words / u64::from(self.shape.capacity) * u64::from(rows);
+        let total = count * u64::from(self.shape.layers);
+        let snapshot = ctx.gpu.host(total)?;
+        let mut b = ctx.record()?;
+        for (i, (slab, base)) in self.layers.iter().enumerate() {
+            b.copy(
+                slab,
+                &snapshot,
+                4 * count,
+                4 * u64::from(*base),
+                4 * i as u64 * count,
+            )?;
+        }
+        b.submit()?;
+        snapshot.read(total as usize, 0)
     }
     pub fn append(
         &self,
@@ -250,6 +273,41 @@ impl KvCache {
         n: u32,
         view: View<'_>,
     ) -> Result<()> {
+        self.attend_rows(b, layer, (q, 0), out, n, view)
+    }
+    /// A batched encoder still advances the FIFO one quantum at a time.
+    /// Later writes must not evict keys needed by an earlier query, and
+    /// each quantum must retain its own split-softmax partition.
+    pub fn causal(
+        &self,
+        b: &mut Batch<'_>,
+        layer: u32,
+        qkv: &Buffer,
+        out: &Buffer,
+        n: u32,
+        first: u32,
+    ) -> Result<()> {
+        let d = self.shape.d;
+        for row in (0..n).step_by(16) {
+            let len = (n - row).min(16);
+            let view = View {
+                reserved: first + row + 16,
+                ..View::stream(Kind::Encoder, first + row, len)
+            };
+            self.append(b, layer, qkv, len, view, [(3 * row + 1) * d, 3 * d])?;
+            self.attend_rows(b, layer, (qkv, row), out, len, view)?;
+        }
+        Ok(())
+    }
+    fn attend_rows(
+        &self,
+        b: &mut Batch<'_>,
+        layer: u32,
+        (q, row): (&Buffer, u32),
+        out: &Buffer,
+        n: u32,
+        view: View<'_>,
+    ) -> Result<()> {
         let (buf, base) = &self.layers[layer as usize];
         let Shape {
             d,
@@ -294,9 +352,9 @@ impl KvCache {
             visible,
             reserved,
             kind as u32,
+            row * 3 * d,
             0,
-            0,
-            0,
+            row * d,
             step.map_or(0, |s| s.width),
             step.map_or(0, |s| s.cache),
             *base,

@@ -56,7 +56,7 @@ pub fn probe_vulkan_capabilities_with_config(
     Ok(context::VkContext::new(config, "probe")?.caps())
 }
 
-/// Open a Qwen3.5 Base scorer using the tied vocabulary and a shared trie.
+/// Open a Qwen3.5 Base scorer using a shared trie.
 pub fn open_qwen35(source: &PackSource, config: &RuntimeConfig) -> Result<Box<dyn Qwen35Backend>> {
     Ok(Box::new(VulkanQwen35Backend::open(source, config)?))
 }
@@ -71,7 +71,9 @@ pub fn open_fettuccine(
 }
 
 /// Open a causal decoder. Call [SirloinBackend::reset] before the first
-/// arrival and when replaying preroll after gate-only encoding. A partial
+/// arrival and [SirloinBackend::finish_gate_encode] before decoding
+/// gate-only arrivals. The first gate-only call can batch up to 144
+/// preroll bins. Subsequent calls accept up to 16 bins. A partial
 /// quantum terminates the current stream.
 pub fn open_sirloin(
     source: &PackSource,

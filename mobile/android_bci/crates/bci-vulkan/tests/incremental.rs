@@ -9,6 +9,104 @@ fn words<const N: usize>(texts: [&str; N]) -> [String; N] {
     texts.map(String::from)
 }
 
+/// Exercise complete exported packs (including multi-GiB validation stubs)
+/// without requiring the long-running conversation replay for each one.
+#[test]
+fn packed_qwen_geometry_and_fresh_prefix_scores() -> Result<()> {
+    enable_validation();
+    let tiny = qwen::build(2);
+    let mut paths = vec![tiny.0.clone()];
+    if let Some(packs) = std::env::var_os("BCI_VULKAN_GEOMETRY_PACKS") {
+        paths.extend(std::env::split_paths(&packs));
+    }
+    for path in paths {
+        let mut model =
+            VulkanQwen35Backend::open(&PackSource::from_dir(path), &RuntimeConfig::default())?;
+        // The sparse full-width validation exports populate vocabulary
+        // rows 0..8 and the last page. These unmerged ASCII byte pairs
+        // hit populated rows on both sides of the cached boundary.
+        let (texts, prefix) = if model.manifest().num_layers == 32 {
+            (
+                words(["!#%$!", "!#%$&", "!#%$!"]),
+                words(["!#%", "next"]).to_vec(),
+            )
+        } else {
+            (
+                words(["we can go", "we can stay", "we can go"]),
+                words(["we", "can", "go"]).to_vec(),
+            )
+        };
+        let trie = model.score_candidates(&texts, SentPeriod, false)?;
+        let terms = model.token_scores().to_vec();
+        assert_eq!(trie[0], trie[2]);
+        assert!((trie[0] - trie[1]).abs() > 1e-5, "uniform score control");
+        let flat = model.score_candidates(&texts, SentPeriod, true)?;
+        let mut session = model.create_incremental_session()?.unwrap();
+        let mut times = vec![];
+        let mut max_error = 0_f64;
+        let repeats = if std::env::var_os("BCI_VULKAN_BENCH").is_some() {
+            13
+        } else {
+            1
+        };
+        for i in 0..repeats {
+            session.reset_turn();
+            session.prefill_prefix(&prefix, SentPeriod)?;
+            let run = session.score_incremental(&texts, SentPeriod, true, None)?;
+            assert!(!run.memo_hit && !run.rolled_back && run.cache_hit_tokens > 2 && run.nodes > 0);
+            assert_eq!(run.tokens.len(), terms.len());
+            for j in 0..terms.len() {
+                assert_eq!(run.tokens[j].len(), terms[j].len());
+                assert_eq!(model.token_scores()[j].len(), terms[j].len());
+                max_error = max_error
+                    .max((flat[j] - trie[j]).abs())
+                    .max((run.scores[j] - trie[j]).abs());
+                for (k, &expected) in terms[j].iter().enumerate() {
+                    max_error = max_error
+                        .max((model.token_scores()[j][k] - expected).abs())
+                        .max((f64::from(run.tokens[j][k]) - expected).abs());
+                }
+            }
+            assert!(
+                max_error <= 1e-4,
+                "maximum trie, flat and cached score error {max_error}"
+            );
+            if i >= 2 || repeats == 1 {
+                times.push(run.gpu_ms);
+            }
+        }
+        times.sort_by(f64::total_cmp);
+        let m = model.manifest();
+        eprintln!("{} {} layers, {} bytes, trie/flat/incremental max error {max_error}, token bits {:x?}, cached GPU p50 {:.4} ms (n={})",
+            m.model_name, m.num_layers, m.weight_bytes,
+            terms.iter().flatten().map(|&x| (x as f32).to_bits()).collect::<Vec<_>>(), times[times.len()/2],times.len());
+        if m.num_layers != 32 && repeats == 1 {
+            // With the production BPE the question mark and closing
+            // quote can be one target. Score it explicitly as a control.
+            for (format, suffix) in [(SentPeriod, "?"), (SpokenPrompt, "?\"")] {
+                session.set_conversation_context(&words(["where", "i know"]), format)?;
+                let questions = texts.each_ref().map(|text| format!("{text}{suffix}"));
+                let period = session.score_incremental(&texts, format, true, None)?;
+                let question = session.score_incremental(&questions, format, false, None)?;
+                let best =
+                    session.score_incremental_with_punct(&texts, format, true, true, None)?;
+                assert!(best.nodes <= period.nodes + 2 && best.cache_hit_tokens > 2);
+                for i in 0..texts.len() {
+                    let winner = if period.scores[i] >= question.scores[i] {
+                        &period
+                    } else {
+                        &question
+                    };
+                    assert_eq!(best.tokens[i], winner.tokens[i]);
+                    assert_eq!(best.scores[i], winner.scores[i]);
+                }
+            }
+        }
+    }
+    assert_eq!(validation_counts().0, 0);
+    Ok(())
+}
+
 fn check_stateless(
     model: &mut VulkanQwen35Backend,
     texts: &[String],
@@ -25,6 +123,169 @@ fn check_stateless(
         }
     }
     assert_eq!(run.scores, expected);
+    Ok(())
+}
+
+#[test]
+fn conditioned_punctuation_matches_manual_context_and_suffix_paths() -> Result<()> {
+    enable_validation();
+    let pack = qwen::build(2);
+    let mut model = VulkanQwen35Backend::open(&pack.source(), &RuntimeConfig::default())?;
+    let mut session = model.create_incremental_session()?.unwrap();
+    let turns = words(["i came", "where"]);
+    let texts = words([
+        "i can go",
+        "i can stay",
+        "i can go",
+        "i can",
+        "i can wait",
+        "i can see",
+    ]);
+    let bodies = [
+        "I can go",
+        "I can stay",
+        "I can go",
+        "I can",
+        "I can wait",
+        "I can see",
+    ];
+    let mut choices = [0; 2];
+    for (format, prefix, endings) in [
+        (SentPeriod, "\nI came.\nWhere.\n", [".", "?"]),
+        (
+            SpokenPrompt,
+            "The person said: \"I came.\"\nThe person said: \"Where.\"\nThe person said: \"",
+            [".\"", "?\""],
+        ),
+    ] {
+        // The fixture is byte-only. Score a manually formatted conversation
+        // as one raw, uncached text, then remove the conditioning terms.
+        let raw = endings
+            .iter()
+            .flat_map(|ending| {
+                bodies
+                    .iter()
+                    .map(move |body| format!("{prefix}{body}{ending}"))
+            })
+            .collect::<Vec<_>>();
+        model.score_candidates(&raw, RawLower, true)?;
+        let reference = model
+            .token_scores()
+            .iter()
+            .map(|v| {
+                v[prefix.len()..]
+                    .iter()
+                    .map(|&x| x as f32)
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        session.set_conversation_context(&turns, format)?;
+        let cached = (1 + prefix.len()) as u32;
+        assert_eq!(session.cached_token_count(), cached);
+        let period = session.score_incremental(&texts, format, true, None)?;
+        assert_eq!(period.tokens, &reference[..texts.len()]);
+        let paired = session.score_incremental_with_punct(&texts, format, true, true, None)?;
+        assert!(!paired.memo_hit && !paired.rolled_back);
+        assert_eq!(paired.cache_hit_tokens, cached);
+        // One-token endings add only a target edge. In this byte tokenizer
+        // the closing quote needs one additional node per unique body.
+        let extra = if format == SpokenPrompt { 5 } else { 0 };
+        assert_eq!(
+            (paired.nodes, paired.rows),
+            (period.nodes + extra, period.rows + extra)
+        );
+        for i in 0..texts.len() {
+            let mut winning = i;
+            let sum = |j: usize| reference[j].iter().copied().map(f64::from).sum::<f64>();
+            if sum(i + texts.len()) > sum(i) {
+                winning += texts.len();
+            }
+            choices[usize::from(winning != i)] += 1;
+            assert_eq!(paired.tokens[i], reference[winning]);
+            assert_eq!(paired.scores[i], sum(winning));
+        }
+        let again = session.score_incremental_with_punct(&texts, format, true, true, None)?;
+        assert!(again.memo_hit && again.gpu_ms == 0.);
+        assert_eq!(again.tokens, paired.tokens);
+        let bare = session.score_incremental_with_punct(&texts, format, false, true, None)?;
+        assert_eq!(
+            bare.tokens,
+            session
+                .score_incremental(&texts, format, false, None)?
+                .tokens
+        );
+        let advance = session.score_incremental_with_punct(
+            &texts,
+            format,
+            true,
+            true,
+            Some(&words(["i", "can", "go"])),
+        )?;
+        assert_eq!(advance.tokens, paired.tokens);
+        assert_eq!(advance.advanced_tokens, 5);
+        let edit = session.score_incremental(&words(["else"]), format, true, None)?;
+        assert!(edit.rolled_back);
+        let rebuilt = session.score_incremental_with_punct(&texts, format, true, true, None)?;
+        assert!(!rebuilt.memo_hit);
+        assert_eq!(rebuilt.tokens, paired.tokens);
+        session.reset_turn();
+        let reset = session.score_incremental(&texts, format, true, None)?;
+        check_stateless(&mut model, &texts, format, &reset)?;
+        assert_ne!(reset.tokens, period.tokens);
+    }
+    assert!(
+        choices.iter().all(|&n| n > 0),
+        "period and question wins {choices:?}"
+    );
+    assert_eq!(validation_counts().0, 0);
+    Ok(())
+}
+
+#[test]
+fn history_is_bounded_by_the_longest_candidate_and_never_scored() -> Result<()> {
+    enable_validation();
+    let pack = qwen::build(2);
+    let mut model = VulkanQwen35Backend::open(&pack.source(), &RuntimeConfig::default())?;
+    let mut s = model.create_incremental_session()?.unwrap();
+    let history = ["x".repeat(150), "tail".into()];
+    s.set_conversation_context(&history, RawLower)?;
+    assert_eq!(s.cached_token_count(), 129);
+    let short = words(["a", "b"]);
+    let full = s.score_incremental_with_punct(&short, RawLower, true, true, None)?;
+    assert_eq!(full.cache_hit_tokens, 129);
+    assert_eq!(full.tokens[0].len(), 1);
+    let candidates = ["a".into(), "a".repeat(250)];
+    let run = s.score_incremental(&candidates, RawLower, true, None)?;
+    assert!(run.rolled_back);
+    let raw = candidates.each_ref().map(|text| format!("\ntail\n{text}"));
+    model.score_candidates(&raw, RawLower, false)?;
+    for (terms, reference) in run.tokens.iter().zip(model.token_scores()) {
+        assert_eq!(
+            terms.iter().copied().map(f64::from).collect::<Vec<_>>(),
+            &reference[6..]
+        );
+    }
+    let original = s.score_incremental(&short, RawLower, true, None)?;
+    assert!(original.rolled_back && !original.memo_hit);
+    assert_eq!(original.tokens, full.tokens);
+    s.prefill_prefix(&["z".repeat(255), "future".into()], RawLower)?;
+    assert_eq!(s.cached_token_count(), 256);
+    let longest = ["z".repeat(256)];
+    let last = s.score_incremental(&longest, RawLower, true, None)?;
+    assert_eq!(last.cache_hit_tokens, 256);
+    check_stateless(&mut model, &longest, RawLower, &last)?;
+    assert!(s
+        .set_conversation_context(&words(["a", "b", "c"]), RawLower)
+        .is_err());
+    assert!(s
+        .set_conversation_context(&["a".repeat(4097)], RawLower)
+        .is_err());
+    assert_eq!(s.cached_token_count(), 256);
+    s.set_conversation_context(&words([" ", ""]), SentPeriod)?;
+    assert_eq!(s.cached_token_count(), 0);
+    let blank = s.score_incremental(&short, SentPeriod, true, None)?;
+    check_stateless(&mut model, &short, SentPeriod, &blank)?;
+    assert_eq!(validation_counts().0, 0);
     Ok(())
 }
 

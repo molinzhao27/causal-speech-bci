@@ -6,8 +6,15 @@ fn tensor_directory(obj: &Value, size: u64, qwen: bool) -> Result<Tensors> {
     let entries = obj
         .as_object()
         .ok_or_else(|| pack_error("missing tensor directory"))?;
+    // Large Qwen packs exceed 4 GiB even in W4. Keep the speech limit
+    // and bound the largest supported language pack (9B, FP16, untied).
+    let limit = if qwen {
+        24_u64 << 30
+    } else {
+        u64::from(u32::MAX)
+    };
     require(
-        (1..4096).contains(&entries.len()) && (1..=u32::MAX as u64).contains(&size),
+        (1..4096).contains(&entries.len()) && (1..=limit.min(isize::MAX as u64)).contains(&size),
         "invalid tensor directory or size",
     )?;
     let mut tensors = HashMap::with_capacity(entries.len());
@@ -609,13 +616,42 @@ pub fn parse_qwen35_manifest(bytes: &[u8]) -> Result<Qwen35Manifest> {
         val_index_sha256,
         refine: field(&root, "refine")?,
     };
+    // Older packs omit the head counts. If supplied, they must agree
+    // with the model and tensor layout, including grouped DeltaNet heads.
+    for (field, expected) in [
+        ("headDim", m.head_dim()),
+        ("linearKeyHeadDim", 128),
+        ("linearValueHeadDim", 128),
+        ("linearNumKeyHeads", m.linear_num_key_heads()),
+        ("linearNumValueHeads", m.linear_num_value_heads()),
+        ("numAttentionHeads", m.num_attention_heads()),
+        ("numKeyValueHeads", m.num_key_value_heads()),
+    ] {
+        require(
+            root.get(field).is_none_or(|value| value == expected),
+            "Qwen head count mismatch",
+        )?;
+    }
+    require(
+        root.get("tieWordEmbeddings")
+            .is_none_or(|value| value == (m.hidden != 4096)),
+        "Qwen embedding tying mismatch",
+    )?;
     let tiny = (m.hidden, m.intermediate, m.vocabulary, m.num_layers) == (64, 128, 320, 2);
     let full = matches!(
-        (m.model_name.as_str(), m.hidden, m.intermediate),
-        ("Qwen/Qwen3.5-0.8B-Base", 1024, 3584) | ("Qwen/Qwen3.5-2B-Base", 2048, 6144)
+        (
+            m.model_name.as_str(),
+            m.hidden,
+            m.intermediate,
+            m.num_layers
+        ),
+        ("Qwen/Qwen3.5-0.8B-Base", 1024, 3584, 24)
+            | ("Qwen/Qwen3.5-2B-Base", 2048, 6144, 24)
+            | ("Qwen/Qwen3.5-4B-Base", 2560, 9216, 32)
+            | ("Qwen/Qwen3.5-9B-Base", 4096, 12288, 32)
     );
     require(
-        (tiny || (full && m.vocabulary == 248320 && m.num_layers == 24))
+        (tiny || (full && m.vocabulary == 248320))
             && m.group_size == 32
             && !m.revision.is_empty()
             && is_sha256(&m.weight_sha256)
@@ -637,6 +673,9 @@ pub fn parse_qwen35_manifest(bytes: &[u8]) -> Result<Qwen35Manifest> {
         Ok(())
     };
     check("vocab", m.vocabulary, m.hidden, true)?;
+    if m.hidden == 4096 {
+        check("lm_head", m.vocabulary, m.hidden, true)?;
+    }
     check("norm", 1, m.hidden, false)?;
     for (i, kind) in m.layer_types.iter().enumerate() {
         let delta = if tiny { i == 0 } else { i % 4 != 3 };
@@ -652,17 +691,21 @@ pub fn parse_qwen35_manifest(bytes: &[u8]) -> Result<Qwen35Manifest> {
         check(&format!("{i}.post"), 1, m.hidden, false)?;
         check(
             &format!("{i}.in"),
-            if delta { 8192 } else { 5120 },
+            if delta {
+                m.linear_in_dim()
+            } else {
+                m.gqa_in_dim()
+            },
             m.hidden,
             true,
         )?;
-        check(&format!("{i}.out"), m.hidden, 2048, true)?;
+        check(&format!("{i}.out"), m.hidden, m.attn_out_dim(), true)?;
         if delta {
-            check(&format!("{i}.ab"), 32, m.hidden, false)?;
-            check(&format!("{i}.conv"), 4, 6144, false)?;
-            check(&format!("{i}.gate"), 1, 160, false)?;
+            check(&format!("{i}.ab"), m.linear_ab_rows(), m.hidden, false)?;
+            check(&format!("{i}.conv"), 4, m.linear_qkv_dim(), false)?;
+            check(&format!("{i}.gate"), 1, m.linear_gate_len(), false)?;
         } else {
-            check(&format!("{i}.qk"), 1, 512, false)?;
+            check(&format!("{i}.qk"), 1, 2 * m.head_dim(), false)?;
         }
         check(&format!("{i}.ff"), 2 * m.intermediate, m.hidden, true)?;
         check(&format!("{i}.down"), m.hidden, m.intermediate, true)?;

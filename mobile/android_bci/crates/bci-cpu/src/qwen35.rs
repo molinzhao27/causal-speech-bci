@@ -185,12 +185,12 @@ impl Cache {
             .map(|kind| {
                 if kind == "linear_attention" {
                     LayerCache {
-                        conv: vec![0.; 3 * FACTORS],
+                        conv: vec![0.; 3 * m.linear_qkv_dim() as usize],
                         ..Default::default()
                     }
                 } else {
                     LayerCache {
-                        kv: vec![0.; 64 * KV_WIDTH],
+                        kv: vec![0.; 64 * (2 * m.num_key_value_heads() * m.head_dim()) as usize],
                         ..Default::default()
                     }
                 }
@@ -237,20 +237,33 @@ fn norm(x: &Tensor, scale: &[f32], gather: &[usize]) -> Tensor {
     out
 }
 
-const HIDDEN: usize = 2048;
 const DELTA: usize = 128;
-const FACTORS: usize = HIDDEN * 3;
+const GQA: usize = 256;
 const QUERY_SCALE: f32 = 0.088_388_346; // 1/sqrt(128)
 
-// The CPU oracle reads the state as rank-one factors in reverse order.
-// A dense q^T S can cross a binary16 gate due to FP32 rounding. Preserve
-// only committed K,V,decay,beta for that read, for at most 256 tokens.
-const FACTOR_STRIDE: usize = 2 * HIDDEN + 32;
+#[derive(Clone, Copy)]
+struct DeltaShape {
+    keys: usize,
+    values: usize,
+}
+
+impl DeltaShape {
+    fn qkv(self) -> usize {
+        (2 * self.keys + self.values) * DELTA
+    }
+
+    // Only K,V,decay,beta are kept for committed nodes. Queries are
+    // transient and both Q and K are shared by adjacent value heads.
+    fn cached_stride(self) -> usize {
+        (self.keys + self.values) * DELTA + 2 * self.values
+    }
+}
 
 /// Multiply q through each ancestor's rank-one transition in reverse.
-/// This computes q^T S_i without copying 16 recurrent 128x128 matrices
-/// at a branch. Ancestor keys and values stay immutable for sibling paths.
+/// This computes q^T S_i without copying recurrent 128x128 matrices at
+/// a branch. Ancestor keys and values stay immutable for sibling paths.
 fn reverse_delta_head(
+    shape: DeltaShape,
     trie: &Trie,
     factors: &Tensor,
     prefix: &[f32],
@@ -258,18 +271,23 @@ fn reverse_delta_head(
     h: usize,
     y: &mut [f32],
 ) {
-    let at = h * DELTA;
+    // The larger models repeat_interleave each normalized Q/K head twice
+    // after the convolution. Index it directly without expanding either row.
+    let at = h / (shape.values / shape.keys) * DELTA;
+    let width = shape.keys * DELTA;
+    let value = width + h * DELTA;
+    let params = width + shape.values * DELTA;
     let mut q = [0.0; DELTA];
     q.copy_from_slice(&factors.row(i)[at..at + DELTA]);
     let rows = trie
         .ancestors(i)
-        .map(|p| &factors.row(p)[HIDDEN..])
-        .chain(prefix.rchunks_exact(FACTOR_STRIDE));
+        .map(|p| &factors.row(p)[width..])
+        .chain(prefix.rchunks_exact(shape.cached_stride()));
     for row in rows {
         let k = &row[at..at + DELTA];
-        let v = &row[HIDDEN + at..HIDDEN + at + DELTA];
-        let decay = row[2 * HIDDEN + h];
-        let c = row[2 * HIDDEN + 16 + h] * dot(&q, k);
+        let v = &row[value..value + DELTA];
+        let decay = row[params + h];
+        let c = row[params + shape.values + h] * dot(&q, k);
         crate::kernels::axpy(c, v, y);
         for j in 0..DELTA {
             q[j] = decay * (-c).mul_add(k[j], q[j]);
@@ -278,6 +296,7 @@ fn reverse_delta_head(
 }
 
 fn delta(
+    shape: DeltaShape,
     trie: &Trie,
     w: &Weights,
     key: &str,
@@ -289,31 +308,31 @@ fn delta(
     let conv = w.raw(&format!("{key}conv"));
     let gate = w.raw(&format!("{key}gate"));
     let ab = w.linear(&format!("{key}ab"), x);
-    // Keep just Q,K,V and 16 (decay,beta) pairs per node.
-    const STRIDE: usize = FACTORS + 32;
-    let mut factors = Tensor::new(x.rows, STRIDE);
-    pool::chunks(&mut factors.data, 4 * STRIDE, |first, part| {
-        for (j, row) in part.chunks_mut(STRIDE).enumerate() {
-            let i = first / STRIDE + j;
-            let (qkv, params) = row.split_at_mut(FACTORS);
+    let qkv_width = shape.qkv();
+    let key_width = shape.keys * DELTA;
+    let stride = qkv_width + 2 * shape.values;
+    let mut factors = Tensor::new(x.rows, stride);
+    pool::chunks(&mut factors.data, 4 * stride, |first, part| {
+        for (j, row) in part.chunks_mut(stride).enumerate() {
+            let i = first / stride + j;
+            let (qkv, params) = row.split_at_mut(qkv_width);
             let sources = trie
                 .ancestors(i)
                 .map(|row| mixed.row(row))
-                .chain(history.rchunks_exact(FACTORS).take(trie.prefix));
+                .chain(history.rchunks_exact(qkv_width).take(trie.prefix));
             for (tap, src) in (0..4).rev().zip(sources) {
-                let filter = &conv[tap * FACTORS..];
-                for k in 0..FACTORS {
+                let filter = &conv[tap * qkv_width..];
+                for k in 0..qkv_width {
                     qkv[k] = src[k].mul_add(filter[k], qkv[k]);
                 }
             }
             for v in &mut *qkv {
                 *v = silu(*v);
             }
-            for h in 0..16 {
-                let (q, kv) = qkv.split_at_mut(HIDDEN);
+            for h in 0..shape.keys {
+                let (q, kv) = qkv.split_at_mut(key_width);
                 let q = &mut q[h * DELTA..(h + 1) * DELTA];
                 let k = &mut kv[h * DELTA..(h + 1) * DELTA];
-                // Unit L2 normalization here has no division by the head width.
                 let qs = QUERY_SCALE / (dot(q, q) + 1e-6).sqrt();
                 let ks = 1.0 / (dot(k, k) + 1e-6).sqrt();
                 for v in q {
@@ -322,35 +341,41 @@ fn delta(
                 for v in k {
                     *v *= ks;
                 }
-                let u = ab.row(i)[h] + gate[16 + h];
+            }
+            for h in 0..shape.values {
+                let u = ab.row(i)[h] + gate[shape.values + h];
                 let z = (-u.abs()).exp();
                 let dt = u.max(0.0) + if z < 1e-4 { z } else { (1.0 + z).ln() };
                 params[h] = (-gate[h].exp() * dt).exp();
-                params[16 + h] = sigmoid(ab.row(i)[16 + h]);
+                params[shape.values + h] = sigmoid(ab.row(i)[shape.values + h]);
             }
         }
     });
 
-    let mut result = Tensor::new(x.rows, HIDDEN);
-    let mut heads: [Vec<&mut [f32]>; 16] = std::array::from_fn(|_| Vec::with_capacity(x.rows));
+    let width = shape.values * DELTA;
+    let mut result = Tensor::new(x.rows, width);
+    let mut heads: Vec<Vec<&mut [f32]>> = (0..shape.values)
+        .map(|_| Vec::with_capacity(x.rows))
+        .collect();
     let mut prefix = &[][..];
     if let Some(c) = cache {
+        let stride = shape.cached_stride();
         if trie.advance > 0 {
-            grow(&mut c.factors, trie.prefix + trie.advance, FACTOR_STRIDE);
+            grow(&mut c.factors, trie.prefix + trie.advance, stride);
             for i in 0..trie.advance {
-                let start = (trie.prefix + i) * FACTOR_STRIDE;
-                c.factors[start..start + FACTOR_STRIDE].copy_from_slice(&factors.row(i)[HIDDEN..]);
+                let start = (trie.prefix + i) * stride;
+                c.factors[start..start + stride].copy_from_slice(&factors.row(i)[key_width..]);
             }
             let n = 3.min(trie.advance);
-            c.conv.copy_within(n * FACTORS.., 0);
+            c.conv.copy_within(n * qkv_width.., 0);
             for j in 0..n {
-                c.conv[(3 - n + j) * FACTORS..(4 - n + j) * FACTORS]
-                    .copy_from_slice(&mixed.row(trie.advance - n + j)[..FACTORS]);
+                c.conv[(3 - n + j) * qkv_width..(4 - n + j) * qkv_width]
+                    .copy_from_slice(&mixed.row(trie.advance - n + j)[..qkv_width]);
             }
         }
-        prefix = &c.factors[..trie.prefix * FACTOR_STRIDE];
+        prefix = &c.factors[..trie.prefix * stride];
     }
-    for row in result.data.as_chunks_mut::<HIDDEN>().0 {
+    for row in result.data.chunks_exact_mut(width) {
         for (h, part) in heads.iter_mut().zip(row.as_chunks_mut::<DELTA>().0) {
             h.push(part);
         }
@@ -359,11 +384,11 @@ fn delta(
         for (at, rows) in part.iter_mut().enumerate() {
             let h = first + at;
             for (i, y) in rows.iter_mut().enumerate() {
-                reverse_delta_head(trie, &factors, prefix, i, h, y);
+                reverse_delta_head(shape, trie, &factors, prefix, i, h, y);
                 let inv = inv_rms(y);
-                let z = &mixed.row(i)[FACTORS + h * DELTA..];
+                let z = &mixed.row(i)[qkv_width + h * DELTA..];
                 for j in 0..DELTA {
-                    y[j] = half(y[j] * inv * gate[32 + j] * silu(z[j]));
+                    y[j] = half(y[j] * inv * gate[2 * shape.values + j] * silu(z[j]));
                 }
             }
         }
@@ -371,22 +396,27 @@ fn delta(
     result
 }
 
-const GQA: usize = 256;
-const N_QUERY: usize = 8;
-const KV_START: usize = N_QUERY * 2 * GQA;
-const GQA_WIDTH: usize = KV_START + 4 * GQA;
-
-const KV_WIDTH: usize = 4 * GQA;
-fn gqa(trie: &Trie, qk: &[f32], mixed: &mut Tensor, cache: Option<&mut LayerCache>) -> Tensor {
+fn gqa(
+    queries: usize,
+    keys: usize,
+    trie: &Trie,
+    qk: &[f32],
+    mixed: &mut Tensor,
+    cache: Option<&mut LayerCache>,
+) -> Tensor {
+    let width = queries * GQA;
+    let kv_start = 2 * width;
+    let kv_width = 2 * keys * GQA;
+    let mixed_width = kv_start + kv_width;
     let prior = cache
         .as_ref()
-        .map_or(&[][..], |c| &c.kv[..trie.prefix * KV_WIDTH]);
+        .map_or(&[][..], |c| &c.kv[..trie.prefix * kv_width]);
     // log2(10^7). Only the first 64 dimensions of each 256-wide Q/K
     // receive rotary embeddings. The adjacent query gate remains untouched.
     let frequencies: [f32; 32] = std::array::from_fn(|i| (i as f32 * (-23.253_496 / 32.0)).exp2());
-    pool::chunks(&mut mixed.data, 8 * GQA_WIDTH, |first, part| {
-        for (i, row) in part.chunks_mut(GQA_WIDTH).enumerate() {
-            let depth = trie.nodes[first / GQA_WIDTH + i].depth;
+    pool::chunks(&mut mixed.data, 8 * mixed_width, |first, part| {
+        for (i, row) in part.chunks_mut(mixed_width).enumerate() {
+            let depth = trie.nodes[first / mixed_width + i].depth;
             let mut sine = [0.0; 32];
             let mut cosine = [0.0; 32];
             for j in 0..32 {
@@ -394,11 +424,11 @@ fn gqa(trie: &Trie, qk: &[f32], mixed: &mut Tensor, cache: Option<&mut LayerCach
                 sine[j] = angle.sin();
                 cosine[j] = angle.cos();
             }
-            for h in 0..10 {
-                let (offset, scale) = if h < N_QUERY {
+            for h in 0..queries + keys {
+                let (offset, scale) = if h < queries {
                     (h * 2 * GQA, &qk[..GQA])
                 } else {
-                    (KV_START + (h - N_QUERY) * GQA, &qk[GQA..])
+                    (kv_start + (h - queries) * GQA, &qk[GQA..])
                 };
                 let v = &mut row[offset..offset + GQA];
                 let inv = inv_rms(v);
@@ -414,19 +444,22 @@ fn gqa(trie: &Trie, qk: &[f32], mixed: &mut Tensor, cache: Option<&mut LayerCach
         }
     });
 
-    let mut result = Tensor::new(mixed.rows, HIDDEN);
-    pool::chunks(&mut result.data, 2 * HIDDEN, |first, part| {
+    let mut result = Tensor::new(mixed.rows, width);
+    pool::chunks(&mut result.data, 2 * width, |first, part| {
         for (t, y) in part.chunks_mut(GQA).enumerate() {
-            let (i, h) = (first / HIDDEN + t / N_QUERY, t % N_QUERY);
-            let kv = h / 4 * GQA;
+            let (i, h) = (first / width + t / queries, t % queries);
+            let kv = h / (queries / keys) * GQA;
             let (q, gate) = mixed.row(i)[h * 2 * GQA..(h + 1) * 2 * GQA].split_at(GQA);
             let (mut peak, mut total) = (f32::NEG_INFINITY, 0.0);
             let rows = trie
                 .ancestors(i)
-                .map(|p| &mixed.row(p)[KV_START..])
-                .chain(prior.rchunks_exact(KV_WIDTH));
+                .map(|p| &mixed.row(p)[kv_start..])
+                .chain(prior.rchunks_exact(kv_width));
             for src in rows {
-                let (k, v) = (&src[kv..kv + GQA], &src[kv + 2 * GQA..kv + 3 * GQA]);
+                let (k, v) = (
+                    &src[kv..kv + GQA],
+                    &src[kv + keys * GQA..kv + (keys + 1) * GQA],
+                );
                 let score = dot(q, k) * 0.0625;
                 let high = peak.max(score);
                 let (a, b) = ((peak - high).exp(), (score - high).exp());
@@ -444,12 +477,12 @@ fn gqa(trie: &Trie, qk: &[f32], mixed: &mut Tensor, cache: Option<&mut LayerCach
     if trie.advance > 0 {
         let kv = &mut cache.unwrap().kv;
         let capacity = (trie.prefix + trie.advance).next_multiple_of(64);
-        if kv.len() < capacity * KV_WIDTH {
-            grow(kv, capacity, KV_WIDTH);
+        if kv.len() < capacity * kv_width {
+            grow(kv, capacity, kv_width);
         }
         for i in 0..trie.advance {
-            let at = (trie.prefix + i) * KV_WIDTH;
-            kv[at..at + KV_WIDTH].copy_from_slice(&mixed.row(i)[KV_START..]);
+            let at = (trie.prefix + i) * kv_width;
+            kv[at..at + kv_width].copy_from_slice(&mixed.row(i)[kv_start..]);
         }
     }
     result
@@ -566,9 +599,20 @@ impl Model {
                 let normalized = norm(&x, w.raw(&format!("{key}pre")), &[]);
                 let mut mixed = w.linear(&format!("{key}in"), &normalized);
                 let attn = if kind == "linear_attention" {
-                    delta(trie, w, &key, &normalized, &mixed, layer)
+                    let shape = DeltaShape {
+                        keys: self.m.linear_num_key_heads() as usize,
+                        values: self.m.linear_num_value_heads() as usize,
+                    };
+                    delta(shape, trie, w, &key, &normalized, &mixed, layer)
                 } else {
-                    gqa(trie, w.raw(&format!("{key}qk")), &mut mixed, layer)
+                    gqa(
+                        self.m.num_attention_heads() as usize,
+                        self.m.num_key_value_heads() as usize,
+                        trie,
+                        w.raw(&format!("{key}qk")),
+                        &mut mixed,
+                        layer,
+                    )
                 };
                 w.matrix(&format!("{key}out"))
                     .project(&attn, &mut x, 0, splits, true);
@@ -599,15 +643,22 @@ impl Model {
         if trie.gather.is_empty() {
             return Ok(Vec::new());
         }
-        vocab_scores(vocab, &norm(&x, w.raw("norm"), &trie.gather), trie)
+        let output = if self.m.has_separate_lm_head() {
+            w.matrix("lm_head")
+        } else {
+            vocab
+        };
+        vocab_scores(output, &norm(&x, w.raw("norm"), &trie.gather), trie)
     }
 }
 
-type MemoKey = (Qwen35Format, bool, Vec<String>);
+type MemoKey = (Qwen35Format, bool, bool, Vec<String>);
 
 struct Session {
     model: Arc<Model>,
     cache: Cache,
+    context: Vec<i32>,
+    context_format: Option<Qwen35Format>,
     cached_format: Option<Qwen35Format>,
     cached_start: usize,
     cached_tokens: Vec<i32>,
@@ -620,6 +671,8 @@ impl Session {
     fn new(model: Arc<Model>) -> Self {
         Self {
             cache: Cache::new(&model.m),
+            context: Vec::new(),
+            context_format: None,
             model,
             cached_format: None,
             cached_start: 0,
@@ -641,15 +694,46 @@ impl Session {
         }
     }
 
-    fn prepare(&mut self, format: Qwen35Format, common: Option<&[i32]>) -> bool {
+    fn context_tail(&self, format: Qwen35Format, room: usize) -> &[i32] {
+        if self.context_format == Some(format) {
+            &self.context[self.context.len().saturating_sub(room)..]
+        } else {
+            &[]
+        }
+    }
+
+    fn prepend((ids, start): &mut Sequence, prior: &[i32]) {
+        if !prior.is_empty() {
+            ids.splice(1..1, prior.iter().copied());
+            *start += prior.len();
+        }
+    }
+
+    fn clear_cache(&mut self) {
+        // A zero prefix makes old KV and convolution rows unreachable.
+        // Keep the allocations and, on a within-turn rollback, the context.
+        for layer in &mut self.cache.layers {
+            layer.factors.clear();
+        }
+        self.cached_format = None;
+        self.cached_start = 0;
+        self.cached_tokens.clear();
+        self.cached_token_logprobs.clear();
+        self.valid = true;
+        self.memo.clear();
+    }
+
+    fn prepare(&mut self, format: Qwen35Format, start: usize, common: Option<&[i32]>) -> bool {
         let rollback = !self.valid
-            || self.cached_format.is_some_and(|f| f != format)
+            || self
+                .cached_format
+                .is_some_and(|f| f != format || self.cached_start != start)
             || common.is_some_and(|ids| !ids.starts_with(&self.cached_tokens));
         if rollback {
-            self.reset_turn();
+            self.clear_cache();
         }
         self.cached_format = Some(format);
-        self.cached_start = self.model.tokens.prefix_tokens(format).len();
+        self.cached_start = start;
         rollback
     }
 
@@ -702,18 +786,30 @@ impl Session {
 
 impl Qwen35IncrementalSession for Session {
     fn reset_turn(&mut self) {
-        // A zero prefix makes old KV and convolution rows unreachable.
-        // Reuse the committed factor allocation on the next turn.
-        for layer in &mut self.cache.layers {
-            layer.factors.clear();
-        }
-        self.cached_format = None;
-        self.cached_start = 0;
-        self.cached_tokens.clear();
-        self.cached_token_logprobs.clear();
-        self.valid = true;
-        self.memo.clear();
+        self.clear_cache();
+        self.context.clear();
+        self.context_format = None;
     }
+
+    fn set_conversation_context(
+        &mut self,
+        previous: &[String],
+        format: Qwen35Format,
+    ) -> Result<()> {
+        if previous.len() > 2 || previous.iter().any(|text| text.len() > 4096) {
+            return Err(invalid("Invalid Qwen conversation history"));
+        }
+        self.reset_turn();
+        self.context = self.model.tokens.conversation_tokens(previous, format);
+        if !self.context.is_empty() {
+            self.context_format = Some(format);
+            // Prior turns and the current prompt are conditioning only.
+            // Their logits never contribute to a candidate's score.
+            self.prefill_prefix(&[], format)?;
+        }
+        Ok(())
+    }
+
     fn cached_token_count(&self) -> u32 {
         if self.valid {
             self.cached_tokens.len() as u32
@@ -722,12 +818,14 @@ impl Qwen35IncrementalSession for Session {
         }
     }
     fn prefill_prefix(&mut self, words: &[String], format: Qwen35Format) -> Result<()> {
-        let seq = self.safe(words, format);
-        let target = seq.0.len();
-        if target > 256 {
+        let mut seq = self.safe(words, format);
+        if seq.0.len() > 256 {
             return Err(invalid("Qwen prefix exceeds the token budget"));
         }
-        self.prepare(format, Some(&seq.0));
+        let prior = self.context_tail(format, 256 - seq.0.len());
+        Self::prepend(&mut seq, prior);
+        let target = seq.0.len();
+        self.prepare(format, seq.1, Some(&seq.0));
         if target > self.cached_tokens.len() {
             self.run(&[seq], target, true)?;
         }
@@ -741,7 +839,44 @@ impl Qwen35IncrementalSession for Session {
         suffix: bool,
         words: Option<&[String]>,
     ) -> Result<Qwen35IncrementalRun> {
-        let seqs = tokenize(&self.model.tokens, candidates, format, suffix)?;
+        self.score_incremental_with_punct(candidates, format, suffix, false, words)
+    }
+
+    fn score_incremental_with_punct(
+        &mut self,
+        candidates: &[String],
+        format: Qwen35Format,
+        suffix: bool,
+        allow_question: bool,
+        words: Option<&[String]>,
+    ) -> Result<Qwen35IncrementalRun> {
+        let tokenizer = &self.model.tokens;
+        let punct = allow_question && suffix && format != Qwen35Format::RawLower;
+        let mut seqs = tokenize(tokenizer, candidates, format, suffix && !punct)?;
+        if punct {
+            let question = tokenizer.question_suffix(format);
+            let (period, start) = tokenizer.sequence("", format, true);
+            let period = &period[start..];
+            // Both completions enter the same trie and gather the same
+            // final residual when the suffix is a single token.
+            for i in 0..candidates.len() {
+                let (mut alternative, start) = seqs[i].clone();
+                seqs[i].0.extend_from_slice(period);
+                alternative.extend_from_slice(&question);
+                seqs.push((alternative, start));
+            }
+        }
+        let longest = seqs.iter().map(|(ids, _)| ids.len()).max().unwrap_or(0);
+        if longest > 257 {
+            return Err(invalid("Invalid or overlong Qwen turn"));
+        }
+        // All candidates must compete under exactly the same context.
+        let prior = self.context_tail(format, 257 - longest);
+        let prior_len = prior.len();
+        let start = tokenizer.prefix_tokens(format).len() + prior_len;
+        for seq in &mut seqs {
+            Self::prepend(seq, prior);
+        }
         let mut common: Option<&[i32]> = None;
         let mut shortest = 257;
         for (ids, start) in &seqs {
@@ -757,18 +892,20 @@ impl Qwen35IncrementalSession for Session {
                 }
             });
         }
-        let rollback = self.prepare(format, common);
+        let rollback = self.prepare(format, start, common);
         let length = self.cached_tokens.len();
         let mut target = length;
         if let (Some(words), Some(common)) = (words, common) {
-            let safe = self.safe(words, format).0;
+            let mut safe = self.safe(words, format);
+            Self::prepend(&mut safe, self.context_tail(format, prior_len));
+            let safe = safe.0;
             let n = common.len().min(safe.len());
             // Compare the terminal token too, even if it is only an edge.
             if n > length && common.starts_with(&safe[..n]) {
                 target = length.max(n.min(shortest - 1).min(256));
             }
         }
-        let key = (format, suffix, candidates.to_vec());
+        let key = (format, suffix, punct, candidates.to_vec());
         let hits = if common.is_some() { length as u32 } else { 0 };
         if target == length {
             if let Some(hit) = self.memo.get(&key) {
@@ -782,6 +919,17 @@ impl Qwen35IncrementalSession for Session {
             }
         }
         let mut result = self.run(&seqs, target, false)?;
+        if punct {
+            let n = candidates.len();
+            for i in 0..n {
+                if result.scores[i + n] > result.scores[i] {
+                    result.scores.swap(i, i + n);
+                    result.tokens.swap(i, i + n);
+                }
+            }
+            result.scores.truncate(n);
+            result.tokens.truncate(n);
+        }
         result.cache_hit_tokens = hits;
         result.rolled_back = rollback;
         if self.memo.len() >= QWEN_MEMO_LIMIT && !self.memo.contains_key(&key) {
@@ -883,6 +1031,8 @@ mod tests {
 
     #[test]
     fn reverse_delta_matches_dense_forward_state_on_forks() {
+        const HIDDEN: usize = 2048;
+        const FACTORS: usize = HIDDEN * 3;
         const H: usize = 5;
         const OFFSET: usize = H * DELTA;
         let trie = branched();
@@ -919,7 +1069,18 @@ mod tests {
             }
             history.push(state);
             let mut actual = [0.0; DELTA];
-            reverse_delta_head(&trie, &factors, &[], i, H, &mut actual);
+            reverse_delta_head(
+                DeltaShape {
+                    keys: 16,
+                    values: 16,
+                },
+                &trie,
+                &factors,
+                &[],
+                i,
+                H,
+                &mut actual,
+            );
             for (a, b) in actual.into_iter().zip(expected) {
                 assert!((f64::from(a) - b).abs() < 1e-6);
             }
@@ -929,6 +1090,9 @@ mod tests {
     #[test]
     fn partial_rope_leaves_gate_and_last_192_channels_untouched() {
         let trie = branched();
+        const N_QUERY: usize = 8;
+        const KV_START: usize = N_QUERY * 2 * GQA;
+        const GQA_WIDTH: usize = KV_START + 4 * GQA;
         let mut mixed = Tensor::new(trie.nodes.len(), GQA_WIDTH);
         for i in 0..mixed.rows {
             let row = mixed.row_mut(i);
@@ -941,7 +1105,7 @@ mod tests {
             row[KV_START + 2 * GQA..KV_START + 3 * GQA].fill(i as f32 + 1.0);
             row[KV_START + 3 * GQA..].fill(i as f32 + 11.0);
         }
-        let y = gqa(&trie, &[1.0; 512], &mut mixed, None);
+        let y = gqa(N_QUERY, 2, &trie, &[1.0; 512], &mut mixed, None);
         let norm = 1.0 / (1.0f32 + 1e-6).sqrt();
         for (i, node) in trie.nodes.iter().enumerate() {
             let average =
@@ -1023,3 +1187,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod large_tests;

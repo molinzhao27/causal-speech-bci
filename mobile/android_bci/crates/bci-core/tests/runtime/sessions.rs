@@ -356,3 +356,30 @@ fn failed_idle_to_live_replay_does_not_publish_a_wake_or_allow_retry() {
     assert!(engine.gate_open());
     assert_eq!(active.lock().unwrap().packets, [[1.; 16]]);
 }
+
+#[test]
+fn generic_gate_deferral_finishes_once_before_wake_for_all_backend_wrappers() {
+    for wrapper in 0..3 {
+        let (model, state) = Scripted::new(512);
+        state.lock().unwrap().generic_deferral = true;
+        let main = match wrapper {
+            0 => StreamingBackend::Standard(Box::new(model)),
+            1 => StreamingBackend::with_ctc_probe(model, Scripted::blank_rows),
+            _ => StreamingBackend::Extended(Box::new(model)),
+        };
+        let mut engine =
+            StreamingSession::with_backends(main, None, tokenizer(), RuntimeConfig::default())
+                .unwrap();
+        engine.reset_with_options(3, true, false, false).unwrap();
+        for _ in 0..4 {
+            engine.append(&[0.; 16], 16, false).unwrap();
+        }
+        assert_eq!(state.lock().unwrap().finishes, 0);
+        assert_eq!(engine.activate().unwrap().gpu_ms, 0.125);
+        assert_eq!(engine.activate().unwrap().gpu_ms, 0.);
+        engine.append(&[1.; 16], 16, false).unwrap();
+        engine.decode(&[], 1, 4, false).unwrap();
+        let s = state.lock().unwrap();
+        assert_eq!((s.gates, s.finishes, s.packets.len()), (4, 1, 5));
+    }
+}

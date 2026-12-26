@@ -242,6 +242,14 @@ fn gate_only_matches_continuous_ctc_across_multiple_fifo_wraps() -> Result<()> {
                 assert_eq!(out.ctc_nonblank_prob_fp32, expected);
             }
             assert!(engine.probe_forced(&[27, 28], false).is_err());
+            assert!(engine.can_defer_gate_encode());
+            let before = engine.ctx.submissions;
+            assert!(engine.finish_gate_encode()? >= 0.);
+            assert_eq!(engine.finish_gate_encode()?, 0.);
+            assert_eq!(engine.ctx.submissions, before + 1);
+            let resumed = engine.probe_forced(&[27, 28], false)?;
+            same_floats(&extended.encoder_hidden, &resumed.encoder_hidden);
+            same_floats(&extended.logits, &resumed.logits);
             engine.reset(8)?;
             for chunk in samples.chunks(16 * 128) {
                 engine.encode_chunk(chunk, (chunk.len() / 128) as u32, false)?;
@@ -269,12 +277,272 @@ fn same_decode(a: &DecodeOutput, b: &DecodeOutput) {
     assert_eq!(a.mean_logprob.to_bits(), b.mean_logprob.to_bits());
     same_floats(&a.token_logprobs, &b.token_logprobs);
 }
+
+fn packed(e: &mut VulkanSirloinBackend) -> Result<[Vec<u32>; 2]> {
+    let n = e.live.source.visible;
+    Ok([
+        e.live.encoder.packed_rows(&mut e.ctx, n)?,
+        e.live.source.kv.packed_rows(&mut e.ctx, n)?,
+    ])
+}
+
+#[test]
+fn deferred_wake_preserves_packed_rings_partial_quanta_and_continuation() -> Result<()> {
+    let pack = support::speech(2);
+    let file = "bundle_manifest.json";
+    let mut manifest = pack::json(&std::fs::read(pack.0.join(file))?)?;
+    let samples = support::spikes(160);
+    let prompt = [27, 28, 4];
+    for tap in ["adapter", "encoder"] {
+        manifest["metal"]["ctc_tap"] = tap.into();
+        pack.write(file, manifest.to_string().as_bytes());
+        for mode in [
+            KvCacheMode::Fp16,
+            KvCacheMode::Q8_0,
+            KvCacheMode::Q11_0,
+            KvCacheMode::Q8CrossBlocks,
+        ] {
+            let cfg = RuntimeConfig {
+                kv_cache_override: Some(mode),
+                reuse_frontend: true,
+                ..Default::default()
+            };
+            let mut e = VulkanSirloinBackend::open(&pack.source(), &cfg)?;
+            for count in [3, 35, 64, 144] {
+                let run = |e: &mut VulkanSirloinBackend, gate, batch| -> Result<_> {
+                    e.reset(8)?;
+                    assert_eq!(e.finish_gate_encode()?, 0.);
+                    let mut ctc = vec![];
+                    let mut winners = vec![];
+                    let before = e.ctx.submissions;
+                    let step = if batch { count } else { 16 };
+                    for x in samples[..count * 128].chunks(step * 128) {
+                        let n = (x.len() / 128) as u32;
+                        let enc = if gate {
+                            e.encode_chunk_gate_only(x, n, false)?
+                        } else {
+                            e.encode_chunk(x, n, false)?
+                        };
+                        for (blank, nonblank) in enc
+                            .ctc_blank_prob_fp16
+                            .into_iter()
+                            .zip(enc.ctc_nonblank_prob_fp32)
+                        {
+                            ctc.extend([blank, nonblank]);
+                        }
+                        winners.extend_from_slice(e.ctc_blank_winners());
+                    }
+                    assert_eq!(e.ctx.submissions - before, count.div_ceil(step) as u64);
+                    assert!(e
+                        .encode_chunk_gate_only(&samples[..32 * 128], 32, false)
+                        .is_err());
+                    let before = e.ctx.submissions;
+                    if gate {
+                        assert!(e.decode_live(&prompt, 1, 2, false).is_err());
+                        e.finish_gate_encode()?;
+                        assert_eq!(e.ctx.submissions, before + 1);
+                    }
+                    let kv = packed(e)?;
+                    let p = e.probe_forced(&prompt, false)?;
+                    let out = e.decode_live(&prompt, 3, 6, false)?;
+                    if count == 64 {
+                        e.revise_turn(&[], 64, 8, 1, 4, &[])?;
+                        ctc.extend(e.probe_forced(&prompt, true)?.logits);
+                    }
+                    if count % 16 == 0 {
+                        e.encode_chunk(&samples[count * 128..(count + 16) * 128], 16, false)?;
+                        ctc.extend(e.probe_forced(&prompt, false)?.logits);
+                    }
+                    Ok((kv, p, out, ctc, winners))
+                };
+                let a = run(&mut e, false, false)?;
+                for batch in [false, true] {
+                    let b = run(&mut e, true, batch)?;
+                    assert!(
+                        a.0 == b.0,
+                        "packed KV mismatch for {tap}, {mode:?}, {count}, batch={batch}"
+                    );
+                    same_floats(&a.1.logits, &b.1.logits);
+                    same_floats(&a.1.encoder_hidden, &b.1.encoder_hidden);
+                    same_decode(&a.2, &b.2);
+                    same_floats(&a.3, &b.3);
+                    assert_eq!(a.4, b.4);
+                }
+            }
+        }
+    }
+    assert_eq!(validation_counts().0, 0);
+    Ok(())
+}
+
+#[test]
+fn deferred_gate_failure_retries_only_before_submission() -> Result<()> {
+    let pack = support::speech(2);
+    let mut e = VulkanSirloinBackend::open(&pack.source(), &RuntimeConfig::default())?;
+    let x = support::spikes(16);
+    e.reset(8)?;
+    let over = support::spikes(145);
+    assert!(e.encode_chunk_gate_only(&over, 145, false).is_err());
+    assert!(e.encode_chunk(&over[..144 * 128], 144, false).is_err());
+    e.encode_chunk_gate_only(&x, 16, false)?;
+    e.ctx.fault = Some((false, vk::Result::ERROR_OUT_OF_HOST_MEMORY));
+    assert!(e.finish_gate_encode().is_err());
+    assert_eq!(e.live.deferred, 16);
+    e.finish_gate_encode()?;
+    e.encode_chunk_gate_only(&x, 16, false)?;
+    e.ctx.fault = Some((true, vk::Result::ERROR_OUT_OF_HOST_MEMORY));
+    assert!(e.finish_gate_encode().is_err());
+    assert!(e.finish_gate_encode().is_err());
+    assert!(e.probe_forced(&[27, 28], false).is_err());
+    e.reset(8)?;
+    e.encode_chunk(&x, 16, false)?;
+    e.probe_forced(&[27, 28], false)?;
+    assert_eq!(validation_counts().0, 0);
+    Ok(())
+}
 fn same_candidates(a: &[LiveBeamCandidate], b: &[LiveBeamCandidate]) {
     assert_eq!(a.len(), b.len());
     for (a, b) in a.iter().zip(b) {
         same_decode(&a.hypothesis, &b.hypothesis);
         assert_eq!(a.acoustic_tail_sum.to_bits(), b.acoustic_tail_sum.to_bits());
     }
+}
+
+#[test]
+fn pass_two_union_teacher_retains_both_sources_and_chunks_beam_sixteen() -> Result<()> {
+    let pack = support::speech(2);
+    let x = support::spikes(48);
+    let prompt = [27, 28];
+    let mut e = VulkanSirloinBackend::open(
+        &pack.source(),
+        &RuntimeConfig {
+            reuse_frontend: true,
+            ..Default::default()
+        },
+    )?;
+    e.reset(8)?;
+    assert!(e.score_live_paths(&[vec![4]]).is_err());
+    for chunk in x.chunks(16 * 128) {
+        e.encode_chunk(chunk, 16, false)?;
+    }
+    let causal = e.probe_forced(&prompt, false)?;
+    assert!(e.score_revision_paths(&[vec![4]]).is_err());
+    assert!(e.turn_nbest_revision(&[], 48, 8, 5, 6).is_err());
+    assert!(e.turn_nbest_revision(&[], 48, 3, 8, 6).is_err());
+    assert!(e.turn_nbest_revision(&[], 49, 8, 8, 6).is_err());
+    for beam in [8, 16] {
+        let live = e.turn_nbest(beam, 6)?;
+        let fresh = e.turn_nbest_revision(&x, 48, 8, beam, 6)?;
+        let revision = e.probe_forced(&prompt, true)?;
+        let saved = e.turn_nbest_revision(&[], 48, 8, beam, 6)?;
+        let cached = e.probe_forced(&prompt, true)?;
+        assert_eq!(saved.len(), beam as usize);
+        assert_eq!(fresh.len(), saved.len());
+        for (a, b) in fresh.iter().zip(&saved) {
+            assert_eq!(a.tokens, b.tokens);
+            assert_eq!(a.text, b.text);
+            assert_eq!(a.raw_logprob.to_bits(), b.raw_logprob.to_bits());
+        }
+        same_floats(&revision.encoder_hidden, &cached.encoder_hidden);
+        same_floats(&revision.logits, &cached.logits);
+        let union = live
+            .iter()
+            .chain(&fresh)
+            .map(|c| c.tokens.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(union.len(), beam as usize * 2);
+        let a = e.score_live_paths(&union)?;
+        let b = e.score_revision_paths(&union)?;
+        assert_eq!((a.len(), b.len()), (union.len(), union.len()));
+        assert!(a.iter().zip(&b).any(|(x, y)| (x - y).abs() > 1e-6));
+        for (i, path) in live.iter().enumerate() {
+            assert!((a[i] - path.raw_logprob).abs() < 0.001);
+        }
+        for (i, path) in fresh.iter().enumerate() {
+            assert!((b[i + live.len()] - path.raw_logprob).abs() < 0.001);
+        }
+        assert_eq!(a, e.score_live_paths(&union)?);
+        assert_eq!(b, e.score_revision_paths(&union)?);
+        assert!(e.score_live_paths(&[vec![1]]).is_err());
+        assert!(e.score_revision_paths(&[vec![-1]]).is_err());
+        same_floats(&causal.logits, &e.probe_forced(&prompt, false)?.logits);
+    }
+    e.encode_chunk(&x[..16 * 128], 16, false)?;
+    assert!(e.score_revision_paths(&[vec![4]]).is_err());
+    e.discard_turn()?;
+    assert!(e.score_live_paths(&[vec![4]]).is_err());
+    assert_eq!(validation_counts().0, 0);
+    Ok(())
+}
+
+#[test]
+fn wider_live_beams_preserve_winners_and_rank_all_stopped_paths() -> Result<()> {
+    let pack = support::speech(2);
+    let samples = support::spikes(16);
+    let prompt = [27, 28, 6, 8];
+    let mut e = VulkanSirloinBackend::open(&pack.source(), &RuntimeConfig::default())?;
+    e.reset(8)?;
+    e.encode_chunk(&samples, 16, false)?;
+    for beam in [3, 5, 8] {
+        for end in [false, true] {
+            e.set_capture_live_nbest(false);
+            let winner = e.decode_live(&prompt, beam, 7, end)?;
+            assert!(e.last_live_candidates().is_empty());
+            let greedy = e.decode_live(&prompt, 1, 7, end)?;
+            e.set_capture_live_nbest(true);
+            let captured = e.decode_live(&prompt, beam, 7, end)?;
+            same_decode(&winner, &captured);
+            let paths = e.last_live_candidates();
+            e.set_capture_live_nbest(false);
+            assert!(e.last_live_candidates().is_empty());
+            same_decode(&greedy, &e.decode_live(&prompt, 1, 7, end)?);
+            e.set_capture_live_nbest(true);
+            assert_eq!(paths.len(), beam as usize);
+            let mut previous = f64::INFINITY;
+            for path in &paths {
+                let h = &path.hypothesis;
+                assert_eq!(&h.token_ids[..2], &prompt[2..]);
+                assert_eq!(&h.token_logprobs[..2], &[0., 0.]);
+                let stop = match h.stop {
+                    Some(StopReason::Wait) if !end => 29,
+                    Some(StopReason::Eos) => 26,
+                    _ => panic!("unexpected terminal {:?}", h.stop),
+                };
+                let tail = &h.token_ids[2..];
+                let probe = e.probe_forced(&[&prompt[..], tail].concat(), false)?;
+                let mut total = 0.;
+                for (&id, row) in tail.iter().chain([stop].iter()).zip(
+                    probe
+                        .logits
+                        .as_chunks::<32>()
+                        .0
+                        .iter()
+                        .skip(prompt.len() - 1),
+                ) {
+                    let peak = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                    total += f64::from(row[id as usize] - peak)
+                        - row
+                            .iter()
+                            .map(|&v| f64::from(v - peak).exp())
+                            .sum::<f64>()
+                            .ln();
+                }
+                assert!((total - path.acoustic_tail_sum).abs() < 1e-4);
+                let rank = total / ((tail.len() + 1) as f64).powf(0.2);
+                assert!(rank <= previous + 1e-5);
+                previous = rank;
+            }
+            let drafted = e.decode_live_with_draft(&prompt, beam, 7, end, &[-1])?;
+            same_decode(&winner, &drafted);
+            same_candidates(&paths, &e.last_live_candidates());
+            e.decode_live(&prompt, beam, 1, end)?;
+            assert_eq!(e.last_live_candidates().len(), 1);
+        }
+    }
+    e.decode_live(&prompt, 1, 3, true)?;
+    assert!(e.last_live_candidates().is_empty());
+    assert_eq!(validation_counts().0, 0);
+    Ok(())
 }
 
 #[test]
@@ -369,7 +637,7 @@ fn chained_arrivals_save_one_fence_and_preserve_ctc_paths_and_revision() -> Resu
                 4 => (8, 3, &[]),
                 5 => (1, 1, &[]),
                 6 => (1, 9, &[]),
-                7 => (3, 4, &[4]),
+                7 => (5, 4, &[4]),
                 _ => (1, 7, &[4; 6]),
             };
             let prompt = if i == 0 || i == 6 {

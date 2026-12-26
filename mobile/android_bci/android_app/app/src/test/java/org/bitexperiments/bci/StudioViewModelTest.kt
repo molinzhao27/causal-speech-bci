@@ -135,6 +135,130 @@ class StudioViewModelTest {
         assertTrue(engine.calls.none { it.startsWith("incremental-") || it.startsWith("live-") })
     }
 
+    @Test fun lowFlickerPresetIsOneTapFromGreedyAndDoesNotReloadBeam3() {
+        assertEquals(1, idle().settings.beam)
+        assertFalse(idle().lmEnabled || idle().qwen.advanced || idle().qwen.needsHistoryReplay)
+        vm.applyLowFlickerPreset()
+        val s = idle()
+        assertEquals(3, s.settings.beam)
+        assertTrue(s.lmEnabled)
+        val expected = QwenSettings(live = true, lambda = .30, hysteresis = 2.0, marginThreshold = 1.5)
+        assertEquals(expected, s.qwen)
+        vm.applyLowFlickerPreset()
+        assertEquals(expected, idle().qwen)
+        assertEquals(listOf(expected), engine.liveOptions)
+        assertEquals(1, engine.opened.size)
+        assertEquals(1, engine.calls.count { it == "lm-on" })
+        assertTrue(engine.qwenOptions.isEmpty())
+    }
+
+    @Test fun combinedOptionsAreAtomicAndGreedyMayEscalateWithoutReopeningTheModel() {
+        vm.setLm(true)
+        assertTrue(idle().lmEnabled)
+        val names = mutableListOf("Dr. Patel", "San Jose", "Tylenol", "Molin", "José")
+        val requested = QwenSettings(live = true, escalationBeam = 8, escalationMargin = .25,
+            delayTerminalCollection = true, incremental = true, crossTurnContextTurns = 2,
+            truecaseAndQuestion = true, userLexicon = names, preserveDigits = true, pass2UnionBeam = 16)
+        vm.setQwen(requested)
+        val accepted = idle().qwen
+        assertEquals(requested, accepted)
+        assertEquals(listOf(requested), engine.qwenOptions)
+        names.clear()
+        assertEquals(5, accepted.userLexicon.size)
+        val encoded = accepted.nativeRequest()
+        assertTrue(encoded.startsWith("bci+qwen:v1:"))
+        val fields = JSONObject(encoded.removePrefix("bci+qwen:v1:"))
+        assertEquals(8, fields.getInt("escalation_beam"))
+        assertEquals(.25, fields.getDouble("escalation_margin"), 0.0)
+        assertTrue(fields.getBoolean("delay_terminal_collection"))
+        assertTrue(fields.getBoolean("preserve_digits"))
+        val turn = fields.getJSONObject("turn")
+        assertEquals(16, turn.getInt("pass2_union_beam"))
+        assertEquals(.5, turn.getDouble("pass2_weight"), 0.0)
+        assertEquals(2, turn.getInt("cross_turn_context_turns"))
+        assertEquals("José", turn.getJSONArray("user_lexicon").getString(4))
+        assertFalse(accepted.copy(truecaseAndQuestion = false).nativeRequest().contains("Patel"))
+        engine.onQwenOptions = { throw NativeFailure("studioSetTurnRescore: rejected tuning") }
+        vm.setQwen(accepted.copy(pass2Weight = .75))
+        assertEquals(accepted, idle().qwen)
+        assertTrue(idle().notice.orEmpty().contains("rejected tuning"))
+        assertTrue(idle().lmEnabled)
+        engine.onQwenOptions = {}
+        vm.setQwen(QwenSettings())
+        assertEquals(QwenSettings(), idle().qwen)
+        assertEquals(listOf(accepted, QwenSettings()), engine.qwenOptions)
+        assertEquals(1, engine.opened.size)
+        assertEquals(1, engine.calls.count { it == "lm-on" })
+    }
+
+    @Test fun invalidQwenOptionsAndIncompatibleUnionAreRejectedBeforeNativeCalls() {
+        for (bad in listOf(-.01, 1.01, Double.NaN, Double.POSITIVE_INFINITY)) {
+            assertThrows(IllegalArgumentException::class.java) { QwenSettings(pass2Weight = bad) }
+        }
+        assertThrows(IllegalArgumentException::class.java) { QwenSettings(crossTurnContextTurns = 3) }
+        assertThrows(IllegalArgumentException::class.java) { QwenSettings(pass2UnionBeam = 5) }
+        assertThrows(IllegalArgumentException::class.java) { QwenSettings(escalationBeam = 16) }
+        assertThrows(IllegalArgumentException::class.java) { QwenSettings(escalationMargin = -.1) }
+        for (bad in listOf(" ", "one\ntwo", "é".repeat(129))) {
+            assertThrows(IllegalArgumentException::class.java) { QwenSettings(userLexicon = listOf(bad)) }
+        }
+        assertFalse(QwenSettings.validLexicon(List(4097) { "Name" }))
+        vm.setLm(true)
+        idle().speech!!.manifest.put("pass2_max_bins", 0)
+        vm.setQwen(QwenSettings(pass2UnionBeam = 8))
+        assertEquals(0, idle().qwen.pass2UnionBeam)
+        assertTrue(idle().notice.orEmpty().contains("dual-mode"))
+        assertTrue(engine.qwenOptions.isEmpty())
+    }
+
+    @Test fun newTelemetryIncludesGreedyOnlyUpdatesAndPreservesNumericTextWithoutChangingWer() {
+        val json = JSONObject("""{
+            "live_greedy_fast_paths": 1, "live_escalations": 0, "endpoint": "quiet",
+            "rescore": {"live_text": "23", "winning_text": "24", "preserve_digits": true,
+                "pass2_union_candidates": 12, "pass2_ms": 19.5, "question_scoring": true,
+                "cross_turn_context_turns": 2}
+        }""")
+        val result = Prediction.parse(json)
+        assertEquals(1, result.liveQwen?.greedyFastPaths)
+        assertEquals(0, result.liveQwen?.escalations)
+        val turn = result.revision!!.qwen!!
+        assertEquals(12, turn.unionCandidates)
+        assertEquals(19.5, turn.pass2Ms!!, 0.0)
+        assertEquals(2, turn.contextTurns)
+        assertTrue(turn.questionScoring)
+        val transcript = Transcript().observe(result, emptyList(), 16)
+        assertEquals("24", transcript.messages.single().text)
+        assertEquals(WordError(0, 0), transcript.releasedWer)
+        json.getJSONObject("rescore").remove("preserve_digits")
+        assertNull(Prediction.parse(json).revision)
+        assertEquals(1, Prediction.parse(JSONObject().put("live_escalations", 1)).liveQwen?.escalations)
+    }
+
+    @Test fun contextWithoutLiveQwenIsRebuiltBeforeReplayingReleasesAfterDeviceLoss() {
+        vm.setLm(true)
+        idle()
+        val options = QwenSettings(crossTurnContextTurns = 2)
+        vm.setQwen(options)
+        assertEquals(options, idle().qwen)
+        engine.onStep = { n ->
+            when (n) {
+                1 -> Prediction("hallo", endpoint = "eos", revision = Revision("hello", 2.0))
+                2 -> throw NativeFailure("studioStepJson: [BCI_ERROR_DEVICE_LOST] lost")
+                3 -> {
+                    check(engine.qwenOptions == listOf(options, options))
+                    check("lm-off" !in engine.calls)
+                    Prediction("hallo", endpoint = "eos", revision = Revision("hello", 4.0))
+                }
+                else -> Prediction("next")
+            }
+        }
+        step()
+        val result = step()
+        assertEquals(1, result.take.recoveries)
+        assertEquals("hello", result.take.transcript.messages.single().text)
+        assertEquals(options, result.qwen)
+    }
+
     @Test fun qwenTuningAndIndependentTogglesReuseOneLoadedModel() {
         beam3WithLm()
         val prefix = QwenSettings(incremental = true)
@@ -283,6 +407,34 @@ class StudioViewModelTest {
         assertFalse(failed.qwen.live)
         assertEquals("close", engine.calls.last())
         assertTrue(step().lmEnabled)
+    }
+
+    @Test fun adaptiveCountersCountNewProposalsOnceAndResetBetweenTakes() {
+        vm.setLm(true)
+        idle()
+        vm.setQwen(QwenSettings(live = true, escalationBeam = 8))
+        assertTrue(idle().qwen.live)
+        val metric = QwenTelemetry(0, 0, false, false, null)
+        val union = metric.copy(unionCandidates = 14, pass2Ms = 85.0)
+        engine.onStep = { n ->
+            when (n) {
+                1 -> Prediction("he", awake = true, liveQwen = metric.copy(greedyFastPaths = 1))
+                2 -> Prediction("he", awake = true)
+                3 -> Prediction("hello", endpoint = "quiet", liveQwen = metric.copy(escalations = 2),
+                    revision = Revision("hello", 110.0, union))
+                else -> Prediction()
+            }
+        }
+        assertEquals(1, step().take.greedyFastPaths)
+        assertEquals(1, step().take.greedyFastPaths)
+        assertEquals(2, step().take.escalations)
+        val quiet = step().take
+        assertNull(quiet.lastLiveQwen)
+        assertEquals(union, quiet.lastTurnQwen)
+        assertEquals(1, quiet.greedyFastPaths)
+        assertEquals(2, quiet.escalations)
+        vm.edit()
+        assertEquals(Take(), idle().take)
     }
 
     @Test fun lastLiveMeasurementSurvivesSkippedPacketsAndClearsAtNextTurn() {

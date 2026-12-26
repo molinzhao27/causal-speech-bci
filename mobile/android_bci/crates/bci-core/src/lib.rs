@@ -78,12 +78,12 @@ pub use studio_controller::{
     Observation, StudioController, StudioOptions,
 };
 pub use tokenizer::{
-    join_words, normalized_words, split_words, ByteLevelTokenizer, Qwen35Sequence, Qwen35Tokenizer,
-    WhisperTokenizer,
+    candidate_words, join_words, normalized_words, split_words, truecase_for_lm,
+    ByteLevelTokenizer, Qwen35Sequence, Qwen35Tokenizer, WhisperTokenizer,
 };
 pub use turn_rescorer::{
     make_incremental_session, LiveIncrementalRescorer, LiveRescoreDecision, QwenTelemetry,
-    SilenceBackground, TurnRescoreOutput, TurnRescorer,
+    RevisionInput, SilenceBackground, TurnRescoreOutput, TurnRescorer,
 };
 
 fn invalid(message: impl Into<String>) -> BciError {

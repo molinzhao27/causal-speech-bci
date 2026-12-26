@@ -2,7 +2,8 @@
 # Stage only validated inputs. The host compares native JSON and probes with PyTorch.
 set -euo pipefail
 usage() {
-  echo "       $0 --bringup --val-only --connect HOST:PORT --out DIR ... (see --bringup --help)" >&2
+  echo "       $0 --bringup --val-only --connect HOST:PORT --out DIR ... [--wave4] [--qwen-4b PACK]" >&2
+  echo "       --bringup --help lists the individual idle, Pass-2 union, adaptive live and context options." >&2
   echo "Usage: $0 --val-only [--replay BINARY] --fixtures DIR --out REPORT_DIR [--serial SERIAL | --usb | --connect HOST:PORT] [--backend vulkan|cpu] [--only sirloin ...] [--case NAME]" >&2
   echo "       Direct --sirloin / --fettuccine / --qwen35 and --corpus options also pass through to verify_android_parity.py." >&2
   exit 2

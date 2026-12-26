@@ -131,6 +131,7 @@ pub struct StreamingSession {
     gate_encoder: bool,
     chain_live: bool,
     chained_arrivals: u64,
+    gate_only_calls: u64,
     partial: bool,
     arrived: u32,
     mask: u32,
@@ -209,6 +210,7 @@ impl StreamingSession {
             gate_encoder: false,
             chain_live: true,
             chained_arrivals: 0,
+            gate_only_calls: 0,
             partial: false,
             arrived: 0,
             mask: 0,
@@ -472,7 +474,12 @@ impl StreamingSession {
             self.pending.clear();
             self.closed = false;
         } else if self.gate_encoder {
-            if let StreamingBackend::Extended(b) = &mut self.main {
+            if self.main.model().can_defer_gate_encode() {
+                let start = std::time::Instant::now();
+                result.gpu_ms = self.main.model_mut().finish_gate_encode()?;
+                result.encode_ms = start.elapsed().as_secs_f64() * 1000.;
+            } else if let StreamingBackend::Extended(b) = &mut self.main {
+                // Backward compatibility for older, extended backends.
                 result.encode_ms = b.finish_gate()?;
             }
         }
@@ -585,8 +592,13 @@ impl StreamingSession {
         self.check_arrival(spikes, count)?;
         self.step(|s| {
             let result = if s.gate_encoder {
-                s.current_mut()
-                    .encode_chunk_gate_only(spikes, count, flush)?
+                let chunk = s
+                    .current_mut()
+                    .encode_chunk_gate_only(spikes, count, flush)?;
+                if s.current().model().can_defer_gate_encode() {
+                    s.gate_only_calls += 1;
+                }
+                chunk
             } else {
                 s.current_mut().encode_chunk(spikes, count, flush)?
             };
@@ -597,6 +609,12 @@ impl StreamingSession {
     /// Keep a separate encode and decode as a parity control for the same backend.
     pub fn set_live_chaining(&mut self, enabled: bool) {
         self.chain_live = enabled;
+    }
+
+    /// Successful gate-only submissions on deferring backends, including
+    /// batched preroll submissions. An eager fallback does not count.
+    pub fn gate_only_calls(&self) -> u64 {
+        self.gate_only_calls
     }
 
     /// Number of successful combined calls across all turns in this session.

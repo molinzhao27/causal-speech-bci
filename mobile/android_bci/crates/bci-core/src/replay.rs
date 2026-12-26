@@ -19,7 +19,8 @@ use crate::telemetry::monotonic_ms;
 use crate::{
     invalid, make_incremental_session, require, require_adapter_day, split_words, BciError,
     DecodePolicy, FettuccineSession, LiveRescoreConfig, Qwen35Backend, Qwen35Format,
-    Qwen35IncrementalSession, QwenTelemetry, Result, TurnRescoreConfig,
+    Qwen35IncrementalSession, QwenTelemetry, Result, TurnRescoreConfig, TurnRescoreExtras,
+    TurnRescorer,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -43,6 +44,8 @@ pub struct ReplayOptions {
     pub run_probes: Option<bool>,
     pub max_tokens: Option<u32>,
     pub turn_config: Option<TurnRescoreConfig>,
+    pub turn_extras: TurnRescoreExtras,
+    pub preserve_digits: bool,
     pub incremental_qwen: bool,
     pub live_qwen: Option<LiveRescoreConfig>,
     pub cancel: Option<Arc<AtomicBool>>,
@@ -62,6 +65,8 @@ impl Default for ReplayOptions {
             run_probes: None,
             max_tokens: None,
             turn_config: None,
+            turn_extras: TurnRescoreExtras::default(),
+            preserve_digits: false,
             incremental_qwen: false,
             live_qwen: None,
             cancel: None,
@@ -94,6 +99,7 @@ impl ReplayOptions {
         if !self.val_only {
             return Err(invalid("--val-only is required. BIT-test is locked."));
         }
+        TurnRescorer::validate_extras(&self.turn_extras)?;
         if self.probes.is_some() && !self.probes_enabled() {
             return Err(invalid("--no-probes conflicts with --probe-out"));
         }
@@ -125,6 +131,7 @@ fn beam(name: &str) -> Result<u32> {
     match name {
         "greedy" => Ok(1),
         "beam3" => Ok(3),
+        "beam5" => Ok(5),
         "beam8" => Ok(8),
         "beam16" => Ok(16),
         _ => Err(invalid(format!(

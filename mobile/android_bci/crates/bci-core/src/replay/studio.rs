@@ -380,6 +380,7 @@ fn play(
         allow_unseen_days: options.allow_unseen_days,
     };
     let mut controller = StudioController::new(engine, config)?;
+    controller.set_preserve_digits(options.preserve_digits);
     if let Some((scorer, lm)) = &mut rescorer {
         controller.set_rescorer(Some(scorer));
         controller.set_incremental_qwen(options.incremental_qwen, Some(&mut **lm))?;
@@ -510,8 +511,10 @@ fn studio_impl(
         "Incremental Studio scoring requires Qwen",
     )?;
     require(
-        options.live_qwen.is_none() || (lm.is_some() && width == 3),
-        "Live Qwen requires Beam-3 and an active Qwen model",
+        options.live_qwen.is_none_or(|live| {
+            lm.is_some() && (matches!(width, 3 | 5 | 8) || (width == 1 && live.escalation_beam > 0))
+        }),
+        "Live Qwen requires Beam-3, 5, 8 or adaptive greedy and an active Qwen model",
     )?;
     let index = &engine.manifest().val_index_sha256;
     let root = read_corpus(path, Some(index))?;
@@ -534,6 +537,13 @@ fn studio_impl(
         report["live_qwen_hysteresis"] = json!(live.hysteresis_delta);
         report["live_qwen_word_boundary"] = json!(live.word_boundary_only);
         report["live_qwen_margin"] = json!(live.margin_threshold);
+        if live.escalation_beam > 0 {
+            report["live_escalation_beam"] = json!(live.escalation_beam);
+            report["live_escalation_margin"] = json!(live.escalation_margin);
+        }
+        if live.delay_terminal_collection {
+            report["delay_terminal_collection"] = json!(true);
+        }
     }
     let scorer = lm
         .as_deref()
@@ -542,7 +552,13 @@ fn studio_impl(
                 .turn_config
                 .clone()
                 .unwrap_or_else(|| default_turn_config(model));
-            TurnRescorer::new(engine.backend(), model, config)
+            TurnRescorer::new_with_extras(
+                engine.backend(),
+                model,
+                config,
+                options.turn_extras.clone(),
+            )
+            .map(|s| s.with_preserve_digits(options.preserve_digits))
         })
         .transpose()?;
     let mut times = ReplayTimings::default();
@@ -577,7 +593,7 @@ fn studio_impl(
     } else if options.paired {
         let (mut mismatches, mut count) = (0usize, 0usize);
         for take in library.sequences(&root, width)? {
-            if options.live_qwen.is_some() && take.beam != 3 {
+            if options.live_qwen.is_some() && take.beam != width {
                 continue;
             }
             let control = play(
@@ -610,10 +626,11 @@ fn studio_impl(
             count += actual.len();
             results.push(scored);
         }
-        require(
-            count > 0 || options.live_qwen.is_none(),
-            "No Beam-3 Studio sequences for live Qwen",
-        )?;
+        if count == 0 && options.live_qwen.is_some() {
+            return Err(invalid(format!(
+                "No Beam-{width} Studio sequences for live Qwen"
+            )));
+        }
         report["sequences"] = Value::Array(results);
         report["paired_arrivals"] = json!(count);
         report["paired_mismatches"] = json!(mismatches);
@@ -644,17 +661,40 @@ fn studio_impl(
         }
         report["clips"] = Value::Array(results);
     }
-    if options.live_qwen.is_some() {
-        let takes = if options.paired { "sequences" } else { "clips" };
-        for key in ["live_qwen_calls", "live_qwen_skipped_margin"] {
-            let mut total = 0u64;
-            for take in array(&report, takes)? {
-                for arrival in array(take, "arrivals")? {
-                    total += arrival.get(key).and_then(Value::as_u64).unwrap_or_default();
-                }
-            }
-            report[key] = json!(total);
+    let takes = if soak_seconds.is_some() {
+        std::slice::from_ref(&report["soak"])
+    } else {
+        array(&report, if options.paired { "sequences" } else { "clips" })?
+    };
+    let mut keys = vec!["gate_only_calls"];
+    if let Some(live) = options.live_qwen {
+        keys.extend(["live_qwen_calls", "live_qwen_skipped_margin"]);
+        if live.escalation_beam > 0 {
+            keys.extend(["live_escalations", "live_greedy_fast_paths"]);
         }
+    }
+    let mut totals = vec![0u64; keys.len()];
+    let (mut pooled, mut pass2_ms) = (0u64, 0.);
+    for take in takes {
+        for arrival in array(take, "arrivals")? {
+            for (key, total) in keys.iter().zip(&mut totals) {
+                *total += arrival
+                    .get(*key)
+                    .and_then(Value::as_u64)
+                    .unwrap_or_default();
+            }
+            if let Some(score) = arrival.get("rescore") {
+                pooled += score["pass2_union_candidates"].as_u64().unwrap_or_default();
+                pass2_ms += score["pass2_ms"].as_f64().unwrap_or_default();
+            }
+        }
+    }
+    for (key, total) in keys.into_iter().zip(totals) {
+        report[key] = json!(total);
+    }
+    if options.turn_extras.pass2_union_beam > 0 {
+        report["pass2_union_candidates"] = json!(pooled);
+        report["pass2_ms"] = json!(pass2_ms);
     }
     options.check_cancel()?;
     times.write(&mut report)?;

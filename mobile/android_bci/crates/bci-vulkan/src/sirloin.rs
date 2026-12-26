@@ -5,6 +5,7 @@ use crate::{
     context::*,
     npz::Archive,
     pack::{self, Files, SpeechPack},
+    search::capture_width,
     unet::{layer_norm, validity, Calibration, History, Unet},
     weights::{Linear, Weights},
     whisper::{Model, Search, Whisper},
@@ -14,6 +15,7 @@ use half::f16;
 use std::{sync::Arc, time::Instant};
 
 const QUANTUM: u32 = 16;
+const PREROLL: u32 = 9 * QUANTUM;
 fn cache(
     gpu: &Arc<Device>,
     m: &SirloinManifest,
@@ -46,7 +48,7 @@ struct Stream {
     hidden: Buffer,
     saved: Option<Buffer>,
     last: u32,
-    gate_only: bool,
+    deferred: u32,
 }
 impl Stream {
     fn new(
@@ -72,7 +74,7 @@ impl Stream {
             hidden: gpu.host(QUANTUM * m.d_model)?,
             saved,
             last: 0,
-            gate_only: false,
+            deferred: 0,
         })
     }
     fn initialize(&mut self, ctx: &mut VkContext, front: &Frontend) -> Result<()> {
@@ -96,16 +98,21 @@ impl Stream {
         }
         b.submit()?;
         self.last = 0;
-        self.gate_only = false;
+        self.deferred = 0;
         self.source.visible = sink;
         self.source.reserved = sink;
         Ok(())
     }
     fn commit(&mut self, count: u32, gate_only: bool) {
-        self.source.reserved = self.source.visible + QUANTUM;
+        self.source.reserved = self.source.visible + count.next_multiple_of(QUANTUM);
         self.source.visible += count;
-        self.last = count;
-        self.gate_only = gate_only;
+        self.last = (count - 1) % QUANTUM + 1;
+        // Recording drains a full block before reusing its storage.
+        self.deferred = if gate_only {
+            self.deferred % PREROLL + count
+        } else {
+            0
+        };
     }
 }
 
@@ -147,6 +154,7 @@ struct Frontend {
     mode_embedding: Vec<f32>,
     inputs: Inputs,
     entry: Buffer,
+    deferred: Buffer,
     norm: Buffer,
     ctc: Buffer,
     nonblank: Buffer,
@@ -273,15 +281,16 @@ impl Frontend {
             order: gpu.upload(&m.day_affines.channel_order)?,
             positions: gpu.upload(&pos)?,
             revision,
-            next_positions: gpu.host(QUANTUM * d)?,
+            next_positions: gpu.host(PREROLL * d)?,
             frequencies,
             mode_embedding,
-            inputs: Inputs::new(gpu, QUANTUM, c)?,
-            entry: gpu.floats(QUANTUM * d)?,
-            norm: gpu.floats(QUANTUM * d)?,
-            ctc: gpu.floats(QUANTUM * m.ctc_classes)?,
-            nonblank: gpu.host(QUANTUM)?,
-            winner: gpu.host(QUANTUM)?,
+            inputs: Inputs::new(gpu, PREROLL, c)?,
+            entry: gpu.floats(PREROLL * d)?,
+            deferred: gpu.floats(PREROLL * d)?,
+            norm: gpu.floats(PREROLL * d)?,
+            ctc: gpu.floats(PREROLL * m.ctc_classes)?,
+            nonblank: gpu.host(PREROLL)?,
+            winner: gpu.host(PREROLL)?,
         })
     }
     fn position(&self, first: u32, count: u32) -> Result<(&Buffer, u32)> {
@@ -373,6 +382,12 @@ impl Frontend {
             kind,
         } = arrival;
         let first = stream.source.visible;
+        if stream.deferred == PREROLL {
+            // Long closed streams have no fixed endpoint. Preserve their
+            // complete causal history without growing storage or replaying
+            // the frontend. The spill and new arrival share one submission.
+            self.finish_gate(b, graph, stream)?;
+        }
         let features = self.features(
             b,
             graph.weights(),
@@ -381,25 +396,81 @@ impl Frontend {
             affine,
             Some(&mut stream.history),
         )?;
-        if kind != ArrivalKind::Gate || self.tap != CtcTapMode::Adapter {
+        let gate = kind == ArrivalKind::Gate;
+        let defer_encoder = gate && self.tap == CtcTapMode::Adapter;
+        let pending = (stream.deferred % PREROLL) * self.d;
+        {
             let (pos, offset) = self.position(first, n)?;
             let d = self.d;
             let saved_offset = (first - self.sink).checked_mul(d);
-            let saved = stream.saved.as_ref().filter(|buf| {
-                saved_offset.is_some_and(|off| u64::from(off) + u64::from(n * d) <= buf.size() / 4)
-            });
+            let save = stream
+                .saved
+                .as_ref()
+                .zip(saved_offset)
+                .map_or(0, |(buf, off)| {
+                    (buf.size() / 4)
+                        .saturating_sub(u64::from(off))
+                        .min(u64::from(n * d)) as u32
+                });
+            let saved = stream.saved.as_ref().filter(|_| save != 0);
             b.dispatch(
                 k("sirloin_frontend", 4),
-                bind![&features, None, pos, &self.entry, saved],
+                bind![
+                    &features,
+                    None,
+                    pos,
+                    if defer_encoder {
+                        &self.deferred
+                    } else {
+                        &self.entry
+                    },
+                    saved
+                ],
                 &[
                     n * d,
                     self.single,
-                    u32::from(saved.is_some()),
+                    save,
                     saved_offset.unwrap_or_default(),
                     offset,
+                    if defer_encoder { pending } else { 0 },
                 ],
                 elements(n * d),
             )?;
+        }
+        let full = n / QUANTUM * QUANTUM;
+        let tail = n - full;
+        if !defer_encoder && n > QUANTUM {
+            // Only a fresh encoder-tap preroll reaches this branch. Write
+            // complete quanta straight to the deferred buffer. A partial
+            // tail needs the same GEMV/GEMM choice as a single arrival.
+            let bytes = |rows| u64::from(rows * self.d) * 4;
+            graph.encode(
+                b,
+                &self.entry,
+                &self.deferred,
+                full,
+                Some((&stream.encoder, first)),
+            )?;
+            if tail == 0 {
+                b.copy(
+                    &self.deferred,
+                    &stream.hidden,
+                    bytes(QUANTUM),
+                    bytes(full - QUANTUM),
+                    0,
+                )?;
+            } else {
+                b.copy(&self.entry, &self.norm, bytes(tail), bytes(full), 0)?;
+                graph.encode(
+                    b,
+                    &self.norm,
+                    &stream.hidden,
+                    tail,
+                    Some((&stream.encoder, first + full)),
+                )?;
+                b.copy(&stream.hidden, &self.deferred, bytes(tail), 0, bytes(full))?;
+            }
+        } else if !defer_encoder {
             graph.encode(
                 b,
                 &self.entry,
@@ -407,7 +478,15 @@ impl Frontend {
                 n,
                 Some((&stream.encoder, first)),
             )?;
-            if kind != ArrivalKind::Gate {
+            if gate {
+                b.copy(
+                    &stream.hidden,
+                    &self.deferred,
+                    u64::from(n * self.d) * 4,
+                    0,
+                    u64::from(pending) * 4,
+                )?;
+            } else {
                 graph.project_cross(b, &stream.source.kv, &stream.hidden, n, first, false)?;
             }
         }
@@ -415,11 +494,23 @@ impl Frontend {
             let w = graph.weights();
             let tap = if self.tap == CtcTapMode::Adapter {
                 &features
+            } else if n > QUANTUM {
+                &self.deferred
             } else {
                 &stream.hidden
             };
             layer_norm(b, &w["ctc.ln"], tap, &self.norm, n, false, 0)?;
-            Linear::default().run(b, &w["ctc"], &self.norm, &self.ctc, n)?;
+            if full != 0 {
+                Linear::default().run(b, &w["ctc"], &self.norm, &self.ctc, full)?;
+            }
+            if tail != 0 {
+                Linear {
+                    x_offset: full * self.d,
+                    y_offset: full * self.classes,
+                    ..Default::default()
+                }
+                .run(b, &w["ctc"], &self.norm, &self.ctc, tail)?;
+            }
             b.dispatch(
                 k("sirloin_frontend", 5),
                 bind![
@@ -434,6 +525,62 @@ impl Frontend {
                 ],
                 &[self.classes, self.blank],
                 [n, 1, 1],
+            )?;
+        }
+        Ok(())
+    }
+    fn finish_gate(&self, b: &mut Batch<'_>, graph: &mut Whisper, stream: &Stream) -> Result<()> {
+        let first = stream.source.visible - stream.deferred;
+        let tail = stream.deferred % QUANTUM;
+        let full = stream.deferred - tail;
+        let bytes = |rows| u64::from(rows * self.d) * 4;
+        let adapter = self.tap == CtcTapMode::Adapter;
+        if full != 0 {
+            let hidden = if adapter {
+                // The positioned entry is the encoder's mutable residual.
+                // Reuse the ordinary entry scratch for its final hidden rows.
+                graph.encode(
+                    b,
+                    &self.deferred,
+                    &self.entry,
+                    full,
+                    Some((&stream.encoder, first)),
+                )?;
+                if tail == 0 {
+                    b.copy(
+                        &self.entry,
+                        &stream.hidden,
+                        bytes(QUANTUM),
+                        bytes(full - QUANTUM),
+                        0,
+                    )?;
+                }
+                &self.entry
+            } else {
+                &self.deferred
+            };
+            graph.project_cross(b, &stream.source.kv, hidden, full, first, false)?;
+        }
+        if tail != 0 {
+            // A partial quantum can select GEMV or fall outside the
+            // cooperative tile. Preserve the original projection order.
+            if adapter {
+                b.copy(&self.deferred, &self.entry, bytes(tail), bytes(full), 0)?;
+                graph.encode(
+                    b,
+                    &self.entry,
+                    &stream.hidden,
+                    tail,
+                    Some((&stream.encoder, first + full)),
+                )?;
+            }
+            graph.project_cross(
+                b,
+                &stream.source.kv,
+                &stream.hidden,
+                tail,
+                first + full,
+                false,
             )?;
         }
         Ok(())
@@ -556,7 +703,7 @@ impl VulkanSirloinBackend {
     }
     fn check_source(&self) -> Result<()> {
         self.ctx.gpu.healthy()?;
-        if !self.active || self.live.last == 0 || self.live.gate_only {
+        if !self.active || self.live.last == 0 || self.live.deferred != 0 {
             return Err(invalid("Append a full arrival before decoder search"));
         }
         Ok(())
@@ -570,11 +717,16 @@ impl VulkanSirloinBackend {
     ) -> Result<(EncoderChunkResult, DecodeOutput)> {
         let start = Instant::now();
         self.ctx.gpu.healthy()?;
+        let limit = if kind == ArrivalKind::Gate && self.live.last == 0 {
+            PREROLL
+        } else {
+            QUANTUM
+        };
         if !self.active
-            || !(1..=QUANTUM).contains(&count)
+            || !(1..=limit).contains(&count)
             || self.live.source.visible != self.live.source.reserved
-            || self.live.source.visible > u32::MAX - QUANTUM
-            || (self.live.gate_only && kind != ArrivalKind::Gate)
+            || self.live.source.visible > u32::MAX - count.next_multiple_of(QUANTUM)
+            || (self.live.deferred != 0 && kind != ArrivalKind::Gate)
         {
             return Err(invalid(
                 "Invalid arrival, incomplete history or continuation after a partial quantum",
@@ -599,7 +751,8 @@ impl VulkanSirloinBackend {
             )?;
             let (gpu_ms, decoded) = if let Some(request) = search {
                 self.candidates.clear();
-                let capture = (self.capture && request.beam == 3).then_some(&mut self.candidates);
+                let capture =
+                    (self.capture && capture_width(request.beam)).then_some(&mut self.candidates);
                 self.whisper.search_batch(
                     b,
                     &self.live.source,
@@ -643,6 +796,66 @@ impl VulkanSirloinBackend {
             }
         }
         result
+    }
+    /// A Pass-2 search owns its source until the next arrival or reset.
+    /// Keep the causal and silence-conditioned caches independent.
+    fn encode_revision(&mut self, spikes: &[f32], count: u32, day: i32) -> Result<(Revision, f64)> {
+        self.revision = None;
+        self.check_source()?;
+        let m = &self.manifest;
+        let (sink, d) = (m.prefix_sink_bins, m.d_model);
+        if day < -1
+            || count == 0
+            || count > m.pass2_max_bins
+            || count > self.live.source.visible - sink
+        {
+            return Err(invalid("Invalid revision prefix, day or single-mode pack"));
+        }
+        let n = sink + count;
+        let affine = if day == self.day {
+            self.affine
+                .clone()
+                .ok_or_else(|| invalid("Missing recording day"))?
+        } else {
+            self.parameters(day)?
+        };
+        let mut b = self.ctx.record()?;
+        let features = if spikes.is_empty() {
+            if self.day != day {
+                return Err(invalid("Saved frontend belongs to another day"));
+            }
+            self.live
+                .saved
+                .clone()
+                .ok_or_else(|| invalid("No saved frontend"))?
+        } else {
+            self.frontend
+                .features(&mut b, self.whisper.weights(), spikes, count, &affine, None)?
+        };
+        let input = b.gpu().floats(n * d)?;
+        let hidden = b.gpu().host(n * d)?;
+        let positions = self
+            .frontend
+            .revision
+            .as_ref()
+            .ok_or_else(|| invalid("Missing Pass-2 position table"))?;
+        b.dispatch(
+            k("sirloin_revision", if spikes.is_empty() { 4 } else { 3 }),
+            bind![&features, None, positions, &input],
+            &[n * d, sink * d, self.frontend.single, n * d],
+            elements(n * d),
+        )?;
+        self.whisper.encode(&mut b, &input, &hidden, n, None)?;
+        let kv = cache(b.gpu(), m, self.mode, n, Kind::Cross)?;
+        self.whisper
+            .project_cross(&mut b, &kv, &hidden, n, 0, true)?;
+        let gpu = b.submit()?;
+        let source = Source {
+            kv,
+            visible: n,
+            reserved: n,
+        };
+        Ok((Revision { source, hidden }, gpu))
     }
     fn live_request<'a>(
         &self,
@@ -713,7 +926,7 @@ impl SirloinBackend for VulkanSirloinBackend {
             .map(|(enc, _)| enc)
     }
     /// Closed-gate arrivals omit cross-KV, and with an adapter tap also
-    /// omit the encoder. Reset and replay preroll when the gate opens.
+    /// omit the encoder. Wake by completing the buffered rows on the GPU.
     fn encode_chunk_gate_only(
         &mut self,
         spikes: &[f32],
@@ -722,6 +935,31 @@ impl SirloinBackend for VulkanSirloinBackend {
     ) -> Result<EncoderChunkResult> {
         self.encode(spikes, count, ArrivalKind::Gate, None)
             .map(|(enc, _)| enc)
+    }
+    fn can_defer_gate_encode(&self) -> bool {
+        true
+    }
+    fn finish_gate_encode(&mut self) -> Result<f64> {
+        self.ctx.gpu.healthy()?;
+        if !self.active {
+            return Err(invalid("Reset before finishing a deferred arrival"));
+        }
+        if self.live.deferred == 0 {
+            return Ok(0.);
+        }
+        let before = self.ctx.submissions;
+        let mut b = self.ctx.record()?;
+        self.frontend
+            .finish_gate(&mut b, &mut self.whisper, &self.live)?;
+        let result = b.submit();
+        if result.is_ok() {
+            self.live.deferred = 0;
+        } else if self.ctx.submissions != before {
+            // A failed wait may have already mutated the KV and residual.
+            self.active = false;
+            self.candidates.clear();
+        }
+        result
     }
     fn decode_live(
         &mut self,
@@ -743,7 +981,7 @@ impl SirloinBackend for VulkanSirloinBackend {
         self.candidates.clear();
         self.check_source()?;
         let request = self.live_request(prompt, beam, budget, final_arrival, draft);
-        let capture = (self.capture && beam == 3).then_some(&mut self.candidates);
+        let capture = (self.capture && capture_width(beam)).then_some(&mut self.candidates);
         self.whisper.search(
             &mut self.ctx,
             &self.live.source,
@@ -793,65 +1031,12 @@ impl SirloinBackend for VulkanSirloinBackend {
         draft: &[i32],
     ) -> Result<DecodeOutput> {
         let start = Instant::now();
-        self.check_source()?;
-        let m = &self.manifest;
-        let (sink, d) = (m.prefix_sink_bins, m.d_model);
-        if day < -1
-            || count == 0
-            || count > m.pass2_max_bins
-            || count > self.live.source.visible - sink
-        {
-            return Err(invalid("Invalid revision prefix, day or single-mode pack"));
-        }
-        let n = sink + count;
-        let affine = if day == self.day {
-            self.affine
-                .clone()
-                .ok_or_else(|| invalid("Missing recording day"))?
-        } else {
-            self.parameters(day)?
-        };
-        let mut b = self.ctx.record()?;
-        let features = if spikes.is_empty() {
-            if self.day != day {
-                return Err(invalid("Saved frontend belongs to another day"));
-            }
-            self.live
-                .saved
-                .clone()
-                .ok_or_else(|| invalid("No saved frontend"))?
-        } else {
-            self.frontend
-                .features(&mut b, self.whisper.weights(), spikes, count, &affine, None)?
-        };
-        let input = b.gpu().floats(n * d)?;
-        let hidden = b.gpu().host(n * d)?;
-        let positions = self
-            .frontend
-            .revision
-            .as_ref()
-            .ok_or_else(|| invalid("Missing Pass-2 position table"))?;
-        b.dispatch(
-            k("sirloin_revision", if spikes.is_empty() { 4 } else { 3 }),
-            bind![&features, None, positions, &input],
-            &[n * d, sink * d, self.frontend.single, n * d],
-            elements(n * d),
-        )?;
-        self.whisper.encode(&mut b, &input, &hidden, n, None)?;
-        let kv = cache(b.gpu(), m, self.mode, n, Kind::Cross)?;
-        self.whisper
-            .project_cross(&mut b, &kv, &hidden, n, 0, true)?;
-        let gpu = b.submit()?;
+        let (revision, gpu) = self.encode_revision(spikes, count, day)?;
         let encoded = start.elapsed().as_secs_f64() * 1000.;
-        let source = Source {
-            kv,
-            visible: n,
-            reserved: n,
-        };
         let prompt = self.whisper.prefix().to_vec();
         let mut out = self.whisper.search(
             &mut self.ctx,
-            &source,
+            &revision.source,
             Search {
                 prompt: &prompt,
                 beam,
@@ -861,7 +1046,7 @@ impl SirloinBackend for VulkanSirloinBackend {
                 capture: None,
             },
         )?;
-        self.revision = Some(Revision { source, hidden });
+        self.revision = Some(revision);
         out.encode_ms = encoded;
         out.gpu_ms += gpu;
         Ok(out)
@@ -870,6 +1055,7 @@ impl SirloinBackend for VulkanSirloinBackend {
         self.active = false;
         self.candidates.clear();
         self.live.last = 0;
+        self.live.deferred = 0;
         self.revision = None;
         self.winners.clear();
         Ok(())
@@ -912,6 +1098,37 @@ impl SirloinBackend for VulkanSirloinBackend {
         self.check_source()?;
         self.whisper
             .turn(&mut self.ctx, &self.live.source, beam, max_new_tokens)
+    }
+    fn turn_nbest_revision(
+        &mut self,
+        spikes: &[f32],
+        count: u32,
+        day: i32,
+        beam: u32,
+        budget: u32,
+    ) -> Result<Vec<TurnCandidate>> {
+        if !matches!(beam, 8 | 16) || budget == 0 {
+            return Err(invalid("Invalid Pass-2 TurnSearch beam or budget"));
+        }
+        let (revision, _) = self.encode_revision(spikes, count, day)?;
+        let paths = self
+            .whisper
+            .turn(&mut self.ctx, &revision.source, beam, budget)?;
+        self.revision = Some(revision);
+        Ok(paths)
+    }
+    fn score_revision_paths(&mut self, paths: &[Vec<i32>]) -> Result<Vec<f64>> {
+        self.check_source()?;
+        let revision = self
+            .revision
+            .as_ref()
+            .ok_or_else(|| invalid("Missing revision state"))?;
+        self.whisper.teacher(&mut self.ctx, &revision.source, paths)
+    }
+    fn score_live_paths(&mut self, paths: &[Vec<i32>]) -> Result<Vec<f64>> {
+        self.check_source()?;
+        self.whisper
+            .teacher(&mut self.ctx, &self.live.source, paths)
     }
     fn ilme_background_logprobs(&mut self, paths: &[Vec<i32>]) -> Result<Vec<f64>> {
         self.prepare_ilme_background()?;

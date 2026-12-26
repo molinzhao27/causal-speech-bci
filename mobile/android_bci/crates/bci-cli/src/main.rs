@@ -8,7 +8,35 @@ use args::{Command, Job};
 use bci_core::{replay, FettuccineSession, ReportWriter};
 use bci_types::{BackendKind, BciError, PackSource, Qwen35Backend, Result, WakeMode};
 use serde_json::{json, Value};
-use std::{env, process::ExitCode};
+use std::{env, io::Read, process::ExitCode};
+
+fn read_lexicon(input: impl Read) -> Result<Vec<String>> {
+    const MAX: u64 = 2 * 1024 * 1024;
+    let mut text = String::new();
+    input.take(MAX + 1).read_to_string(&mut text)?;
+    if text.len() as u64 > MAX {
+        return Err(BciError::InvalidArgument(
+            "User lexicon exceeds 2 MiB".into(),
+        ));
+    }
+    Ok(text
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect())
+}
+
+#[test]
+fn user_lexicon_accepts_utf8_and_crlf_and_rejects_invalid_input() {
+    assert_eq!(
+        read_lexicon("\u{feff}Dr. Patel\r\n \n San José \n".as_bytes()).unwrap(),
+        ["Dr. Patel", "San José"]
+    );
+    assert!(read_lexicon(&[255u8][..]).is_err());
+    assert!(read_lexicon(std::io::repeat(b'x')).is_err());
+}
 
 fn replay_command(command: &Command) -> Result<Value> {
     let cfg = &command.runtime;
@@ -68,10 +96,15 @@ fn replay_command(command: &Command) -> Result<Value> {
             separate_arrivals,
             soak_seconds,
             qwen,
+            user_lexicon,
             turn_beam,
             mbr_temperature,
         } => {
             let mut options = opts.clone();
+            if let Some(path) = user_lexicon {
+                options.turn_extras.user_lexicon = read_lexicon(std::fs::File::open(path)?)?;
+                options.validate()?;
+            }
             let mut lm = None;
             if let Some(path) = qwen {
                 let source = PackSource::from_dir(path);

@@ -326,8 +326,15 @@ fn tensors(root: &Value, size: u64, qwen: bool) -> Result<Entries> {
     let map = root["tensors"]
         .as_object()
         .ok_or_else(|| bad_pack("Missing tensor directory"))?;
+    // Large Qwen packs exceed 4 GiB even in W4. Keep the speech limit
+    // and bound the largest supported language pack (9B, FP16, untied).
+    let limit = if qwen {
+        24_u64 << 30
+    } else {
+        u64::from(u32::MAX)
+    };
     ensure_pack(
-        !map.is_empty() && map.len() < 4096 && (1..=u32::MAX as u64).contains(&size),
+        !map.is_empty() && map.len() < 4096 && (1..=limit.min(isize::MAX as u64)).contains(&size),
         "Invalid tensor directory or weight size",
     )?;
     let mut entries = HashMap::with_capacity(map.len());
@@ -1022,10 +1029,17 @@ pub(crate) struct QwenPack {
 fn check_qwen(m: &Qwen35Manifest) -> Result<()> {
     let tiny = (m.hidden, m.intermediate, m.vocabulary, m.num_layers) == (64, 128, 320, 2);
     let full = matches!(
-        (m.model_name.as_str(), m.hidden, m.intermediate),
-        ("Qwen/Qwen3.5-0.8B-Base", 1024, 3584) | ("Qwen/Qwen3.5-2B-Base", 2048, 6144)
-    ) && m.vocabulary == 248320
-        && m.num_layers == 24;
+        (
+            m.model_name.as_str(),
+            m.hidden,
+            m.intermediate,
+            m.num_layers
+        ),
+        ("Qwen/Qwen3.5-0.8B-Base", 1024, 3584, 24)
+            | ("Qwen/Qwen3.5-2B-Base", 2048, 6144, 24)
+            | ("Qwen/Qwen3.5-4B-Base", 2560, 9216, 32)
+            | ("Qwen/Qwen3.5-9B-Base", 4096, 12288, 32)
+    ) && m.vocabulary == 248320;
     ensure_pack(
         (tiny || full)
             && m.group_size == 32
@@ -1047,6 +1061,9 @@ fn check_qwen(m: &Qwen35Manifest) -> Result<()> {
         Ok(())
     };
     check("vocab", m.vocabulary, m.hidden, false)?;
+    if m.hidden == 4096 {
+        check("lm_head", m.vocabulary, m.hidden, false)?;
+    }
     check("norm", 1, m.hidden, true)?;
     for (i, kind) in m.layer_types.iter().enumerate() {
         let delta = if tiny { i == 0 } else { i % 4 != 3 };
@@ -1062,17 +1079,21 @@ fn check_qwen(m: &Qwen35Manifest) -> Result<()> {
         check(&format!("{i}.post"), 1, m.hidden, true)?;
         check(
             &format!("{i}.in"),
-            if delta { 8192 } else { 5120 },
+            if delta {
+                m.linear_in_dim()
+            } else {
+                m.gqa_in_dim()
+            },
             m.hidden,
             false,
         )?;
-        check(&format!("{i}.out"), m.hidden, 2048, false)?;
+        check(&format!("{i}.out"), m.hidden, m.attn_out_dim(), false)?;
         if delta {
-            check(&format!("{i}.ab"), 32, m.hidden, true)?;
-            check(&format!("{i}.conv"), 4, 6144, true)?;
-            check(&format!("{i}.gate"), 1, 160, true)?;
+            check(&format!("{i}.ab"), m.linear_ab_rows(), m.hidden, true)?;
+            check(&format!("{i}.conv"), 4, m.linear_qkv_dim(), true)?;
+            check(&format!("{i}.gate"), 1, m.linear_gate_len(), true)?;
         } else {
-            check(&format!("{i}.qk"), 1, 512, true)?;
+            check(&format!("{i}.qk"), 1, 2 * m.head_dim(), true)?;
         }
         check(&format!("{i}.ff"), 2 * m.intermediate, m.hidden, false)?;
         check(&format!("{i}.down"), m.hidden, m.intermediate, false)?;
@@ -1120,6 +1141,27 @@ pub(crate) fn qwen(source: &PackSource) -> Result<QwenPack> {
         val_index_sha256: index,
         refine: field(&root, "refine")?,
     };
+    // Older packs omit the head counts. If supplied, they must agree
+    // with the model and tensor layout, including grouped DeltaNet heads.
+    for (field, expected) in [
+        ("headDim", manifest.head_dim()),
+        ("linearKeyHeadDim", 128),
+        ("linearValueHeadDim", 128),
+        ("linearNumKeyHeads", manifest.linear_num_key_heads()),
+        ("linearNumValueHeads", manifest.linear_num_value_heads()),
+        ("numAttentionHeads", manifest.num_attention_heads()),
+        ("numKeyValueHeads", manifest.num_key_value_heads()),
+    ] {
+        ensure_pack(
+            root.get(field).is_none_or(|value| value == expected),
+            "Qwen head count mismatch",
+        )?;
+    }
+    ensure_pack(
+        root.get("tieWordEmbeddings")
+            .is_none_or(|value| value == (manifest.hidden != 4096)),
+        "Qwen embedding tying mismatch",
+    )?;
     check_qwen(&manifest)?;
     let meta = files.read(
         "qwen35_tokenizer.json",

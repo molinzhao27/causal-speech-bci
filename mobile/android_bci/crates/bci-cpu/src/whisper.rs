@@ -676,6 +676,21 @@ impl Decoder<'_> {
         Ok(winner.output(model, skip))
     }
 
+    /// Causal and bidirectional N-best must use the same lexical mask,
+    /// FP32 classifier and final EOS as the teacher-forced missing paths.
+    pub fn turn_search(&self, beam: u32, max_new: u32) -> Result<Vec<TurnCandidate>> {
+        let mut finished = Vec::new();
+        self.search(
+            &self.model.tokens.prefix,
+            beam,
+            max_new.min(48),
+            true,
+            &[],
+            Some(NBest::Turn(&mut finished)),
+        )?;
+        Ok(finished)
+    }
+
     pub fn teacher(&self, paths: &[Vec<i32>]) -> Result<Vec<f64>> {
         if paths.is_empty() {
             return Ok(Vec::new());

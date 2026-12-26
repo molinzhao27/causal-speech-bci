@@ -2,7 +2,8 @@
 """Convert a local Qwen3.5 Metal pack to Android linear layout without requantizing.
 
 Every output row block is read back and compared bit-for-bit with the iOS
-dequantizer. Only a bounded panel of complete 8-row tiles is resident at once.
+dequantizer. Only a bounded panel of complete 8-row tiles is resident at once,
+including both 248,320-row vocabulary matrices on Qwen3.5-9B.
 """
 
 from __future__ import annotations
@@ -27,6 +28,12 @@ from qwen35_parity import unpack as unpack_metal
 WEIGHTS = "qwen35_weights.bin"
 TOKENIZER = "qwen35_tokenizer.json"
 MANIFEST = "qwen35_manifest.json"
+PANEL_ELEMENTS = 1 << 20
+
+
+def panel_rows(cols, requested):
+    """Bound even an oversized --chunk-rows to 1M weights, aligned to 8 rows."""
+    return min(requested, max(8, PANEL_ELEMENTS // cols // 8 * 8))
 
 
 def unswizzle(blob, bits, rows, cols):
@@ -64,14 +71,21 @@ def unpack_linear(blob, bits, rows, cols):
         q = raw[:n].view("i1").reshape(-1, 32).astype("f4")
         return (q * raw[n:].view("<f2").reshape(-1, 1)).astype("<f2").reshape(rows, cols)
     groups = raw[:n].reshape(-1, 4 * bits)
-    # Read 16 adjacent bits at the byte containing each code, including
-    # codes straddling two bytes at W6. A sentinel byte handles the last one.
-    offsets = np.arange(32) * bits
-    lo = groups[:, offsets // 8].astype("u2")
-    hi = np.pad(groups, ((0, 0), (0, 1)))[:, offsets // 8 + 1].astype("u2")
-    q = ((lo | hi << 8) >> (offsets % 8).astype("u2")) & ((1 << bits) - 1)
+    if bits == 4:
+        q = np.empty((len(groups), 32), dtype="<f4")
+        q[:, 0::2] = groups & 15
+        q[:, 1::2] = groups >> 4
+    else:
+        # Read 16 adjacent bits including codes straddling two bytes at W6.
+        # A sentinel byte handles the last one.
+        offsets = np.arange(32) * bits
+        lo = groups[:, offsets // 8].astype("u2")
+        hi = np.pad(groups, ((0, 0), (0, 1)))[:, offsets // 8 + 1].astype("u2")
+        q = (((lo | hi << 8) >> (offsets % 8).astype("u2")) & ((1 << bits) - 1)).astype("<f4")
     meta = raw[n:].view("<f2").reshape(-1, 2)
-    return (q.astype("f4") * meta[:, :1] + meta[:, 1:]).astype("<f2").reshape(rows, cols)
+    q *= meta[:, :1]
+    q += meta[:, 1:]
+    return q.astype("<f2").reshape(rows, cols)
 
 
 def _validate(entries, size):
@@ -94,6 +108,61 @@ def _validate(entries, size):
         if expected != length:
             raise ValueError("Invalid Qwen3.5 tensor size")
         end = start + length
+
+
+def validate_model(manifest):
+    """Check a production pack before reading or staging multi-GB weights."""
+    model = manifest["modelName"]
+    cfg = q35.model_config(model)
+    d, ff = cfg["hidden_size"], cfg["intermediate_size"]
+    expected = {
+        "hidden": d,
+        "intermediate": ff,
+        "vocabulary": q35.VOCAB,
+        "layerTypes": cfg["layer_types"],
+        "groupSize": 32,
+    }
+    if model in q35.LARGE_MODELS:
+        expected.update(q35.head_metadata(cfg))
+    for key, value in expected.items():
+        if type(manifest.get(key)) is not type(value) or manifest[key] != value:
+            raise ValueError(f"Wrong Qwen3.5 {key} for {model}")
+    entries = manifest["tensors"]
+    _validate(entries, manifest["weightBytes"])
+    seen = set()
+
+    def check(name, rows, cols, *, raw=False):
+        entry = entries.get(name)
+        if entry is None or (entry["rows"], entry["cols"], entry["bits"] == 0) != (rows, cols, raw):
+            raise ValueError(f"Wrong Qwen3.5 tensor shape or precision for {name}")
+        seen.add(name)
+
+    check("vocab", q35.VOCAB, d)
+    if not cfg["tie_word_embeddings"]:
+        check("lm_head", q35.VOCAB, d)
+    check("norm", 1, d, raw=True)
+    k = cfg["linear_num_key_heads"] * cfg["linear_key_head_dim"]
+    heads = cfg["linear_num_value_heads"]
+    v = heads * cfg["linear_value_head_dim"]
+    q = cfg["num_attention_heads"] * cfg["head_dim"]
+    kv = cfg["num_key_value_heads"] * cfg["head_dim"]
+    for i, kind in enumerate(cfg["layer_types"]):
+        check(f"{i}.pre", 1, d, raw=True)
+        check(f"{i}.post", 1, d, raw=True)
+        if kind == "linear_attention":
+            check(f"{i}.in", 2 * k + 2 * v, d)
+            check(f"{i}.out", d, v)
+            check(f"{i}.ab", 2 * heads, d, raw=True)
+            check(f"{i}.conv", cfg["linear_conv_kernel_dim"], 2 * k + v, raw=True)
+            check(f"{i}.gate", 1, 2 * heads + cfg["linear_value_head_dim"], raw=True)
+        else:
+            check(f"{i}.in", 2 * (q + kv), d)
+            check(f"{i}.out", d, q)
+            check(f"{i}.qk", 1, 2 * cfg["head_dim"], raw=True)
+        check(f"{i}.ff", 2 * ff, d)
+        check(f"{i}.down", d, ff)
+    if seen != entries.keys():
+        raise ValueError(f"Unexpected Qwen3.5 tensors: {sorted(entries.keys() - seen)}")
 
 
 def _read(handle, offset, size):
@@ -146,10 +215,14 @@ def convert(source, out, *, val_only, chunk_rows=128, val_index_sha256=None):
     index = check_hash(old.get("val_index_sha256", val_index_sha256 or q35.T15_VAL_INDEX_SHA256))
     if val_index_sha256 is not None and index != val_index_sha256:
         raise ValueError("Validation index mismatch")
+    entries = old["tensors"]
+    if old.get("modelName") in q35.SUPPORTED_MODELS:
+        validate_model(old)
+    else:
+        # Small synthetic panels and historical anonymous layout fixtures.
+        _validate(entries, old["weightBytes"])
     verify_file(source / TOKENIZER, old["tokenizerSHA256"])
     verify_file(source / WEIGHTS, old["weightSHA256"], old["weightBytes"])
-    entries = old["tensors"]
-    _validate(entries, old["weightBytes"])
     with new_directory(out) as root:
         shutil.copyfile(source / TOKENIZER, root / TOKENIZER)
         verify_file(root / TOKENIZER, old["tokenizerSHA256"])
@@ -166,8 +239,7 @@ def convert(source, out, *, val_only, chunk_rows=128, val_index_sha256=None):
                 if entry["bits"] == 0:
                     copy_until(end)
                     continue
-                # Cap working storage even for very wide matrices.
-                rows = min(chunk_rows, max(8, (1 << 20) // entry["cols"] // 8 * 8))
+                rows = panel_rows(entry["cols"], chunk_rows)
                 writer.linear_blocks(_blocks(src, entry, rows), entry["bits"])
                 if dst.tell() != end:
                     raise ValueError("Unexpected converted tensor size")

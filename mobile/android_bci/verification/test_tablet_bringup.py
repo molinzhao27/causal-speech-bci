@@ -512,3 +512,343 @@ def test_matched_drafting_enforces_probe_and_token_parity(tmp_path, fault):
         assert order == [False, True] + [False, True, True, False] * 2
         assert result["speedups"] == {"total_ms": 1.5, "decode_ms": 1.5}
         assert result["probes"] == 5
+
+
+def test_wave4_is_opt_in_and_individually_overridable(tmp_path):
+    base = ["--bringup", "--val-only", "--out", str(tmp_path / "out"), "--preflight-only", "--studio-pack", "studio"]
+    for key in PACKS:
+        base += ["--" + key, key]
+    args = bringup.parse(base)
+    assert args.qwen4b is None and not args.truecase and not args.idle_gate_seconds
+    args = bringup.parse([*base, "--wave4", "--live-escalation-beam", "5", "--qwen-4b", "4b"])
+    assert args.truecase and args.cross_turn_context == 2 and args.idle_gate_seconds == 120
+    assert args.pass2_union_beam == 8 and args.live_escalation_beam == 5 and args.qwen4b == Path("4b")
+    assert args.live_escalation_margin == 0.5
+    assert bringup.parse([*base, "--wave4", "--live-escalation-margin", "0"]).live_escalation_margin == 0
+    with pytest.raises(SystemExit):
+        bringup.parse([*base, "--live-escalation-margin", "1.5"])
+    for option, value in [
+        ("--idle-gate-seconds", "0"),
+        ("--idle-gate-seconds", "3601"),
+        ("--cross-turn-context", "-1"),
+        ("--pass2-union-beam", "0"),
+        ("--live-escalation-beam", "3"),
+        ("--live-escalation-margin", "nan"),
+    ]:
+        with pytest.raises(SystemExit):
+            bringup.parse([*base, "--wave4", option, value])
+    jobs = dict(bench.jobs(dict(PACKS, qwen4b=args.qwen4b), tmp_path, GPU, **WAVE))
+    assert len(jobs) == 28
+    for name in ("qwen4b-incremental", "qwen4b-stateless"):
+        assert Path("4b") in jobs[name] and "--live-qwen" not in jobs[name]
+    assert jobs["pass2-union"][-2:] == ["--pass2-union-beam", "8"]
+    assert tmp_path / "turns.json" in jobs["pass2-union"]
+    assert jobs["turn-language"][-3:] == ["--truecase", "--cross-turn-context", "2"]
+    assert tmp_path / "context.json" in jobs["turn-language"]
+    live = jobs["live-escalation"]
+    assert live[live.index("--modes") + 1] == "greedy"
+    assert live[-5:] == ["--live-qwen", "--live-escalation-beam", "8", "--live-escalation-margin", "0.5"]
+    for name in bench.IDLE_ARMS:
+        flags = jobs[name]
+        assert tmp_path / "idle/conversation_pack.json" in flags
+        assert flags[-4:] == ["--ctc-threshold", "0" if name == "idle-vulkan-open" else "1", "--soak-seconds", "1"]
+        assert flags[-5] == ("cpu" if name == "idle-cpu-closed" else "vulkan")
+    assert len(dict(bench.jobs(PACKS, tmp_path, GPU, truecase=True))) == 21
+    assert not (tmp_path / "out").exists()
+
+
+WAVE = {
+    "idle_gate_seconds": 1,
+    "pass2_union_beam": 8,
+    "live_escalation_beam": 8,
+    "live_escalation_margin": 0.5,
+    "truecase": True,
+    "cross_turn_context": 2,
+}
+
+
+def test_wave4_silence_and_context_are_separate_validation_inputs(tmp_path, monkeypatch):
+    path = tmp_path / "conversation_pack.json"
+    binary = tmp_path / "conversation_pack.bin"
+    rows, arrays, offset = [], [], 0
+    for i, (day, bins) in enumerate([(2, 1500), (3, 18), (2, 17), (2, 21), (2, 12), (2, 31)]):
+        kind = "silence" if i == 5 else "speech"
+        rows.append(
+            {"id": f"v{i}", "day": day, "kind": kind, "offset_bins": offset, "bins": bins, "words": [{"text": str(i)}]}
+        )
+        arrays.append(np.full((bins, 512), i, dtype="<f2"))
+        offset += bins
+    np.concatenate(arrays).tofile(binary)
+    write_json(
+        path,
+        {
+            "split": "val",
+            "val_index_sha256": INDEX,
+            "schema_version": 1,
+            "participant": "T15",
+            "channels": 512,
+            "bin_ms": 20,
+            "chunk_bins": 16,
+            "file": binary.name,
+            "sha256": sha256(binary),
+            "dtype": "<f2",
+            "clips": rows,
+        },
+    )
+    write_json(tmp_path / "tokenizer_meta.json", {"prefix_tokens": [1, 2]})
+    monkeypatch.setattr(inputs, "load_models", lambda *_: ({}, {"sirloin": {}, "fettuccine": {}}, {}))
+    args = SimpleNamespace(
+        val_only=True, sirloin=tmp_path, studio_pack=path, speech_clips="1", fettuccine_corpus=None, **WAVE
+    )
+    out = tmp_path / "out"
+    _, inventory = inputs.prepare(args, out)
+    assert inventory["speech_ids"] == ["v0"] and inventory["wave4"] == WAVE
+    assert inventory["context_ids"] == ["v0", "v2", "v3", "v4", "v1"]
+    assert [v["day"] for v in read_json(out / "context.json")["trials"]] == [2, 2, 2, 2, 3]
+    assert inventory["idle"] == {"pause": "v5", "scheduled_bins": 80, "speech_offset_bins": 93}
+    idle = read_json(out / "idle/conversation_pack.json")
+    assert [v["offset_bins"] for v in idle["clips"]] == [0, 31, 62, 93]
+    assert idle["sha256"] == inventory["files"]["idle/conversation_pack.bin"]
+    samples = np.fromfile(out / "idle/conversation_pack.bin", dtype="<f2").reshape(-1, 512)
+    assert (samples[:93] == 5).all() and (samples[93:] == 0).all()
+    assert inventory["files"] == {str(p.relative_to(out)): sha256(p) for p in out.rglob("*") if p.is_file()}
+    with pytest.raises(ValueError, match="same-day"):
+        inputs._context_selection(rows[:3], 2)
+
+
+def _report(**fields):
+    common = {
+        "split": "val",
+        "val_index_sha256": INDEX,
+        "beam_draft": True,
+        "fp16_activations": False,
+        "enable_coopmat": False,
+        "paced": False,
+        "probes_enabled": False,
+        "modes": "greedy,turn_rescore",
+        "latency_ms": {"p50": 5, "p95": 6},
+        "vm_hwm_bytes": 2345678,
+        "closed_gate_backend": "vulkan",
+        "separate_arrivals": False,
+    }
+    return {**common, **fields}
+
+
+def _paced(count, **fields):
+    return _report(
+        paced=True,
+        modes="greedy",
+        chunk_ms=[5] * count,
+        chunks_over_320ms=0,
+        backlog_completion_ms=[6] * count,
+        backlog_over_320ms=0,
+        backlog_latency_ms={},
+        **fields,
+    )
+
+
+def test_wave4_idle_reports_require_real_gate_calls_and_metered_controls(tmp_path):
+    jobs = dict(bench.jobs(PACKS, tmp_path, GPU, **WAVE))
+    count = inputs.scheduled_arrivals(1)
+    inv = {
+        "wave4": WAVE,
+        "val_index_sha256": INDEX,
+        "idle": {"pause": "p", "scheduled_bins": 80, "speech_offset_bins": 80},
+    }
+    steps = {}
+    for i, name in enumerate(bench.IDLE_ARMS):
+        (tmp_path / name).mkdir()
+        power = {
+            "errors": [],
+            "span_s": 2,
+            "max_interval_s": 2,
+            "unavailable": [],
+            "peak_status": 1,
+            "peak_headroom": 0.3,
+            "drain_mah": 0.1 + i,
+            "percent_points": 0,
+        }
+        write_json(tmp_path / name / "power.json", power)
+        opened = name == "idle-vulkan-open"
+        calls = int(not opened)
+        arrivals = [
+            {"awake": opened, "woke": opened and j == 0, "text": "", "endpoint": "", "gate_only_calls": calls}
+            for j in range(count)
+        ]
+        report = _paced(
+            count,
+            closed_gate_backend="cpu" if name == "idle-cpu-closed" else "vulkan",
+            chained_arrivals=3 if opened else 0,
+            gate_only_calls=count * calls,
+            soak_seconds=1,
+            soak_elapsed_ms=1282,
+            soak={"effective_bins": 80, "arrivals": arrivals},
+        )
+        metrics = bench.inspect(name, jobs[name], report, tmp_path, inv)
+        steps[name] = dict(metrics, passed=not bench.failures(metrics))
+        if name == "idle-vulkan-closed":
+            arrivals[-1]["gate_only_calls"] = 9
+            with pytest.raises(ValueError, match="gate_only"):
+                bench.inspect(name, jobs[name], dict(report, gate_only_calls=count + 8), tmp_path, inv)
+            for row in arrivals:
+                row.pop("gate_only_calls")
+            with pytest.raises(ValueError, match="gate_only"):
+                bench.inspect(name, jobs[name], dict(report, gate_only_calls=0), tmp_path, inv)
+        elif opened:
+            with pytest.raises(ValueError, match="active decoding"):
+                bench.inspect(name, jobs[name], dict(report, chained_arrivals=0), tmp_path, inv)
+        else:
+            arrivals[-1]["text"] = "leak"
+            with pytest.raises(ValueError, match="produced output"):
+                bench.inspect(name, jobs[name], report, tmp_path, inv)
+    compare = bench.idle_comparison(steps)
+    assert compare["arms"]["idle-vulkan-closed"]["mean_ms"] == 5
+    assert compare["verified"]
+    assert compare["vulkan_closed_minus_control"]["idle-vulkan-open"]["mah_per_min"] == pytest.approx(-30)
+    steps["idle-cpu-closed"]["power"]["drain_mah"] = None
+    compare = bench.idle_comparison(steps)
+    assert not compare["verified"]
+    assert compare["vulkan_closed_minus_control"]["idle-cpu-closed"]["mah_per_min"] is None
+    assert compare["arms"]["idle-cpu-closed"]["p50_ms"] == 5
+
+
+def test_wave4_escalation_checks_actions_and_greedy_edits(tmp_path):
+    flags = dict(bench.jobs(PACKS, tmp_path, GPU, **WAVE))["live-escalation"]
+    inventory = {"wave4": WAVE, "val_index_sha256": INDEX, "clips": ["one"]}
+    arrivals = [{"live_escalations": 1, "live_qwen_calls": 1}, {"live_greedy_fast_paths": 1}]
+    clip = {"id": "one", "reference_words": 4, "effective_bins": 32, "arrivals": arrivals, "live_word_edits": 1}
+    write_json(tmp_path / "greedy.json", {"clips": [dict(clip, live_word_edits=2)], "chunk_ms": [2, 3]})
+    report = _paced(
+        2,
+        clips=[clip],
+        live_qwen=True,
+        live_escalation_beam=8,
+        live_escalation_margin=0.5,
+        live_escalations=1,
+        live_greedy_fast_paths=1,
+        live_qwen_calls=1,
+        chained_arrivals=1,
+    )
+
+    def inspect():
+        return bench.inspect("live-escalation", flags, report, tmp_path, inventory)
+
+    metrics = inspect()
+    assert metrics["extra_edits"] == -1 and metrics["extra_service_ms"] == 5
+    report["live_escalation_margin"] = 1.5
+    with pytest.raises(ValueError, match="settings"):
+        inspect()
+    report["live_escalation_margin"] = 0.5
+    report["live_escalations"] = 0
+    with pytest.raises(ValueError, match="Incorrect live_escalations"):
+        inspect()
+    arrivals[0].clear()
+    with pytest.raises(ValueError, match="No live_escalations"):
+        inspect()
+
+
+def test_wave4_turn_jobs_check_history_day_reset_union_and_4b_memory(tmp_path):
+    jobs = dict(bench.jobs(dict(PACKS, qwen4b="4B"), tmp_path, GPU, **WAVE))
+    ids = [str(i) for i in range(5)]
+    inv = {"wave4": WAVE, "val_index_sha256": INDEX, "speech_count": 5, "speech_ids": ids, "context_ids": ids}
+    rows = [
+        {
+            "id": i,
+            "turn_rescore": {"text": "one", "candidate_count": 2, "reference_words": 2, "word_edits": 1, "lm_ms": 2},
+        }
+        for i in ids
+    ]
+    timings = {"turn_rescore": {"chunk_ms": [3] * 5, "latency_ms": {"p50": 3, "p95": 3}}}
+    report = _report(trials=rows, mode_timings=timings)
+
+    def inspect(name):
+        return bench.inspect(name, jobs[name], report, tmp_path, inv)
+
+    write_json(tmp_path / "qwen2b-stateless.json", report)
+    write_json(tmp_path / "qwen4b-stateless.json", report)
+    assert inspect("qwen4b-stateless")["lm_ms"] == 10
+    report["vm_hwm_bytes"] = 0
+    with pytest.raises(ValueError, match="peak RSS"):
+        inspect("qwen4b-stateless")
+    report["vm_hwm_bytes"] = 1024
+    with pytest.raises(ValueError, match="Pass-2"):
+        inspect("pass2-union")
+    for row in rows:
+        row["turn_rescore"].update(pass2_ms=1.5, pass2_union_candidates=2)
+    report.update(pass2_union_beam=8, pass2_weight=0.5, pass2_ms=7.5, pass2_union_candidates=10)
+    assert inspect("pass2-union")["pass2_ms"] == 7.5
+    report.update(incremental_qwen=True, truecase_and_question=True, cross_turn_context_turns=2)
+    for row, history in zip(rows, [0, 1, 2, 2, 0], strict=True):
+        row["turn_rescore"].update(advanced_tokens=2, cross_turn_context_turns=history, question_scoring=True)
+    assert inspect("qwen4b-incremental")["peak_rss_bytes"] == 1024
+    assert inspect("turn-language")["cross_turn_context_turns"] == [0, 1, 2, 2, 0]
+    rows[-1]["turn_rescore"]["cross_turn_context_turns"] = 2
+    with pytest.raises(ValueError, match="day reset"):
+        inspect("turn-language")
+    rows[0]["turn_rescore"]["question_scoring"] = False
+    with pytest.raises(ValueError, match="question"):
+        inspect("turn-language")
+
+
+def test_wave4_driver_keeps_separate_power_logs_on_deadline_miss(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    jobs = dict(bench.jobs(PACKS, tmp_path, GPU, **WAVE))
+    folders = []
+
+    @contextmanager
+    def monitor(adb, exe, folder):
+        assert folder.is_dir() and not (folder / "power.json").exists()
+        folders.append(folder)
+        yield
+        write_json(folder / "power.json", {"folder": folder.name})
+
+    def replay(flags, path):
+        assert flags == jobs[path.stem] and folders[-1] == (
+            path.parent / path.stem if path.stem != "soak" else path.parent
+        )
+        return path.stem
+
+    def inspect(name, flags, report, folder, inventory):
+        assert name == report
+        arm = folder / name if name != "soak" else folder
+        assert read_json(arm / "power.json") == {"folder": arm.name}
+        return {
+            "arrivals": 5,
+            "pause": "p",
+            "wakes": 0,
+            "gate_only_calls": 5,
+            "service_ms": 400,
+            "latency_ms": {"p50": 8, "p95": 330},
+            "chunks_over_320ms": int(name == "idle-vulkan-open"),
+            "power": {
+                "unavailable": [],
+                "percent_points": 0,
+                "peak_status": 0,
+                "peak_headroom": 0.1,
+                "drain_mah": 0.2,
+                "span_s": 2,
+            },
+        }
+
+    def selected(packs, target, gpu, **options):
+        assert options == WAVE and "qwen4b" in packs
+        for name in (*bench.IDLE_ARMS, "soak"):
+            yield name, jobs[name]
+
+    monkeypatch.setattr(bench, "jobs", selected)
+    monkeypatch.setattr(bench, "drafting", lambda *_: {})
+    monkeypatch.setattr(bench, "inspect", inspect)
+    monkeypatch.setattr(device, "monitor", monitor)
+    monkeypatch.setattr(device, "unplugged", lambda *_: {"unplugged": True})
+    runner = SimpleNamespace(
+        remote=tmp_path, adb=None, executable="cli", _push=lambda *_: None, _pack=lambda path, files: path, _run=replay
+    )
+    packs = {k: (v, []) for k, v in dict(PACKS, qwen4b=Path("4B")).items()}
+    journal = bringup.Journal(tmp_path)
+    inventory = {"files": {}, "val_index_sha256": INDEX, "wave4": WAVE}
+    bringup.benchmark(SimpleNamespace(out=tmp_path), runner, journal, packs, inventory, GPU)
+    assert len(set(folders)) == 4
+    assert journal.report["steps"]["soak"]["passed"] and not journal.report["steps"]["idle-comparison"]["passed"]
+    comparison = read_json(tmp_path / "benchmarks/idle-comparison.json")
+    assert not comparison["verified"] and comparison["arms"]["idle-vulkan-open"]["p95_ms"] == 330

@@ -5,6 +5,10 @@ use std::sync::Arc;
 
 const LIVE_ROW: u32 = 34;
 const TURN_ROW: u32 = 50;
+pub(crate) fn capture_width(width: u32) -> bool {
+    matches!(width, 3 | 5 | 8)
+}
+
 pub(crate) struct Beam {
     pub cache: u32,
     pub width: u32,
@@ -25,7 +29,9 @@ impl Beam {
         if !(1..=16).contains(&width) {
             return Err(invalid("Invalid search beam width"));
         }
-        let first_grid = 32 + cache + 16;
+        // The last 32 words before the indirect table are eight terminal
+        // lengths, eight ranks and sixteen live scores. IDs own [8, 24).
+        let first_grid = 32 + cache + 32;
         let mut init = vec![0u32; (first_grid + 64 * 3) as usize];
         for i in 0..cache {
             init[32 + i as usize] = (((i + 1) as f64).powf(0.2) as f32).to_bits();
@@ -143,7 +149,11 @@ impl Live {
         let raw = gpu.floats(3 * capacity + tie_words)?;
         let tiles = gpu.floats(capacity * tiles_per_row * LIVE_ROW)?;
         let rows = gpu.host(max_rows.max(width) * LIVE_ROW)?;
-        let terminals = if width == 3 && wait != u32::MAX { 3 } else { 1 };
+        let terminals = if capture_width(width) && wait != u32::MAX {
+            width
+        } else {
+            1
+        };
         let path = gpu.host((2 * width + terminals) * beam.cache * 2)?;
         Ok(Self {
             beam,
@@ -236,8 +246,8 @@ impl Live {
     ) -> Result<()> {
         let beam = &self.beam;
         let verified = draft.map_or(0, |(_, n)| n);
-        if capture && (beam.width != 3 || self.wait == u32::MAX || verified != 0) {
-            return Err(invalid("Invalid live Beam-3 capture"));
+        if capture && (!capture_width(beam.width) || self.wait == u32::MAX || verified != 0) {
+            return Err(invalid("Invalid live beam capture"));
         }
         if verified != 0 && (beam.width != 1 || verified > self.capacity || verified > beam.budget)
         {
@@ -291,15 +301,17 @@ impl Live {
     pub fn candidates(&self, committed: &[i32]) -> Result<Vec<LiveBeamCandidate>> {
         let beam = &self.beam;
         beam.steps()?;
-        let header = beam.control.read::<u32>(22, 0)?;
-        let count = header[12] as usize;
-        if beam.width != 3 || self.wait == u32::MAX || count > 3 {
+        let count = beam.control.read::<u32>(1, 24)?[0] as usize;
+        if !capture_width(beam.width) || self.wait == u32::MAX || count > beam.width as usize {
             return Err(backend("Invalid live terminal count"));
         }
+        let terminal = beam
+            .control
+            .read::<u32>(16, (beam.first_grid - 32) as usize)?;
         (0..count)
             .map(|i| {
-                let len = header[13 + i];
-                if len >= beam.budget || !f32::from_bits(header[19 + i]).is_finite() {
+                let len = terminal[i];
+                if len >= beam.budget || !f32::from_bits(terminal[8 + i]).is_finite() {
                     return Err(backend("Invalid live terminal"));
                 }
                 self.read_path(committed, 2 * beam.width + i as u32, len)

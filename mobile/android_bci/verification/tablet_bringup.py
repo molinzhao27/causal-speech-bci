@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import signal
 import subprocess
@@ -40,6 +41,31 @@ def parse(argv):
     parser.add_argument("--fettuccine-corpus", type=Path, help="Optional separate indexed 1,500+ bin validation input")
     parser.add_argument("--qwen08b", type=Path, help="Real Qwen3.5-0.8B-Base W4E8 or W8")
     parser.add_argument("--qwen2b", type=Path, help="Real Qwen3.5-2B-Base W4E8")
+    wave = parser.add_argument_group("Optional Wave 4 measurements")
+    wave.add_argument(
+        "--wave4", action="store_true", help="Enable 120 s per idle arm, both beams at 8, truecase and two prior turns"
+    )
+    wave.add_argument(
+        "--idle-gate-seconds", type=int, metavar="N", help="Paced seconds per matched silence arm (1..3600)"
+    )
+    wave.add_argument(
+        "--pass2-union-beam", type=int, choices=(8, 16), help="Pool Pass-2 and causal candidates at turn end"
+    )
+    wave.add_argument(
+        "--live-escalation-beam", type=int, choices=(5, 8), help="Escalate uncertain live Greedy proposals"
+    )
+    wave.add_argument(
+        "--live-escalation-margin",
+        type=float,
+        help="Token surprisal threshold in nats for adaptive live replay (default 0.5)",
+    )
+    wave.add_argument(
+        "--truecase", action="store_true", help="Score truecased candidates with period and question suffixes"
+    )
+    wave.add_argument("--cross-turn-context", type=int, choices=(1, 2), help="Retain preceding same-day decoded turns")
+    wave.add_argument(
+        "--qwen-4b", dest="qwen4b", type=Path, metavar="PACK", help="Stage an optional real linear 4B W4E8 pack"
+    )
     parser.add_argument(
         "--speech-clips",
         default="3",
@@ -47,6 +73,23 @@ def parse(argv):
         help="First N whole validation trials plus silence. 'all' replays the entire Studio library.",
     )
     args = parser.parse_args(argv)
+    if args.idle_gate_seconds is not None and not 1 <= args.idle_gate_seconds <= 3600:
+        parser.error("Expected --idle-gate-seconds in 1..3600")
+    if args.wave4:
+        args.idle_gate_seconds = args.idle_gate_seconds or 120
+        args.pass2_union_beam = args.pass2_union_beam or 8
+        args.live_escalation_beam = args.live_escalation_beam or 8
+        args.truecase = True
+        args.cross_turn_context = args.cross_turn_context or 2
+    if args.live_escalation_margin is not None:
+        if (
+            not args.live_escalation_beam
+            or not math.isfinite(args.live_escalation_margin)
+            or args.live_escalation_margin < 0
+        ):
+            parser.error("Use a finite nonnegative --live-escalation-margin with --live-escalation-beam or --wave4")
+    elif args.live_escalation_beam:
+        args.live_escalation_margin = bench.SMOKE_ESCALATION_MARGIN
     if args.speech_clips != "all" and not (args.speech_clips.isdecimal() and int(args.speech_clips) > 0):
         parser.error("Expected --speech-clips N or all")
     if not args.build_only:
@@ -168,12 +211,20 @@ def benchmark(args, runner, journal, packs, inventory, gpu):
         journal.finish("drafting", result)
     except ERRORS as exc:
         journal.failed("drafting", exc)
-    for name, flags in bench.jobs(remote, target, gpu):
+    for name, flags in bench.jobs(remote, target, gpu, **inventory.get("wave4", {})):
         journal.start(name)
         # Do not run the next test on external power, even after a failed arm.
         before = device.unplugged(runner.adb)
         try:
-            with device.monitor(runner.adb, runner.executable, folder) if name == "soak" else nullcontext():
+            power_folder = folder
+            if name in bench.IDLE_ARMS:
+                power_folder = folder / name
+                power_folder.mkdir()
+            with (
+                device.monitor(runner.adb, runner.executable, power_folder)
+                if "--soak-seconds" in flags
+                else nullcontext()
+            ):
                 report = runner._run(flags, folder / (name + ".json"))
             after = device.unplugged(runner.adb)
             measures = bench.inspect(name, flags, report, folder, inventory)
@@ -182,6 +233,15 @@ def benchmark(args, runner, journal, packs, inventory, gpu):
             )
         except ERRORS as exc:
             journal.failed(name, exc)
+        if name == bench.IDLE_ARMS[-1]:
+            journal.start("idle-comparison")
+            try:
+                summary = bench.idle_comparison(journal.report["steps"])
+                write_json(folder / "idle-comparison.json", summary)
+                issues = [] if summary["verified"] else ["One or more idle controls failed or lack charge data"]
+                journal.finish("idle-comparison", summary, issues)
+            except ERRORS as exc:
+                journal.failed("idle-comparison", exc)
 
 
 def execute(args, journal):
@@ -203,6 +263,7 @@ def execute(args, journal):
                 "fixture_index_sha256": sha256(fixtures / "fixtures.json"),
                 "models": inventory["models"],
                 "speech_count": inventory["speech_count"],
+                **({"wave4": inventory["wave4"]} if "wave4" in inventory else {}),
             },
         )
         if args.preflight_only:

@@ -17,7 +17,7 @@ Usage
 
 Options
   --backend cpu|vulkan       --closed-gate-backend cpu|vulkan
-  --modes greedy,beam3,beam8,beam16,pass2,turn_rescore  or  --beam 1|3|8|16
+  --modes greedy,beam3,beam5,beam8,beam16,pass2,turn_rescore  or  --beam 1|3|5|8|16
   --kv-cache fp16|q8_0|q8_decoder|q8_source|q8_cross|q8_cross_blocks|q11_0
   --policy unconstrained|la3|confla3  --max-tokens N  --wake always|gated|shadow
   --ctc-threshold P  --short-hold  --paced  --allow-unseen-days
@@ -26,9 +26,18 @@ Options
   --revision-reuse (alias --reuse-frontend)  --revision-draft
   --mbr  --mbr-temperature T  --turn-beam 8|16
   --incremental-qwen        Cache Qwen prefixes or verify standalone Qwen parity
-  --live-qwen               Joint Beam-3 scoring in Studio (requires --qwen35)
+  --pass2-union-beam 0|8|16  Blend causal and revision searches (default off)
+  --pass2-weight FLOAT       Revision weight in [0,1] (default 0.5)
+  --truecase                 Restore names for Qwen and score both . and ?
+  --user-lexicon PATH        One proper name per UTF-8 line (implies --truecase)
+  --preserve-digits          Keep digits in display and LM text only
+  --cross-turn-context 0|1|2 Prior finalized hypotheses (cued replay resets on day change)
+  --live-qwen               Joint Studio scoring with Qwen (Beam-3 by default)
   --live-qwen-lambda FLOAT  --live-qwen-hysteresis FLOAT  --live-qwen-word-boundary
   --live-qwen-margin FLOAT  Skip clear acoustic decisions (0 disables, default)
+  --delay-terminal-collection    Begin collecting on the first nonempty acoustic winner
+  --live-escalation-beam 0|3|5|8  Start with greedy, widen uncertain arrivals only
+  --live-escalation-margin FLOAT  Escalate above this token surprisal (default 1.5)
   --beam-draft (default) | --no-beam-draft  --fp16-activations
   --threads 1..4  --fast-int8  --steps-per-submission N (0 uses 4, capped at 4)
   --coopmat (alias --enable-coopmat) | --no-coopmat  --pipeline-cache PATH
@@ -57,6 +66,7 @@ pub enum Job {
         separate_arrivals: bool,
         soak_seconds: Option<u32>,
         qwen: Option<PathBuf>,
+        user_lexicon: Option<PathBuf>,
         turn_beam: Option<u32>,
         mbr_temperature: Option<f64>,
     },
@@ -116,6 +126,7 @@ impl Command {
         let mut out = PathBuf::from("-");
         let mut threads = 4;
         let mut turn_beam = None;
+        let mut user_lexicon = None;
         let mut soak_seconds = None;
         let mut mbr_temperature = None;
         let mut flags = HashSet::new();
@@ -142,6 +153,20 @@ impl Command {
                 "--fettuccine" => fettuccine = Some(PathBuf::from(value()?)),
                 "--qwen35" => qwen = Some(PathBuf::from(value()?)),
                 "--incremental-qwen" => options.incremental_qwen = true,
+                "--pass2-union-beam" => options.turn_extras.pass2_union_beam = number(value()?)?,
+                "--pass2-weight" => options.turn_extras.pass2_weight = decimal(value()?)?,
+                "--truecase" => options.turn_extras.truecase_and_question = true,
+                "--preserve-digits" => options.preserve_digits = true,
+                "--cross-turn-context" => {
+                    options.turn_extras.cross_turn_context_turns = number(value()?)?
+                }
+                "--user-lexicon" => {
+                    user_lexicon = Some(PathBuf::from(value()?));
+                    options.turn_extras.truecase_and_question = true;
+                }
+                "--delay-terminal-collection" => live.delay_terminal_collection = true,
+                "--live-escalation-beam" => live.escalation_beam = number(value()?)?,
+                "--live-escalation-margin" => live.escalation_margin = decimal(value()?)?,
                 "--live-qwen" => {}
                 "--live-qwen-lambda" => live.lambda = decimal(value()?)?,
                 "--live-qwen-hysteresis" => live.hysteresis_delta = decimal(value()?)?,
@@ -158,8 +183,8 @@ impl Command {
                 "--beam" => {
                     options.modes = match number(value()?)? {
                         1 => "greedy".into(),
-                        n @ (3 | 8 | 16) => format!("beam{n}"),
-                        _ => return Err(invalid("expected --beam 1, 3, 8 or 16")),
+                        n @ (3 | 5 | 8 | 16) => format!("beam{n}"),
+                        _ => return Err(invalid("expected --beam 1, 3, 5, 8 or 16")),
                     };
                 }
                 "--policy" => {
@@ -233,16 +258,46 @@ impl Command {
         if options.incremental_qwen && qwen.is_none() {
             return Err(invalid("--incremental-qwen requires --qwen35"));
         }
+        let extras = &options.turn_extras;
+        let turn_options = extras.truecase_and_question
+            || extras.cross_turn_context_turns > 0
+            || extras.pass2_union_beam > 0;
+        if turn_options && (qwen.is_none() || sirloin.is_none()) {
+            return Err(invalid(
+                "Turn rescoring options require --sirloin and --qwen35",
+            ));
+        }
+        if options.preserve_digits && (sirloin.is_none() || (studio.is_none() && qwen.is_none())) {
+            return Err(invalid(
+                "--preserve-digits requires Studio or turn rescoring",
+            ));
+        }
+        if !matches!(live.escalation_beam, 0 | 3 | 5 | 8) || live.escalation_margin < 0. {
+            return Err(invalid(
+                "Expected escalation beam 0, 3, 5 or 8 and nonnegative margin",
+            ));
+        }
         if flags.contains("--live-qwen") {
             if studio.is_none() || qwen.is_none() {
                 return Err(invalid("--live-qwen requires --studio-pack and --qwen35"));
             }
             if !flags.contains("--modes") && !flags.contains("--beam") {
-                options.modes = "beam3".into();
+                options.modes = if live.escalation_beam > 0 {
+                    "greedy"
+                } else {
+                    "beam3"
+                }
+                .into();
             }
-            if options.modes != "beam3" {
-                return Err(invalid("--live-qwen requires --modes beam3"));
+            if !(matches!(options.modes.as_str(), "beam3" | "beam5" | "beam8")
+                || (live.escalation_beam > 0 && options.modes == "greedy"))
+            {
+                return Err(invalid(
+                    "--live-qwen requires --modes beam3, beam5, beam8 or adaptive greedy",
+                ));
             }
+            live.truecase_and_question = extras.truecase_and_question;
+            live.cross_turn_context_turns = extras.cross_turn_context_turns;
             if live.lambda < 0. || live.hysteresis_delta < 0. || live.margin_threshold < 0. {
                 return Err(invalid(
                     "Live Qwen weight, hysteresis and margin must be nonnegative",
@@ -250,13 +305,16 @@ impl Command {
             }
             options.live_qwen = Some(live);
         } else if live.word_boundary_only
+            || live.delay_terminal_collection
+            || flags.contains("--live-escalation-beam")
+            || flags.contains("--live-escalation-margin")
             || flags.contains("--live-qwen-margin")
             || flags.contains("--live-qwen-lambda")
             || flags.contains("--live-qwen-hysteresis")
         {
             return Err(invalid("Live Qwen settings require --live-qwen"));
         }
-        if options.incremental_qwen
+        if (options.incremental_qwen || turn_options || options.preserve_digits)
             && sirloin.is_some()
             && studio.is_none()
             && !options.modes.contains("turn_rescore")
@@ -331,6 +389,7 @@ impl Command {
                     separate_arrivals: flags.contains("--separate-arrivals"),
                     soak_seconds,
                     qwen,
+                    user_lexicon,
                     turn_beam,
                     mbr_temperature,
                 },
@@ -388,8 +447,48 @@ mod tests {
     }
 
     #[test]
+    fn opt_in_union_language_and_adaptive_settings_reach_both_scorers() {
+        let jobs = "--sirloin pack --qwen35 lm";
+        let defaults = parse(&format!("{jobs} --corpus val")).options;
+        assert_eq!(
+            (
+                defaults.turn_extras.pass2_union_beam,
+                defaults.turn_extras.pass2_weight
+            ),
+            (0, 0.5)
+        );
+        assert!(!defaults.turn_extras.truecase_and_question && !defaults.preserve_digits);
+        assert_eq!(defaults.turn_extras.cross_turn_context_turns, 0);
+        let command = parse(&format!("{jobs} --corpus val --pass2-union-beam 16 --pass2-weight 0.4 --user-lexicon names.txt --preserve-digits --cross-turn-context 2"));
+        assert_eq!(command.options.modes, "greedy,turn_rescore");
+        assert!(
+            matches!(command.job, Job::Live { user_lexicon: Some(ref path), .. } if path == std::path::Path::new("names.txt"))
+        );
+        let turn = &command.options.turn_extras;
+        assert_eq!((turn.pass2_union_beam, turn.pass2_weight), (16, 0.4));
+        assert!(turn.truecase_and_question && command.options.preserve_digits);
+        assert_eq!(turn.cross_turn_context_turns, 2);
+        for width in [3, 5, 8] {
+            let options = parse(&format!("{jobs} --studio-pack val --modes greedy --live-qwen --delay-terminal-collection --live-escalation-beam {width} --truecase --cross-turn-context 1")).options;
+            let live = options.live_qwen.unwrap();
+            assert!(live.delay_terminal_collection && live.truecase_and_question);
+            assert_eq!((live.escalation_beam, live.escalation_margin), (width, 1.5));
+            assert_eq!(live.cross_turn_context_turns, 1);
+        }
+    }
+
+    #[test]
     fn invalid_margins_and_conflicting_settings_are_rejected_before_opening_packs() {
         for extra in [
+            "--pass2-union-beam 3",
+            "--pass2-weight 1.01",
+            "--pass2-weight NaN",
+            "--cross-turn-context 3",
+            "--delay-terminal-collection",
+            "--live-escalation-beam 8",
+            "--live-qwen --live-escalation-beam 16",
+            "--live-qwen --live-escalation-margin -0.01",
+            "--live-qwen --live-escalation-margin inf",
             "--live-qwen --live-qwen-margin -0.01",
             "--live-qwen --live-qwen-margin NaN",
             "--live-qwen --live-qwen-margin inf",

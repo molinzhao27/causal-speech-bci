@@ -2,11 +2,12 @@
 #![forbid(unsafe_code)]
 
 use super::{QwenTelemetry, TurnRescorer};
-use crate::tokenizer::{join_words, normalized_words, split_words, Words};
+use crate::tokenizer::{candidate_words, join_words, split_words, Truecaser, Words};
 use crate::{
     invalid, require, DecodeOutput, LiveBeamCandidate, LiveRescoreConfig, Qwen35IncrementalSession,
     Result, SearchPolicy, StopReason, TurnCandidate, WhisperTokenizer,
 };
+use std::sync::Arc;
 use std::time::Instant;
 
 #[derive(Debug, Clone)]
@@ -29,6 +30,8 @@ impl LiveRescoreDecision {
 pub struct LiveIncrementalRescorer {
     config: LiveRescoreConfig,
     last_boundaries: Vec<Words>,
+    preserve_digits: bool,
+    truecaser: Option<Arc<Truecaser>>,
 }
 
 fn finished(hyp: &DecodeOutput) -> bool {
@@ -36,20 +39,47 @@ fn finished(hyp: &DecodeOutput) -> bool {
 }
 
 impl LiveIncrementalRescorer {
-    pub fn new(config: LiveRescoreConfig) -> Result<Self> {
+    pub fn validate_config(config: &LiveRescoreConfig) -> Result<()> {
         if !config.lambda.is_finite()
             || config.lambda < 0.
             || !config.hysteresis_delta.is_finite()
             || config.hysteresis_delta < 0.
             || !config.margin_threshold.is_finite()
             || config.margin_threshold < 0.
+            || !matches!(config.escalation_beam, 0 | 3 | 5 | 8)
+            || !config.escalation_margin.is_finite()
+            || config.escalation_margin < 0.
+            || config.cross_turn_context_turns > 2
         {
-            return Err(invalid("Invalid live Qwen weight, hysteresis or margin"));
+            return Err(invalid(
+                "Invalid live Qwen weight, hysteresis, margin, beam or history length",
+            ));
         }
+        Ok(())
+    }
+
+    pub fn new(config: LiveRescoreConfig) -> Result<Self> {
+        Self::validate_config(&config)?;
         Ok(Self {
             config,
             last_boundaries: Vec::new(),
+            preserve_digits: false,
+            truecaser: config
+                .truecase_and_question
+                .then(|| Arc::new(Truecaser::new(&[]))),
         })
+    }
+
+    pub fn config(&self) -> LiveRescoreConfig {
+        self.config
+    }
+
+    pub fn with_language_options(mut self, user_lexicon: &[String], preserve_digits: bool) -> Self {
+        if !user_lexicon.is_empty() {
+            self.truecaser = Some(Arc::new(Truecaser::new(user_lexicon)));
+        }
+        self.preserve_digits = preserve_digits;
+        self
     }
 
     pub fn reset_turn(&mut self) {
@@ -89,7 +119,8 @@ impl LiveIncrementalRescorer {
         }
         // The LM cannot score "no words yet". Never let it overrule that
         // acoustic decision, or claim confidence while it is a live rival.
-        let blank = |path: &TurnCandidate| normalized_words(&path.text).is_empty();
+        let blank =
+            |path: &TurnCandidate| candidate_words(&path.text, self.preserve_digits).is_empty();
         if terminal.first().is_some_and(blank) {
             return Ok(None);
         }
@@ -99,11 +130,11 @@ impl LiveIncrementalRescorer {
                 // Whisper orders terminals by length-penalized score. Keep
                 // its actual winner, comparing raw acoustic sums against
                 // the strongest *different* text before pooling aliases.
-                let top = normalized_words(&first.text);
+                let top = candidate_words(&first.text, self.preserve_digits);
                 let mut competitor = f64::NEG_INFINITY;
                 for path in &terminal {
                     require(path.raw_logprob.is_finite(), "invalid Whisper score")?;
-                    if normalized_words(&path.text) != top {
+                    if candidate_words(&path.text, self.preserve_digits) != top {
                         competitor = competitor.max(path.raw_logprob);
                     }
                 }
@@ -122,7 +153,7 @@ impl LiveIncrementalRescorer {
                 }
             }
         }
-        let paths = TurnRescorer::deduplicate(&terminal)?;
+        let paths = TurnRescorer::deduplicate_with_digits(&terminal, self.preserve_digits)?;
         if paths.is_empty() {
             return Ok(None);
         }
@@ -136,7 +167,7 @@ impl LiveIncrementalRescorer {
                 .find(|hyp| finished(hyp) && hyp.token_ids == paths[i].tokens)
                 .expect("deduplication retains an original terminal path")
         };
-        let old = normalized_words(&tokenizer.text(&policy.display)?);
+        let old = candidate_words(&tokenizer.text(&policy.display)?, self.preserve_digits);
         let old_text = join_words(&old);
         let display_index = paths.iter().position(|p| p.text == old_text);
         let words: Vec<_> = paths.iter().map(|p| split_words(&p.text)).collect();
@@ -174,13 +205,21 @@ impl LiveIncrementalRescorer {
                 texts.push(old_text);
             }
         }
-        let committed_words = normalized_words(&tokenizer.text(committed)?);
+        let mut committed_words =
+            candidate_words(&tokenizer.text(committed)?, self.preserve_digits);
+        if let Some(names) = &self.truecaser {
+            for text in &mut texts {
+                *text = names.apply(text);
+            }
+            committed_words = split_words(&names.apply(&join_words(&committed_words)));
+        }
         timing.live_qwen_calls += 1;
         let start = Instant::now();
-        let run = lm.score_incremental(
+        let run = lm.score_incremental_with_punct(
             &texts,
             self.config.format,
             self.config.include_suffix,
+            self.config.truecase_and_question,
             Some(&committed_words),
         )?;
         let elapsed = start.elapsed().as_secs_f64() * 1000.;
@@ -205,6 +244,9 @@ impl LiveIncrementalRescorer {
                 .transpose()?,
         };
         timing.record(&run, elapsed);
+        timing.question_scoring |= self.config.include_suffix
+            && self.config.truecase_and_question
+            && self.config.format != crate::Qwen35Format::RawLower;
         let winner =
             (1..joint.len()).fold(0, |best, i| if joint[i] > joint[best] { i } else { best });
         let mut best = hypothesis(winner).clone();

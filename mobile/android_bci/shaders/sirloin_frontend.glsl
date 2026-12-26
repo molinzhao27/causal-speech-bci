@@ -71,8 +71,8 @@ void positioned() {
     uint i=linearElement;
     if(!owner || i>=p[0]) return;
     float value=entryGelu(x[i],p[1]!=0);
-    if(p[2]!=0) halo[p[3]+i]=value; // post-GELU, before position and mode
-    y[i]=value+fp16(other[p[4]+i]);
+    if(i<p[2]) halo[p[3]+i]=value; // post-GELU, before position and mode
+    y[p[5]+i]=value+fp16(other[p[4]+i]);
 }
 void blankProb() {
     uint t=groupX,C=p[0],base=t*C;
