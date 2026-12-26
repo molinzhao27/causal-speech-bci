@@ -2,6 +2,7 @@
 # Stage only validated inputs. The host compares native JSON and probes with PyTorch.
 set -euo pipefail
 usage() {
+  echo "       $0 --bringup --val-only --connect HOST:PORT --out DIR ... (see --bringup --help)" >&2
   echo "Usage: $0 --val-only [--replay BINARY] --fixtures DIR --out REPORT_DIR [--serial SERIAL | --usb | --connect HOST:PORT] [--backend vulkan|cpu] [--only sirloin ...] [--case NAME]" >&2
   echo "       Direct --sirloin / --fettuccine / --qwen35 and --corpus options also pass through to verify_android_parity.py." >&2
   exit 2
@@ -9,6 +10,13 @@ usage() {
 script_dir=$(cd "$(dirname "$0")" && pwd -P)
 adb_bin=${ADB:-adb}
 python_bin=${PYTHON:-python3}
+# Keep the single-backend capture interface. A bring-up run builds both
+# binaries, verifies the APK and drives the full unplugged device matrix.
+for option in "$@"; do
+  if [[ $option == --bringup ]]; then
+    exec "$python_bin" "$script_dir/tablet_bringup.py" "$@"
+  fi
+done
 backend=vulkan
 serial=""
 wireless=""
@@ -24,6 +32,11 @@ value_required() {
 while (($#)); do
   case "$1" in
     --val-only) val_only=1 ;;
+    --fp16-activations|--coopmat|--force-virtual-subgroup16) args+=("$1") ;;
+    --threads)
+      value_required "$@"
+      args+=("$1" "$2")
+      shift ;;
     --usb) usb=1 ;;
     --serial|--connect|--wireless|--backend|--replay|--binary|--out)
       value_required "$@"

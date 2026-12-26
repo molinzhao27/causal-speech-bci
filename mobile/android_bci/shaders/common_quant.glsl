@@ -2,6 +2,9 @@
 #define BCI_COMMON_QUANT
 #include "common_math.glsl"
 layout(binding=0,std430) readonly buffer PackedWeights { uint w[]; };
+#if defined(BCI_FP16_INPUT) || defined(BCI_FP16_OUTPUT)
+layout(constant_id=5) const bool NATIVE_HALF_MUL=false;
+#endif
 
 // Each shard has its own complete codes, parameter plane and optional
 // Whisper bias plane. The 6-bit groups are little-endian bit streams. Load
@@ -35,6 +38,14 @@ float weightBias(uint row,uint cols,uint rows) {
 }
 vec4 signedBytes(uint v,float scale) {
     ivec4 code=bitfieldExtract(ivec4(uvec4(v)>>uvec4(0,8,16,24)),0,8);
+#if defined(BCI_FP16_INPUT) || defined(BCI_FP16_OUTPUT)
+    // Both operands are exactly representable as half. Preserve the
+    // quantizer's single RTE rounding and widen before the FP32 dot.
+    if(OP==5u || NATIVE_HALF_MUL) {
+        precise f16vec4 value=f16vec4(code)*float16_t(scale);
+        return vec4(value);
+    }
+#endif
     return fp16(vec4(code)*scale);
 }
 vec4 weight4Full(uint row,uint k,uint cols,uint rows,bool qwen) {

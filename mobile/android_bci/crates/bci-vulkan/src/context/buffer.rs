@@ -11,6 +11,25 @@ pub(crate) enum Memory {
     Weights,
 }
 
+fn memory_preference(
+    flags: vk::MemoryPropertyFlags,
+    usage: Memory,
+    unified: bool,
+) -> (bool, bool, bool, bool) {
+    use vk::MemoryPropertyFlags as F;
+    let local = flags.contains(F::DEVICE_LOCAL);
+    let host = flags.contains(F::HOST_VISIBLE);
+    let cached = flags.contains(F::HOST_CACHED);
+    let coherent = flags.contains(F::HOST_COHERENT);
+    if usage == Memory::Host {
+        (cached, coherent, local, false)
+    } else {
+        // Mali can expose only host-visible local types. Keep GPU scratch
+        // off the CPU-cached heap even when the cached type is coherent.
+        (local, host == unified, !cached, coherent)
+    }
+}
+
 // Only primitives with no padding or invalid bit patterns cross the mapping.
 mod plain {
     pub trait Sealed {}
@@ -193,18 +212,7 @@ impl Device {
                     && !f.intersects(F::LAZILY_ALLOCATED | F::PROTECTED)
                     && (where_ != Memory::Host || f.contains(F::HOST_VISIBLE))
             })
-            .max_by_key(|(_, t)| {
-                let f = t.property_flags;
-                let local = f.contains(F::DEVICE_LOCAL);
-                let host = f.contains(F::HOST_VISIBLE);
-                let cached = f.contains(F::HOST_CACHED);
-                let coherent = f.contains(F::HOST_COHERENT);
-                if where_ == Memory::Host {
-                    (cached, coherent, local)
-                } else {
-                    (local, host == unified, coherent)
-                }
-            })
+            .max_by_key(|(_, t)| memory_preference(t.property_flags, where_, unified))
             .ok_or_else(|| backend("No compatible Vulkan memory type"))?;
         let alloc = vk::MemoryAllocateInfo::default()
             .allocation_size(req.size)
@@ -270,5 +278,26 @@ impl Device {
         let dst = self.allocate(std::mem::size_of_val(data) as u64, Memory::Host)?;
         dst.write(data, 0)?;
         Ok(dst)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_memory_prefers_uncached_gpu_buffers_and_cached_host_reads() {
+        use vk::MemoryPropertyFlags as F;
+        let local = F::DEVICE_LOCAL;
+        let visible = local | F::HOST_VISIBLE;
+        let cached = visible | F::HOST_CACHED | F::HOST_COHERENT;
+        for (usage, unified) in [(Memory::Device, false), (Memory::Weights, true)] {
+            let rank = |flags| memory_preference(flags, usage, unified);
+            assert!(rank(visible) > rank(cached));
+            assert!(rank(visible | F::HOST_COHERENT) > rank(visible));
+            assert_eq!(rank(visible) > rank(local), unified);
+        }
+        let host = |flags| memory_preference(flags, Memory::Host, false);
+        assert!(host(cached) > host(visible));
     }
 }

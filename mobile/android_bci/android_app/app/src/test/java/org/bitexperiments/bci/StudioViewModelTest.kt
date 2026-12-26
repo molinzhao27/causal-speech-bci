@@ -125,6 +125,7 @@ class StudioViewModelTest {
         assertFalse(defaults.live || defaults.incremental || defaults.wordBoundaryOnly)
         assertEquals(.60, defaults.lambda, 0.0)
         assertEquals(.15, defaults.hysteresis, 0.0)
+        assertEquals(0.0, defaults.marginThreshold, 0.0)
         assertEquals(defaults, idle().qwen)
         vm.setQwen(QwenSettings(incremental = true, live = true))
         assertEquals(defaults, idle().qwen)
@@ -155,6 +156,25 @@ class StudioViewModelTest {
         assertEquals(1, engine.calls.count { it == "lm-on" })
         assertEquals(1, engine.calls.count { it == "incremental-on" })
         assertTrue(idle().lmEnabled)
+    }
+
+    @Test fun marginOnlyChangesActiveLiveScoringAndDoesNotReloadModels() {
+        beam3WithLm()
+        vm.setLiveQwenMargin(1.5)
+        assertEquals(0.0, idle().qwen.marginThreshold, 0.0)
+        val live = QwenSettings(live = true, wordBoundaryOnly = true)
+        vm.setQwen(live)
+        assertEquals(live, idle().qwen)
+        vm.setLiveQwenMargin(1.5)
+        assertEquals(live.copy(marginThreshold = 1.5), idle().qwen)
+        assertEquals(1.5, engine.activeMargin, 0.0)
+        vm.setLiveQwenMargin(Double.NaN)
+        assertEquals(1.5, idle().qwen.marginThreshold, 0.0)
+        vm.setLiveQwenMargin(0.0)
+        assertEquals(live, idle().qwen)
+        assertEquals(0.0, engine.activeMargin, 0.0)
+        assertEquals(1, engine.opened.size)
+        assertEquals(1, engine.calls.count { it == "lm-on" })
     }
 
     @Test fun greedyAndBeam8DisarmLiveButKeepTheEndpointPrefixCache() {
@@ -283,6 +303,8 @@ class StudioViewModelTest {
 
     @Test fun telemetryIsOptionalAndKeepsLiveAndTurnEndScoresSeparate() {
         assertNull(Prediction.parse(JSONObject()).liveQwen)
+        val skipped = Prediction.parse(JSONObject().put("live_qwen_skipped_margin", 1))
+        assertEquals(QwenTelemetry(0, 0, false, false, null, 0, 1), skipped.liveQwen)
         val json = JSONObject("""{
             "cache_hit_tokens": 14, "advanced_tokens": 2, "rolled_back": true,
             "memo_hit": false, "live_qwen_ms": 8.75, "endpoint": "eos",
@@ -298,6 +320,7 @@ class StudioViewModelTest {
         for (bad in listOf(-.1, Double.NaN, Double.POSITIVE_INFINITY)) {
             assertThrows(IllegalArgumentException::class.java) { QwenSettings(lambda = bad) }
             assertThrows(IllegalArgumentException::class.java) { QwenSettings(hysteresis = bad) }
+            assertThrows(IllegalArgumentException::class.java) { QwenSettings(marginThreshold = bad) }
         }
     }
 
@@ -427,6 +450,63 @@ class StudioViewModelTest {
         assertEquals(Backend.CPU, result.settings.closedGate)
         assertEquals("hello", result.take.transcript.draft)
         assertEquals(2, result.take.recoveries)
+    }
+
+    @Test fun cpuFallbackKeepsOriginalReleaseWhenANearTieChangesTheReplayedWord() {
+        engine.onStep = { n ->
+            when (n) {
+                1 -> Prediction("hello", endpoint = "quiet")
+                2, 3 -> throw NativeFailure("studioStepJson: VK_ERROR_DEVICE_LOST")
+                4, 6 -> Prediction("hallo", endpoint = "quiet")
+                5, 7 -> Prediction("draft", awake = true)
+                else -> Prediction("there", endpoint = "eos")
+            }
+        }
+        step()
+        val result = step()
+        assertEquals(Backend.CPU, result.settings.backend)
+        assertEquals(2, result.take.recoveries)
+        assertEquals("hello", result.take.transcript.messages.single().original)
+        assertEquals("draft", result.take.transcript.draft)
+        val closed = CountDownLatch(1)
+        engine.onClose = closed::countDown
+        vm.setVisible(false)
+        assertTrue(closed.await(2, TimeUnit.SECONDS))
+        vm.setVisible(true)
+        val resumed = step().take.transcript
+        assertEquals(listOf("hello", "there"), resumed.messages.map { it.text })
+        assertEquals(WordError(0, 2), resumed.releasedWer)
+    }
+
+    @Test fun sameBackendStillRejectsChangedReleaseText() {
+        engine.onStep = { n ->
+            when (n) {
+                1 -> Prediction("hello", endpoint = "quiet")
+                2 -> throw NativeFailure("DEVICE_LOST")
+                else -> Prediction("hallo", endpoint = "quiet")
+            }
+        }
+        step()
+        vm.play(step = true)
+        val result = idle()
+        assertTrue(result.error.orEmpty().contains("changed a released turn"))
+        assertEquals("hello", result.take.transcript.messages.single().text)
+    }
+
+    @Test fun cpuFallbackStillRejectsChangedEndpoint() {
+        engine.onStep = { n ->
+            when (n) {
+                1 -> Prediction("hello", endpoint = "quiet")
+                2, 3 -> throw NativeFailure("DEVICE_LOST")
+                else -> Prediction("hallo", endpoint = "eos")
+            }
+        }
+        step()
+        vm.play(step = true)
+        val result = idle()
+        assertEquals(Backend.CPU, result.settings.backend)
+        assertTrue(result.error.orEmpty().contains("changed a released turn"))
+        assertEquals("quiet", result.take.transcript.messages.single().endpoint)
     }
 
     @Test fun mixedDayExtensionSendsTheOriginalRecordingIncludingDuringRestore() {

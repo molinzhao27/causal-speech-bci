@@ -15,7 +15,6 @@ fn capabilities_json(caps: &BackendCapabilities) -> Value {
     let mut fields = json!(caps);
     if let Some(object) = fields.as_object_mut() {
         object.remove("kind");
-        object.remove("has_rounding_rte");
     }
     fields
 }
@@ -172,6 +171,7 @@ pub fn run(cfg: &RuntimeConfig) -> Result<Value> {
     }
     Ok(json!({
         "split": "val", "backend": replay::backend_name(cfg.backend), "capabilities": capabilities,
+        "thermal_headroom": bci_core::telemetry::thermal_headroom(),
         "self_test": true, "passed": true, "count": checks.len(), "checks": checks,
         "measurements": {"cpu_dot_products": dots, "studio_ctc_score": score}
     }))

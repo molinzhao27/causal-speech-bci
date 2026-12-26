@@ -28,6 +28,8 @@ internal class StreamingSession(
         private set
     private var stream: FrameReader? = null
     private var checkpoint = Take()
+    private var changingBackend = false
+    private val replayText = mutableMapOf<Int, String>()
     private var timings = Timings()
     var take = Take()
         private set
@@ -126,6 +128,8 @@ internal class StreamingSession(
         var position = 0
         var day = startDay
         var awake = false
+        // A stopped fallback may need to rebuild the prefix from bin zero.
+        if (changingBackend) replayText.clear()
         raster.clear()
         while (position < take.position) {
             if (stopped()) {
@@ -142,13 +146,20 @@ internal class StreamingSession(
             val expected = releases[position]
             val released = step.endpoint != null && step.text.isNotBlank()
             check(if (expected != null) {
-                released && expected.endpoint == step.endpoint && expected.original == step.text
+                released && expected.endpoint == step.endpoint &&
+                    (changingBackend || (replayText[position] ?: expected.original) == step.text)
             } else !released) {
                 "Recovery changed a released turn at bin $position. Edit the take to restart."
+            }
+            // A CPU near-tie can resolve differently. Preserve the displayed
+            // release and check the CPU result on later same-backend restores.
+            if (changingBackend && expected != null && expected.original != step.text) {
+                replayText[position] = step.text
             }
             awake = step.awake && step.endpoint == null
             raster.commit(reader.count)
         }
+        changingBackend = false
     }
 
     fun advance(speed: Float = 1f) {
@@ -189,8 +200,9 @@ internal class StreamingSession(
         }
     }
 
-    fun rewind() {
+    fun rewind(backendChanged: Boolean) {
         val recoveries = take.recoveries + 1
+        if (backendChanged) changingBackend = true
         releaseModel()
         take = checkpoint.copy(recoveries = recoveries)
         raster.clear()
@@ -216,6 +228,8 @@ internal class StreamingSession(
         stream = null
         timings = Timings()
         checkpoint = Take()
+        changingBackend = false
+        replayText.clear()
         take = Take()
         raster.clear()
     }

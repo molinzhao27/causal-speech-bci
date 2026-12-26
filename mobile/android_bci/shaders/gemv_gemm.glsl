@@ -1,12 +1,26 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#if defined(BCI_FP16_INPUT) || defined(BCI_FP16_OUTPUT)
+#extension GL_EXT_shader_16bit_storage : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#endif
 #include "common_quant.glsl"
+#ifdef BCI_FP16_INPUT
+layout(binding=1,std430) readonly buffer Input { float16_t x[]; };
+layout(binding=6,std430) readonly buffer InputVectors { f16vec4 vectors[]; };
+#else
 layout(binding=1,std430) readonly buffer Input { float x[]; };
-layout(binding=2,std430) buffer Output { float y[]; };
+layout(binding=6,std430) readonly buffer InputVectors { vec4 vectors[]; };
+#endif
+#ifdef BCI_FP16_OUTPUT
+#define OUTPUT_TYPE float16_t
+#else
+#define OUTPUT_TYPE float
+#endif
+layout(binding=2,std430) buffer Output { OUTPUT_TYPE y[]; };
 layout(binding=3,std430) readonly buffer Tokens { uint tokens[]; };
 layout(binding=4,std430) readonly buffer Positions { float pos[]; };
 layout(binding=5,std430) readonly buffer Control { uint control[]; };
-layout(binding=6,std430) readonly buffer InputVectors { vec4 vectors[]; };
 
 float activation(uint j) { return x[j]; }
 #include "common_project.glsl"
@@ -20,7 +34,7 @@ void finish(uint t,uint r,float acc,float bias) {
     if(FUSION==1u) v+=y[at];
     if(FUSION==2u) v=gelu(v);
     if(FUSION==3u) v=fp16(v);
-    y[at]=v;
+    y[at]=OUTPUT_TYPE(v);
 }
 void embed() {
     uint j=element, t=groupY;
@@ -28,7 +42,7 @@ void embed() {
     uint id=(p[10]!=0 ? control[8+t] : tokens[p[3]+t])-p[8];
     if (id>=p[1]) return;
     uint loc=p[10]!=0 ? control[26]+control[2]-1u : p[9]+t;
-    y[p[4]+t*p[0]+j]=unpackWeight(id,j,p[0],p[1],false)+pos[loc*p[0]+j];
+    y[p[4]+t*p[0]+j]=OUTPUT_TYPE(unpackWeight(id,j,p[0],p[1],false)+pos[loc*p[0]+j]);
 }
 vec4 load4(uint s,uint k,uint cols) {
     if (k+4u<=cols) {
@@ -199,6 +213,22 @@ void smallGemm() {
     }
 }
 void main() {
+#if defined(BCI_FP16_INPUT) || defined(BCI_FP16_OUTPUT)
+    // Two startup dispatches exercise actual typed SSBO stores and vector
+    // loads. Test the same native half W8 dequantization used by the FFN.
+    if(OP==5u) {
+        uint i=4*element;
+        if(!owner || i>=p[0]) return;
+        vec4 a=vec4(vectors[element]);
+        for(uint j=0;j<4;++j) {
+            y[i+j]=OUTPUT_TYPE(a[j]);
+#ifdef BCI_FP16_INPUT
+            y[p[0]+i+j]=signedBytes(p[1],a[j])[j];
+#endif
+        }
+        return;
+    }
+#endif
     if (OP==0u) gemv();
     else if (OP==1u) gemm();
     else if (OP==2u) embed();
@@ -206,6 +236,6 @@ void main() {
     else if (owner && element<p[7]) {
         uint first=groupY*4,count=min(4u,p[2]-first);
         vec4 z=projectTokens(p[6]+element,p[0],p[1],p[3]+first*p[0],count);
-        for(uint j=0;j<count;++j) y[p[4]+(first+j)*p[5]+element]=z[j];
+        for(uint j=0;j<count;++j) y[p[4]+(first+j)*p[5]+element]=OUTPUT_TYPE(z[j]);
     }
 }

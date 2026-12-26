@@ -84,14 +84,23 @@ pub(crate) struct View<'a> {
     pub step: Option<&'a Beam>,
 }
 impl Source {
-    pub fn view(&self) -> View<'_> {
-        View {
-            kind: Kind::Cross,
-            start: 0,
-            visible: self.visible,
-            reserved: self.reserved,
-            step: None,
-        }
+    /// A recorded arrival may extend the readable range before its fence
+    /// has committed the host counters. A partial arrival still reserves 16.
+    pub fn view(&self, pending: u32) -> (&KvCache, View<'_>) {
+        (
+            &self.kv,
+            View {
+                kind: Kind::Cross,
+                start: 0,
+                visible: self.visible + pending,
+                reserved: if pending == 0 {
+                    self.reserved
+                } else {
+                    self.visible + 16
+                },
+                step: None,
+            },
+        )
     }
 }
 impl<'a> View<'a> {

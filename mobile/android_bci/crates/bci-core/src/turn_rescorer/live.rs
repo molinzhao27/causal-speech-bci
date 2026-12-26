@@ -41,8 +41,10 @@ impl LiveIncrementalRescorer {
             || config.lambda < 0.
             || !config.hysteresis_delta.is_finite()
             || config.hysteresis_delta < 0.
+            || !config.margin_threshold.is_finite()
+            || config.margin_threshold < 0.
         {
-            return Err(invalid("Invalid live Qwen weight or hysteresis"));
+            return Err(invalid("Invalid live Qwen weight, hysteresis or margin"));
         }
         Ok(Self {
             config,
@@ -84,6 +86,41 @@ impl LiveIncrementalRescorer {
                 raw_logprob: candidate.acoustic_tail_sum,
                 text: tokenizer.text(&hyp.token_ids)?,
             });
+        }
+        // The LM cannot score "no words yet". Never let it overrule that
+        // acoustic decision, or claim confidence while it is a live rival.
+        let blank = |path: &TurnCandidate| normalized_words(&path.text).is_empty();
+        if terminal.first().is_some_and(blank) {
+            return Ok(None);
+        }
+        let contested = terminal.iter().any(blank);
+        if self.config.margin_threshold > 0. {
+            if let Some(first) = terminal.first() {
+                // Whisper orders terminals by length-penalized score. Keep
+                // its actual winner, comparing raw acoustic sums against
+                // the strongest *different* text before pooling aliases.
+                let top = normalized_words(&first.text);
+                let mut competitor = f64::NEG_INFINITY;
+                for path in &terminal {
+                    require(path.raw_logprob.is_finite(), "invalid Whisper score")?;
+                    if normalized_words(&path.text) != top {
+                        competitor = competitor.max(path.raw_logprob);
+                    }
+                }
+                if first.raw_logprob - competitor >= self.config.margin_threshold {
+                    let best = candidates
+                        .iter()
+                        .find(|c| finished(&c.hypothesis))
+                        .expect("a terminal was collected");
+                    // A subsequent close contest must not reuse this
+                    // unscored decision as a cached joint winner.
+                    self.last_boundaries.clear();
+                    timing.live_qwen_skipped_margin += 1;
+                    // Nothing compared this text with the display. Leave that
+                    // to the ordinary acoustic check in SearchPolicy.
+                    return Ok(Some(LiveRescoreDecision::acoustic(&best.hypothesis)));
+                }
+            }
         }
         let paths = TurnRescorer::deduplicate(&terminal)?;
         if paths.is_empty() {
@@ -138,6 +175,7 @@ impl LiveIncrementalRescorer {
             }
         }
         let committed_words = normalized_words(&tokenizer.text(committed)?);
+        timing.live_qwen_calls += 1;
         let start = Instant::now();
         let run = lm.score_incremental(
             &texts,
@@ -182,6 +220,13 @@ impl LiveIncrementalRescorer {
             }
         }
 
+        if contested {
+            return Ok(Some(LiveRescoreDecision {
+                hypothesis: best,
+                accepted_rewrite: true,
+                bypass_acoustic_hysteresis: true,
+            }));
+        }
         let peak = joint[winner];
         let mut total = 0.;
         for weight in &mut joint {

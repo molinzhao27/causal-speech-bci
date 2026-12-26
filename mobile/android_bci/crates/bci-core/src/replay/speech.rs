@@ -40,7 +40,13 @@ impl<'a> LiveMode<'a> {
         budget: u32,
         last: bool,
     ) -> Result<()> {
-        let mut hyp = engine.decode(&self.policy.committed, self.mode.width, budget, last)?;
+        let mut hyp = engine.decode_with_draft(
+            &self.policy.committed,
+            self.mode.width,
+            budget,
+            last,
+            self.policy.uncommitted(),
+        )?;
         self.encode += chunk.encode_ms + hyp.encode_ms;
         self.decode += hyp.decode_ms;
         self.gpu += chunk.gpu_ms + hyp.gpu_ms;

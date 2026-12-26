@@ -141,3 +141,62 @@ fn vectorized_w8_gemv_and_both_gemm_tiles_preserve_row_and_output_offsets() -> R
     assert_eq!(validation_counts().0, 0);
     Ok(())
 }
+
+#[test]
+fn residual_add_layer_norm_preserves_quartet_order_and_output_slice() -> Result<()> {
+    let mut ctx = VkContext::new(&RuntimeConfig::default(), "sirloin")?;
+    const N: usize = 7;
+    const FIRST: usize = 2;
+    for width in [4usize, 64, 128, 132, 384, 768, 1024, 1280, 2048] {
+        let len = N * width;
+        let kept = (N - FIRST) * width;
+        let input = (0..len)
+            .map(|i| ((i * 337 % 733) as f32 - 369.) / 73.)
+            .collect::<Vec<_>>();
+        let delta = (0..len)
+            .map(|i| ((i * 157 % 271) as f32 - 105.) / 199.)
+            .collect::<Vec<_>>();
+        let mut sum = input.clone();
+        for i in FIRST * width..len {
+            sum[i] += delta[i];
+        }
+        let ln = (0..2 * width)
+            .map(|i| half(((i * 23 % 71) as f32 - 19.) / 23.))
+            .collect::<Vec<_>>();
+        let params = ctx.gpu.upload(&ln)?;
+        let residual = ctx.gpu.upload(&input)?;
+        let update = ctx.gpu.upload(&delta)?;
+        let expected = ctx.gpu.upload(&sum)?;
+        let original = ctx.gpu.host(kept as u64)?;
+        let fused = ctx.gpu.host(kept as u64)?;
+        let mut b = ctx.record()?;
+        b.dispatch(
+            k("sirloin_frontend", 3),
+            bind![&expected, &params, None, &original],
+            &[width as u32, 0, (FIRST * width) as u32],
+            [(N - FIRST) as u32, 1, 1],
+        )?;
+        b.dispatch(
+            k("sirloin_frontend", 6),
+            bind![&update, &params, None, &fused, &residual],
+            &[width as u32, 0, (FIRST * width) as u32],
+            [(N - FIRST) as u32, 1, 1],
+        )?;
+        b.submit()?;
+        assert_eq!(
+            expected.read::<u32>(len, 0)?,
+            residual.read::<u32>(len, 0)?,
+            "FP32 residual, D={width}"
+        );
+        for (i, (a, b)) in original
+            .read::<u32>(kept, 0)?
+            .iter()
+            .zip(fused.read::<u32>(kept, 0)?)
+            .enumerate()
+        {
+            assert_eq!(*a, b, "norm D={width}, element {i}");
+        }
+    }
+    assert_eq!(validation_counts().0, 0);
+    Ok(())
+}

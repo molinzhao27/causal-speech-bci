@@ -112,13 +112,18 @@ fn full_vocabulary_active_pages_and_global_normalization() -> Result<()> {
         // has to account for every token, including unreferenced pages.
         assert_eq!(embed(&mut b, table, &ids, &output, &nodes)?, 4);
         for (first, rows) in [(0, 3), (3, 2)] {
+            let before = b.barriers;
             Product::Vocabulary(&head, first).run(&mut b, table, &x, &work, rows)?;
+            // All 485 shards share a single dependency on the inputs.
+            assert_eq!(b.barriers - before, 1);
             b.dispatch(
                 k("qwen35_projection", 4),
                 bind![None, &work, None, &head.starts, None, &head.targets],
                 &[tiles, first],
                 [rows, 1, 1],
             )?;
+            // The normalizer reads every shard's output.
+            assert_eq!(b.barriers - before, 2);
         }
         b.submit()?;
         let actual = output.read::<f32>(n * D, 0)?;
@@ -165,8 +170,15 @@ fn fixed_split_k_residual_and_gathered_rms_at_both_model_widths() -> Result<()> 
     let input = (0..N * K)
         .map(|i| f16::from_f32(((i * 73 % 167) as f32 - 83.) / 91.))
         .collect::<Vec<_>>();
-    for cfg in test_modes() {
-        let mut ctx = VkContext::new(&cfg, "qwen35")?;
+    let contexts = test_modes()
+        .into_iter()
+        .map(|cfg| VkContext::new(&cfg, "qwen35"));
+    // Also drive the production tile routing across the 128-row split on
+    // hosts where the hardware KHR instruction is unavailable.
+    #[cfg(not(target_os = "android"))]
+    let contexts = contexts.chain(VkContext::with_scalar_matrix_reference()?.map(Ok));
+    for ctx in contexts {
+        let mut ctx = ctx?;
         for (width, splits) in [(1024usize, 8usize), (2048, 1)] {
             let weight = (0..width * K)
                 .map(|i| f16::from_f32(((i * 137 % 227) as f32 - 113.) / 6550.))
@@ -223,6 +235,10 @@ fn fixed_split_k_residual_and_gathered_rms_at_both_model_widths() -> Result<()> 
                 Some(&head),
             )?;
             batch.submit()?;
+            #[cfg(not(target_os = "android"))]
+            if ctx.features().coopmat_enabled {
+                ctx.assert_cooperative_product_used();
+            }
             let out = a.x.read::<f32>(N * width, 0)?;
             let packed = a.norm.read::<u16>(width * selected.len(), 0)?;
             // No write at a row the gather didn't request.

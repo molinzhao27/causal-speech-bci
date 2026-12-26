@@ -84,19 +84,28 @@ interface PackFiles {
     val id: String
     val label: String
     val directory: File? get() = null
+    val removable: Boolean get() = false
     val names: Set<String>
     fun length(name: String): Long
     fun open(name: String): InputStream
-    fun detach(name: String): Int = error("Descriptors require a document tree")
+    fun detach(name: String): Int = error("No descriptor provider")
     fun closeDetached(fd: Int) = Unit
 }
 
-class LocalFiles(override val directory: File) : PackFiles {
+interface LocalDescriptors {
+    fun detach(file: File): Int
+    fun close(fd: Int)
+}
+
+class LocalFiles(override val directory: File, private val descriptors: LocalDescriptors? = null) : PackFiles {
+    override val removable = descriptors != null
     override val id = directory.canonicalPath
     override val label = directory.name
     override val names = directory.list()?.toSet().orEmpty()
     override fun length(name: String) = directory.member(name).let { if (it.isFile) it.length() else 0L }
     override fun open(name: String) = directory.member(name).inputStream()
+    override fun detach(name: String) = checkNotNull(descriptors).detach(directory.member(name))
+    override fun closeDetached(fd: Int) = checkNotNull(descriptors).close(fd)
 }
 
 class NativeSource private constructor(
@@ -125,7 +134,9 @@ class NativeSource private constructor(
     companion object {
         fun open(pack: ModelPack): NativeSource {
             val files = pack.files
-            files.directory?.let { return NativeSource(files, it.absolutePath, null, null) }
+            // Keep local directories available for recording discovery, but
+            // never give native code a mappable path on a removable volume.
+            if (!files.removable) files.directory?.let { return NativeSource(files, it.absolutePath, null, null) }
             val names = pack.members.toTypedArray()
             val fds = IntArray(names.size) { -1 }
             val source = NativeSource(files, null, names, fds)
@@ -207,6 +218,7 @@ data class Catalog(
 
 open class PackManager(
     private val roots: List<File>,
+    private val descriptorsForRoot: (File) -> LocalDescriptors? = { null },
     private val linked: () -> List<PackFiles> = { emptyList() },
 ) {
     fun inspect(files: PackFiles, kind: PackKind): ModelPack {
@@ -311,16 +323,16 @@ open class PackManager(
             }
         }
         val visited = hashSetOf<String>()
-        fun visit(dir: File, depth: Int) {
+        fun visit(dir: File, depth: Int, descriptors: LocalDescriptors?) {
             if (!dir.isDirectory || !visited.add(dir.canonicalPath)) return
-            runCatching { scan(LocalFiles(dir)) }.onFailure { issues += dir.name + " · " + it.message }
+            runCatching { scan(LocalFiles(dir, descriptors)) }.onFailure { issues += dir.name + " · " + it.message }
             if (depth == 0) return
             for (child in dir.listFiles().orEmpty().sortedBy { it.name }) {
                 if (!child.name.startsWith('.') && child.isDirectory &&
-                    child.canonicalFile.parentFile == dir.canonicalFile) visit(child, depth - 1)
+                    child.canonicalFile.parentFile == dir.canonicalFile) visit(child, depth - 1, descriptors)
             }
         }
-        for (dir in roots) visit(dir, 3)
+        for (dir in roots) visit(dir, 3, descriptorsForRoot(dir))
         val folders = runCatching { linked() }.onFailure { issues += "Linked folders · " + it.message }
             .getOrDefault(emptyList())
         for (folder in folders) {

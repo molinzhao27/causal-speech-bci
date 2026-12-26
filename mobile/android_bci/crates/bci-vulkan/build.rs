@@ -47,9 +47,15 @@ fn main() {
         })
         .unwrap_or_else(|| PathBuf::from("/opt/homebrew/bin/glslc"));
     println!("cargo:rerun-if-changed={}", compiler.display());
+    println!("cargo:rustc-env=BCI_TEST_GLSLC={}", compiler.display());
     let glslc = || {
         let mut cmd = Command::new(&compiler);
-        cmd.args(["--target-env=vulkan1.3", "--target-spv=spv1.5"]);
+        cmd.args([
+            "--target-env=vulkan1.3",
+            "--target-spv=spv1.5",
+            "-std=460",
+            "-Werror",
+        ]);
         cmd
     };
     let probe = out.join("probe_coop.comp");
@@ -75,7 +81,8 @@ fn main() {
         .collect::<Vec<_>>();
     sources.sort();
     let mut generated = String::from("static SHADERS: &[(&str, [&[u8]; 8])] = &[\n");
-    for source in sources {
+    let mut entries = Vec::new();
+    for source in &sources {
         if source.extension().and_then(|s| s.to_str()) != Some("glsl") {
             continue;
         }
@@ -84,10 +91,20 @@ fn main() {
         if name.starts_with("common_") || (name == "coopmat" && !check.status.success()) {
             continue;
         }
+        entries.push((name, source, None));
+        // StorageBuffer16BitAccess is a module capability, even when the
+        // corresponding specialization is dead. Keep it out of the default.
+        if name == "gemv_gemm" {
+            entries.push(("gemv_gemm_half_in", source, Some("-DBCI_FP16_INPUT=1")));
+            entries.push(("gemv_gemm_half_out", source, Some("-DBCI_FP16_OUTPUT=1")));
+        }
+    }
+    for (name, source, activation) in entries {
         generated.push_str(&format!("({name:?}, [\n"));
         for (index, variant) in VARIANTS.iter().enumerate() {
             let mut cmd = glslc();
-            cmd.args(["-fshader-stage=compute", "-std=460", "-Werror"]);
+            cmd.arg("-fshader-stage=compute");
+            cmd.args(activation);
             for (bit, flag) in [
                 "-DFORCE_VIRTUAL_SUBGROUP_16=1",
                 "-DPORTABLE_SHARED=1",
@@ -104,7 +121,7 @@ fn main() {
             let status = cmd
                 .arg("-I")
                 .arg(&shaders)
-                .arg(&source)
+                .arg(source)
                 .arg("-o")
                 .arg(out.join(&file))
                 .status()

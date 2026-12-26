@@ -309,7 +309,7 @@ impl Weights {
             data: &self.data[spec.offset as usize..(spec.offset + spec.bytes) as usize],
             qwen: self.qwen,
             classifier: false,
-            vector_reduction: false,
+            reduction: Reduction::Auto,
             fast_int8: self.fast_int8 && (name == "vocab" || name.starts_with("dec.")),
         }
     }
@@ -324,7 +324,9 @@ impl Weights {
     }
     pub fn unet(&self, name: &str, x: &Tensor, quantum_rows: usize) -> Tensor {
         let mut m = self.matrix(name);
-        m.vector_reduction = quantum_rows < 8;
+        if quantum_rows < 8 {
+            m.reduction = Reduction::SmallQuantum;
+        }
         m.apply(x)
     }
     pub fn norm(&self, name: &str, x: &Tensor, activate: bool) -> Tensor {
@@ -352,6 +354,15 @@ impl Weights {
     }
 }
 
+// Preserve the ordinary arithmetic for both low-resolution U-Net quanta
+// and speculative decoder tokens. Only the latter emulate individual GEMVs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reduction {
+    Auto,
+    SmallQuantum,
+    SingleSteps,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Matrix<'a> {
     pub spec: &'a TensorEntry,
@@ -359,7 +370,7 @@ pub(crate) struct Matrix<'a> {
     qwen: bool,
     pub classifier: bool,
     pub fast_int8: bool,
-    vector_reduction: bool,
+    reduction: Reduction,
 }
 
 thread_local! {
@@ -410,6 +421,15 @@ fn dequant(src: &[u8], dst: &mut [f32], bits: u32, scale: f32, lo: f32) {
 }
 
 impl Matrix<'_> {
+    /// A group of independently predicted tokens has to keep the same
+    /// reduction tree as individual GEMVs, even across the GEMM threshold.
+    pub fn for_steps(mut self, steps: bool) -> Self {
+        if steps {
+            self.reduction = Reduction::SingleSteps;
+        }
+        self
+    }
+
     fn stride(self) -> usize {
         let cols = self.spec.cols as usize;
         if self.qwen || self.spec.raw {
@@ -521,9 +541,12 @@ impl Matrix<'_> {
         if self.fast_int8
             && !self.qwen
             && !accumulate
-            && x.rows == 1
+            && (x.rows == 1 || self.reduction == Reduction::SingleSteps)
             && splits == 1
-            && crate::arm::integer_gemv(self, &x.data, &mut out.data, first)
+            && x.data
+                .chunks_exact(x.cols)
+                .zip(out.data.chunks_exact_mut(out.cols))
+                .all(|(src, dst)| crate::arm::integer_gemv(self, src, dst, first))
         {
             return;
         }
@@ -531,7 +554,7 @@ impl Matrix<'_> {
             && if self.qwen {
                 x.cols >= 512
             } else {
-                x.rows >= 8 && !self.classifier && !self.vector_reduction
+                x.rows >= 8 && !self.classifier && self.reduction == Reduction::Auto
             };
         #[cfg(target_arch = "aarch64")]
         {
@@ -539,7 +562,7 @@ impl Matrix<'_> {
             let direct = if gemm {
                 x.rows == 1 || (!cfg!(target_vendor = "apple") && x.rows <= 16)
             } else {
-                splits == 8 || x.rows <= 7
+                splits == 8 || x.rows <= 7 || self.reduction == Reduction::SingleSteps
             };
             if direct
                 && out.cols % 4 == 0
@@ -717,6 +740,17 @@ pub(crate) fn attention(
     offline: bool,
     first_visible: usize,
 ) -> Tensor {
+    attention_impl(q, kv, heads, offline, first_visible, false)
+}
+
+pub(crate) fn attention_impl(
+    q: &Tensor,
+    kv: &Tensor,
+    heads: usize,
+    offline: bool,
+    first_visible: usize,
+    single_steps: bool,
+) -> Tensor {
     let d = q.cols;
     assert!(
         d.checked_rem(heads) == Some(0)
@@ -740,7 +774,8 @@ pub(crate) fn attention(
                 let h = base + j;
                 for (block, tile) in rows.chunks_mut(32).enumerate() {
                     let start = block * 32;
-                    let batched = first_visible == 0 && tile.len() >= 8 && kv.rows >= 32;
+                    let batched =
+                        !single_steps && first_visible == 0 && tile.len() >= 8 && kv.rows >= 32;
                     if batched {
                         let mut iter = scores.chunks_exact_mut(kv.rows);
                         let mut score_rows: [&mut [f32]; 32] =
@@ -942,7 +977,7 @@ mod tests {
                     qwen,
                     fast_int8: false,
                     classifier: false,
-                    vector_reduction: false,
+                    reduction: Reduction::Auto,
                 };
                 let y = m.apply(&x);
                 for (i, &output) in y.data.iter().enumerate() {
@@ -988,7 +1023,7 @@ mod tests {
                     qwen,
                     fast_int8: false,
                     classifier: matches!(op, Op::Classifier),
-                    vector_reduction: false,
+                    reduction: Reduction::Auto,
                 };
                 for n in [1, 2, 3, 4, 7, 8, 11, 16, 17, 32] {
                     let input: Vec<_> = (0..n * d)
@@ -1064,7 +1099,7 @@ mod tests {
                 qwen: false,
                 fast_int8: false,
                 classifier: false,
-                vector_reduction: false,
+                reduction: Reduction::Auto,
             };
             for (i, (s, z)) in pairs.into_iter().enumerate() {
                 let mut row = [0.; 32];
@@ -1151,7 +1186,7 @@ mod tests {
             qwen: true,
             fast_int8: false,
             classifier: false,
-            vector_reduction: false,
+            reduction: Reduction::Auto,
         };
         let x = Tensor::from_vec(3, 1024, signal(3072));
         let mut y = Tensor::from_vec(3, 16, signal(48));

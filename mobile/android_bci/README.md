@@ -1,5 +1,7 @@
 # Speech BCI Studio for Samsung Galaxy Tab
 
+**[Galaxy Tab S12+ and S12 Ultra bring-up](TABLET_BRINGUP.md)** provides the one-command wireless run, APK and alignment checks, parity matrix, real-pack benchmarks, 30-minute soak and physical acceptance checklist.
+
 The [Jetpack Compose app](android_app/README.md) and the `bci_replay_rs` command-line tool use a single six-crate Rust workspace. The CPU backend supports Arm NEON. The Vulkan 1.3 backend compiles [GLSL 4.60 shaders](shaders/SHADER_CONTRACT.md) to SPIR-V at build time and loads Vulkan at runtime. Gradle packages Rust's `libbci_jni.so` directly. C++ v1 and the last dual-stack milestone are archived at `fb7eef8`.
 
 - **SIRLOIN and Studio** process 16-bin (320 ms) arrivals, with a wake gate, pause holds, window rollover and optional bidirectional Pass-2 revision.
@@ -88,11 +90,13 @@ PYTHON="$(command -v python)" bash "$verify/run_on_tablet.sh" --val-only --usb \
 
 ## Replay options
 
-- For streaming, pass `--sirloin PACK --corpus JSON`. Select `--modes greedy,beam3,beam8,beam16,pass2` or one width with `--beam 1|3|8|16`. Pass 2 needs a dual-mode pack. `--reuse-frontend` aliases `--revision-reuse`. `--revision-draft` supplies a draft for revision.
+- For streaming, pass `--sirloin PACK --corpus JSON`. Select `--modes greedy,beam3,beam8,beam16,pass2` or one width with `--beam 1|3|8|16`. Greedy verifies up to 15 tokens from the previous uncommitted draft by default. Use `--no-beam-draft` for the control and `--beam-draft` to request it explicitly. Pass 2 needs a dual-mode pack. `--reuse-frontend` aliases `--revision-reuse`. `--revision-draft` supplies a draft for revision.
 - For whole-trial decoding use `--fettuccine PACK --corpus JSON`. For independent candidate scoring use `--qwen35 PACK --corpus JSON`. To rescore speech turns, add `--qwen35 PACK` and include `turn_rescore` in `--modes`. Use `--incremental-qwen` for prefix caching or `--live-qwen` for live Studio Beam-3. The default is MAP. `--mbr-temperature T` enables word-edit MBR.
 - Studio uses `--sirloin PACK --studio-pack JSON` or the directory containing `conversation_pack.json`. It defaults to ConfLA3. `--paired-arrivals` checks the live trace with and without turn scoring. Use references produced with the same turn-end LM when adding one. The stock Studio fixture assumes no LM. `--closed-gate-backend cpu` can keep the main decoder on Vulkan.
+- Studio can combine encoding and decoding on an already awake, same-day arrival. Use `--separate-arrivals` as a control. With live Beam-3, `--live-qwen-margin 1.5` skips Qwen for a single normalized text or a lead of at least 1.5 nats over every competing text. The default is zero, which disables this gate. Compare `live_qwen_calls` across runs to measure actual savings. `live_qwen_skipped_margin` counts qualifying proposals, including some that would already have avoided scoring. Check the transcript for regressions.
 - `--allow-unseen-days` opts into replay on a day absent from the calibration table. Split, index and fitted-adapter day checks still apply. `--fast-int8` opts into supported CPU decoder kernels. `--steps-per-submission N` groups up to four Vulkan search steps. `--enable-coopmat` aliases `--coopmat` on compatible devices. `--pipeline-cache PATH` uses per-engine filename suffixes.
 - `--paced` schedules 16-bin arrivals at 320 ms intervals and disables future and silence-background probes unless `--probes` or `--probe-out DIR` requests them. `--no-probes` conflicts with both. `--with-timing` belongs to the Python verifier and runs both timed variants separately.
+- `--fp16-activations` requests typed Vulkan activations. The default keeps this optimization off. `--paced --soak-seconds 1800` runs a single continuous greedy Studio timeline. The [tablet runner](TABLET_BRINGUP.md) adds wireless power and thermal sampling.
 - `--out REPORT.json` preflights and holds a regular file before loading models. A rejected replay preserves the previous report. Omit it or use `--out -` for JSON on stdout. Failures print to stderr and exit with status 1.
 
 ## Architecture and safety boundaries

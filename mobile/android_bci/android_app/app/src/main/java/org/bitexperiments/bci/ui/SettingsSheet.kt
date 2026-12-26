@@ -125,7 +125,7 @@ internal fun SettingsSheet(
                 { it.title + " · " + it.sizeLabel + if (it.model.contains("0.8B")) " · Beam-8" else " · Beam-16" },
                 enabled) { vm.setLm(s.lmEnabled, it) }
             Caption("Qwen can revise a released turn. Revisions can introduce errors. Turning this off frees the extra buffers.")
-            if (s.lmEnabled) QwenControls(s.qwen, options.beam, enabled, vm::setQwen)
+            if (s.lmEnabled) QwenControls(s.qwen, options.beam, enabled, vm::setQwen, vm::setLiveQwenMargin)
             if (s.catalog.linkedFolders.isNotEmpty()) {
                 SectionTitle("Linked folders")
                 s.catalog.linkedFolders.forEach { (id, label) ->
@@ -147,7 +147,10 @@ internal fun SettingsSheet(
 }
 
 @Composable
-private fun QwenControls(qwen: QwenSettings, beam: Int, enabled: Boolean, change: (QwenSettings) -> Unit) {
+private fun QwenControls(
+    qwen: QwenSettings, beam: Int, enabled: Boolean,
+    change: (QwenSettings) -> Unit, setMargin: (Double) -> Unit,
+) {
     QwenSwitch("Incremental Qwen Prefix Cache", qwen.incremental, enabled) {
         change(qwen.copy(incremental = it))
     }
@@ -170,6 +173,10 @@ private fun QwenControls(qwen: QwenSettings, beam: Int, enabled: Boolean, change
             change(qwen.copy(wordBoundaryOnly = it))
         }
         Caption("Skip repeated Qwen calls while the last word is still forming.")
+        Caption("Acoustic margin")
+        Choices(listOf(0.0, .5, 1.5, 3.0), qwen.marginThreshold, enabled,
+            { if (it == 0.0) "Margin off" else "$it nats" }, select = setMargin)
+        Caption("Skip live scoring when all texts agree or Whisper leads by at least this many log-probability units. Higher values skip fewer calls.")
     }
 }
 

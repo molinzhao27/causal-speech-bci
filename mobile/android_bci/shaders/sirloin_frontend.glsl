@@ -36,6 +36,37 @@ void frameNorm() {
         y[p[3]+t*C+j]=p[1]!=0 ? gelu(z) : z;
     }
 }
+// OP 6 retains each quartet in its owning lane. No other invocation
+// reads the updated residual or the cached values during this dispatch.
+// Keep the ordinary FP32 add of two loads. A module-wide NoContraction
+// change on MoltenVK also changes OP 4's saved GELU vs the revision path.
+void residualAddLayerNorm() {
+    uint C=p[0],t=groupX,base=p[2]+t*C;
+    vec4 frame[16];
+    vec4 partial=vec4(0);
+    if(owner) for(uint j=4*lane;j<C;j+=128) {
+        uint i=base+j, r=p[4]+i;
+        vec4 v=vec4(x[i],x[i+1],x[i+2],x[i+3])+
+               vec4(halo[r],halo[r+1],halo[r+2],halo[r+3]);
+        frame[j/128]=v;
+        partial+=v;
+        halo[r]=v.x; halo[r+1]=v.y; halo[r+2]=v.z; halo[r+3]=v.w;
+    }
+    float mean=warp32_sum(dot(partial,vec4(1)))/float(C);
+    float sq=0.0;
+    if(owner) for(uint j=4*lane;j<C;j+=128) {
+        vec4 z=frame[j/128]-mean;
+        sq+=dot(z,z);
+    }
+    float inv=inversesqrt(warp32_sum(sq)/float(C)+1e-5);
+    if(owner) for(uint j=4*lane;j<C;j+=128) {
+        vec4 v=frame[j/128];
+        for(uint c=0;c<4;++c) {
+            float z=(v[c]-mean)*inv*parameter(j+c)+parameter(C+j+c);
+            y[p[3]+t*C+j+c]=z;
+        }
+    }
+}
 void positioned() {
     uint i=linearElement;
     if(!owner || i>=p[0]) return;
@@ -69,6 +100,7 @@ void main() {
     else if(OP==1u) dayAffine();
     else if(OP==2u) windows(false);
     else if(OP==3u) frameNorm();
+    else if(OP==6u) residualAddLayerNorm();
     else if(OP==4u) positioned();
     else blankProb();
 }

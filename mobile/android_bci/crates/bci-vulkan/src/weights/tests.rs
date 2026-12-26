@@ -283,3 +283,82 @@ fn staged_speech_planes_and_cross_shard_row_slices() -> Result<()> {
     assert_eq!(validation_counts().0, 0);
     Ok(())
 }
+
+#[test]
+fn compact_ffn_rounds_only_the_activation_between_projections() -> Result<()> {
+    let cfg = RuntimeConfig {
+        enable_fp16_activations: true,
+        ..Default::default()
+    };
+    let mut ctx = VkContext::new(&cfg, "sirloin")?;
+    let values = (0..33 * D)
+        .map(|i| ((i * 113 % 601) as f32 - 315.) / 993.)
+        .collect::<Vec<_>>();
+    let halves = values.iter().copied().map(half).collect::<Vec<_>>();
+    let rounded = halves
+        .iter()
+        .map(|&v| f16::from_bits(v).to_f32())
+        .collect::<Vec<_>>();
+    let floats = ctx.gpu.upload(&values)?;
+    let compact = ctx.gpu.upload(&halves)?;
+    let widened = ctx.gpu.upload(&rounded)?;
+    let words = (33 * ROWS) as u64;
+    let baseline = ctx.gpu.host(words)?;
+    let output = ctx.gpu.host(words)?;
+    let short = ctx.gpu.host(words.div_ceil(2))?;
+    let gelu = Linear {
+        fusion: Fusion::Gelu,
+        ..Default::default()
+    };
+    let emit = Linear {
+        activation: Activation::HalfOutput,
+        ..gelu
+    };
+    let consume = Linear {
+        activation: Activation::HalfInput,
+        ..Default::default()
+    };
+    let enabled = ctx.features().fp16_activations;
+    for bits in [4, 6, 8, 16] {
+        let (a, _, _) = matrix(&ctx, bits)?;
+        let mut b = ctx.record()?;
+        if !enabled {
+            assert!(emit.run(&mut b, &a, &floats, &short, 1).is_err());
+            assert!(consume.run(&mut b, &a, &compact, &output, 1).is_err());
+            continue;
+        }
+        assert!(Linear::default()
+            .run(&mut b, &a, &compact, &output, 33)
+            .is_err());
+        assert!(Linear::default()
+            .run(&mut b, &a, &floats, &short, 33)
+            .is_err());
+        drop(b);
+        for n in [1, 16, 33] {
+            let size = n as usize * ROWS;
+            let mut b = ctx.record()?;
+            gelu.run(&mut b, &a, &floats, &baseline, n)?;
+            emit.run(&mut b, &a, &floats, &short, n)?;
+            b.submit()?;
+            let expected = baseline
+                .read::<f32>(size, 0)?
+                .into_iter()
+                .map(half)
+                .collect::<Vec<_>>();
+            let got = short.read::<u16>(size, 0)?;
+            for (i, (&got, &expected)) in got.iter().zip(&expected).enumerate() {
+                assert_eq!(got, expected, "W{bits} half GELU n={n} i={i}");
+            }
+            let mut b = ctx.record()?;
+            Linear::default().run(&mut b, &a, &widened, &baseline, n)?;
+            consume.run(&mut b, &a, &compact, &output, n)?;
+            b.submit()?;
+            let expected = baseline.read::<u32>(size, 0)?;
+            for (i, got) in output.read::<u32>(size, 0)?.into_iter().enumerate() {
+                assert_eq!(got, expected[i], "W{bits} FP32 accumulation n={n} i={i}");
+            }
+        }
+    }
+    assert_eq!(validation_counts().0, 0);
+    Ok(())
+}

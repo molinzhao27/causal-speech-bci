@@ -5,6 +5,23 @@ const FACTOR_WORDS: u64 = 16 * 65 * 4; // 16 heads, 65 vec4s per head
 const DENSE_BYTES: u64 = 16 * 128 * 128 * 4;
 const COMPACT_LIMIT: u32 = 4096 / 65;
 
+impl Product<'_> {
+    /// Only the in/out/down matrices use cooperative tiles. Vocabulary,
+    /// interleaved SwiGLU and short incremental tails keep their own kernels.
+    pub(super) fn cooperative(
+        &self,
+        b: &Batch<'_>,
+        a: &TensorEntry,
+        rows: u32,
+        count: u32,
+    ) -> bool {
+        b.features().coopmat_enabled
+            && count >= 16
+            && matches!(self, Self::Linear(_))
+            && crate::weights::cooperative_shape(a.bits, a.cols, rows)
+    }
+}
+
 /// Only the first P positions are valid. Starting a turn at P=0 makes stale
 /// rows unreachable, even when a prior submission failed during an advance.
 pub(super) struct PrefixCache {
@@ -410,6 +427,8 @@ impl Engine {
                 }
                 let width = chunk.min(rows - base);
                 Product::Vocabulary(h, base).run(&mut b, &w["vocab"], &a.norm, &work, width)?;
+                // q35Finish consumes the whole set of independent shards.
+                // A regular dispatch publishes all tile and target writes.
                 b.dispatch(
                     k("qwen35_projection", 4),
                     bind![None, &work, None, &h.starts, None, &h.targets],

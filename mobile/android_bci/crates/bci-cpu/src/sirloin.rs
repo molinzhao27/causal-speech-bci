@@ -432,6 +432,7 @@ pub struct CpuSirloinBackend {
     silence: Option<KvBank>,
     reuse_frontend: bool,
     revision_draft: bool,
+    beam_draft: bool,
     candidates: Option<Vec<LiveBeamCandidate>>,
 }
 
@@ -462,6 +463,7 @@ impl CpuSirloinBackend {
             silence: None,
             reuse_frontend: config.reuse_frontend,
             revision_draft: config.revision_draft,
+            beam_draft: config.beam_draft,
             candidates: None,
         })
     }
@@ -702,7 +704,23 @@ impl SirloinBackend for CpuSirloinBackend {
         budget: u32,
         final_arrival: bool,
     ) -> Result<DecodeOutput> {
+        self.decode_live_with_draft(prefix, beam, budget, final_arrival, &[])
+    }
+
+    fn decode_live_with_draft(
+        &mut self,
+        prefix: &[i32],
+        beam: u32,
+        budget: u32,
+        final_arrival: bool,
+        draft: &[i32],
+    ) -> Result<DecodeOutput> {
         let start = Instant::now();
+        let draft = if self.beam_draft && beam == 1 {
+            draft
+        } else {
+            &[]
+        };
         if let Some(rows) = &mut self.candidates {
             rows.clear();
         }
@@ -716,7 +734,7 @@ impl SirloinBackend for CpuSirloinBackend {
             .net
             .model
             .decoder(&self.expanded, storage(self.net.mode, Bank::Decoder), true)
-            .search(prefix, beam, budget, final_arrival, &[], capture)?;
+            .search(prefix, beam, budget, final_arrival, draft, capture)?;
         out.decode_ms = start.elapsed().as_secs_f64() * 1000.0;
         Ok(out)
     }

@@ -74,9 +74,10 @@ impl Whisper {
             .is_some_and(|&mask| mask & if first { 2 } else { 1 } != 0)
     }
 
-    fn ff(&self, key: &str, x: &mut Tensor) {
+    fn ff(&self, key: &str, x: &mut Tensor, single_steps: bool) {
         let norm = self.w.norm(&format!("{key}ff_ln"), x, false);
-        let mut h = self.w.linear(&format!("{key}fc1"), &norm);
+        let project = |name: &str, x: &Tensor| self.w.matrix(name).for_steps(single_steps).apply(x);
+        let mut h = project(&format!("{key}fc1"), &norm);
         crate::pool::chunks(&mut h.data, 16384, |_, part| {
             for v in part {
                 *v = if self.offline {
@@ -86,7 +87,7 @@ impl Whisper {
                 };
             }
         });
-        x.add(&self.w.linear(&format!("{key}fc2"), &h));
+        x.add(&project(&format!("{key}fc2"), &h));
     }
 
     pub fn encoder(&self, mut x: Tensor, mut stream: Option<Streaming<'_>>) -> Result<Tensor> {
@@ -128,7 +129,7 @@ impl Whisper {
                 attention(&queries(), &local, self.heads, self.offline, 0)
             };
             x.add(&self.w.linear(&format!("{key}out"), &y));
-            self.ff(&key, &mut x);
+            self.ff(&key, &mut x, false);
         }
         Ok(self.w.norm("enc.ln", &x, false))
     }
@@ -273,10 +274,12 @@ impl Decoder<'_> {
         ids: &[i32],
         parents: &[Option<State>],
         local: &[Option<usize>],
+        single_steps: bool,
     ) -> Result<Batch> {
         let model = self.model;
         let d = model.d;
         let w = &model.w;
+        let project = |name: &str, x: &Tensor| w.matrix(name).for_steps(single_steps).apply(x);
         let vocab = w.matrix("vocab");
         let mut states: Vec<State> = Vec::with_capacity(ids.len());
         let mut x = Tensor::new(ids.len(), d);
@@ -312,7 +315,7 @@ impl Decoder<'_> {
         let mut frames = Vec::new();
         for (layer, cross) in self.source.layers.iter().enumerate() {
             let key = format!("dec.{layer}.");
-            let qkv = w.linear(
+            let qkv = project(
                 &format!("{key}qkv"),
                 &w.norm(&format!("{key}self_ln"), &x, false),
             );
@@ -354,14 +357,21 @@ impl Decoder<'_> {
                 let y = attention(&query, &self_kv, model.heads, model.offline, 0);
                 h.row_mut(t).copy_from_slice(&y.data);
             }
-            x.add(&w.linear(&format!("{key}out"), &h));
-            let q = w.linear(
+            x.add(&project(&format!("{key}out"), &h));
+            let q = project(
                 &format!("{key}cross_q"),
                 &w.norm(&format!("{key}cross_ln"), &x, false),
             );
-            let h = attention(&q, cross, model.heads, model.offline, 0);
-            x.add(&w.linear(&format!("{key}cross_out"), &h));
-            model.ff(&key, &mut x);
+            let h = crate::kernels::attention_impl(
+                &q,
+                cross,
+                model.heads,
+                model.offline,
+                0,
+                single_steps,
+            );
+            x.add(&project(&format!("{key}cross_out"), &h));
+            model.ff(&key, &mut x, single_steps);
         }
         #[cfg(target_arch = "aarch64")]
         drop(frames);
@@ -375,11 +385,11 @@ impl Decoder<'_> {
         if ids.is_empty() || ids.len() > self.model.cache {
             return Err(invalid("Invalid decoder prefill length"));
         }
-        self.append(ids, &[], &chain(ids.len()))
+        self.append(ids, &[], &chain(ids.len()), false)
     }
 
-    fn logits(&self, hidden: &Tensor) -> Tensor {
-        let mut vocab = self.model.w.matrix("vocab");
+    fn logits(&self, hidden: &Tensor, single_steps: bool) -> Tensor {
+        let mut vocab = self.model.w.matrix("vocab").for_steps(single_steps);
         vocab.classifier = !self.model.offline;
         let mut result = vocab.apply(hidden);
         // Live fusion=3 materializes a binary16 classifier boundary. Turn
@@ -393,7 +403,7 @@ impl Decoder<'_> {
     }
 
     pub fn forced(&self, ids: &[i32]) -> Result<Vec<f32>> {
-        Ok(self.logits(&self.prefix(ids)?.hidden).data)
+        Ok(self.logits(&self.prefix(ids)?.hidden, false).data)
     }
 
     pub fn score_tail(&self, base: &[i32], tail: &[i32]) -> Result<f32> {
@@ -402,7 +412,7 @@ impl Decoder<'_> {
             return Err(invalid("Invalid forced suffix"));
         }
         let hidden = self.prefix(&[base, tail].concat())?.hidden;
-        let scores = self.logits(&hidden.slice(base.len() - 1, tail.len() + 1));
+        let scores = self.logits(&hidden.slice(base.len() - 1, tail.len() + 1), false);
         let mut total = 0.0;
         for (t, &token) in tail.iter().chain([&wait]).enumerate() {
             let row = scores.row(t);
@@ -491,30 +501,39 @@ impl Decoder<'_> {
         if budget == 0 {
             return Ok(paths[0].output(model, skip));
         }
-        let draft = if width == 1
-            && prompt.len() <= 5
-            && draft.len() < budget
-            && draft.iter().all(|&v| (v as usize) < model.lexical.len())
-        {
-            &draft[..draft.len().min(16 - prompt.len())]
+        // The last emitted token needs no subsequent classifier row.
+        let n = if width == 1 {
+            draft
+                .iter()
+                .take(15.min(budget - 1))
+                .take_while(|&&id| model.allowed(id, false))
+                .count()
         } else {
-            &[]
+            0
         };
-        let mut pref = self.prefix(prompt)?;
-        // Keep each proposal below the eight-row GEMM threshold so a draft
-        // and its single-step verification use identical reductions.
-        for part in draft.chunks(7) {
+        let draft = &draft[..n];
+        let pref = if draft.is_empty() {
+            self.prefix(prompt)?
+        } else if prompt.len() < 8 && !model.w.matrix("vocab").fast_int8 {
+            // Short prompts already use the single-token reductions. Share
+            // one causal prefill across the prompt and all proposed tokens.
+            let ids = [prompt, draft].concat();
+            self.append(&ids, &[], &chain(ids.len()), true)?
+        } else {
+            // Long prompts use GEMM. Fast-int8 quantizes only individual
+            // steps. Preserve the original prompt and batch just the tail.
+            let mut pref = self.prefix(prompt)?;
             let parent = [pref.states.last().cloned()];
-            let next = self.append(part, &parent, &chain(part.len()))?;
+            let next = self.append(draft, &parent, &chain(n), true)?;
             pref.states.extend(next.states);
             pref.hidden.data.extend(next.hidden.data);
-            pref.hidden.rows += part.len();
-        }
+            pref.hidden.rows += n;
+            pref
+        };
         let start = prompt.len() - 1;
-        let proposal = self.logits(&pref.hidden.slice(start, draft.len() + 1));
+        let proposal = self.logits(&pref.hidden.slice(start, n + 1), n != 0);
         let mut states = vec![pref.states[start].clone()];
-        let mut scores = proposal.slice(0, 1);
-        let mut verifying = !draft.is_empty();
+        let mut scores: Option<Tensor> = None;
         let bound = (budget as f64).powf(0.2) as f32;
         let mut done: Vec<(f32, Path)> = Vec::new();
         let k = if finished.is_some() { width } else { 1 };
@@ -533,7 +552,9 @@ impl Decoder<'_> {
             let penalty = ((step + 1) as f64).powf(0.2) as f32;
             let mut children = Vec::with_capacity(paths.len() * width);
             for (i, path) in paths.iter_mut().enumerate() {
-                let row = scores.row(i);
+                let row = scores
+                    .as_ref()
+                    .map_or_else(|| proposal.row(step), |s| s.row(i));
                 let full = Normalizer::new(row, model, first, false)?;
                 let allowed = if turn {
                     Normalizer::new(row, model, first, true)?
@@ -630,14 +651,12 @@ impl Decoder<'_> {
                 capture(&done, finished);
                 return Ok(paths[0].output(model, skip));
             }
-            if verifying && draft.get(step) == Some(&ids[0]) {
+            if scores.is_none() && draft.get(step) == Some(&ids[0]) {
                 states = vec![pref.states[start + step + 1].clone()];
-                scores = proposal.slice(step + 1, 1);
             } else {
-                verifying = false;
-                let batch = self.append(&ids, &parents, &[])?;
+                let batch = self.append(&ids, &parents, &[], false)?;
                 states = batch.states;
-                scores = self.logits(&batch.hidden);
+                scores = Some(self.logits(&batch.hidden, false));
             }
         }
         let Some((_, winner)) = done.first() else {
@@ -685,11 +704,11 @@ impl Decoder<'_> {
             }
             leaves.push(current);
         }
-        let hidden = self.append(&ids, &[], &parents)?.hidden;
+        let hidden = self.append(&ids, &[], &parents, false)?.hidden;
         let mut scores = vec![0.0; ids.len()];
         let mut ends = vec![0.0; ids.len()];
         for start in (root..ids.len()).step_by(16) {
-            let raw = self.logits(&hidden.slice(start, (ids.len() - start).min(16)));
+            let raw = self.logits(&hidden.slice(start, (ids.len() - start).min(16)), false);
             for t in 0..raw.rows {
                 let row = raw.row(t);
                 let node = start + t;

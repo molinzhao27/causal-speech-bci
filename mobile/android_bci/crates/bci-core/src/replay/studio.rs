@@ -468,7 +468,36 @@ pub fn studio(
     path: &Path,
     options: &ReplayOptions,
     engine: &mut StreamingSession,
+    lm: Option<&mut dyn Qwen35Backend>,
+) -> Result<Value> {
+    studio_impl(path, options, engine, lm, None)
+}
+
+/// A single continuous timeline keeps the pacer and decoder alive, including
+/// across real recording-day changes and repeated short validation libraries.
+pub fn studio_soak(
+    path: &Path,
+    options: &ReplayOptions,
+    engine: &mut StreamingSession,
+    seconds: u32,
+) -> Result<Value> {
+    require(
+        options.paced
+            && !options.paired
+            && !options.probes_enabled()
+            && options.modes == "greedy"
+            && (1..=3600).contains(&seconds),
+        "soak requires 1..3600 seconds of paced greedy Studio without pairs or probes",
+    )?;
+    studio_impl(path, options, engine, None, Some(seconds))
+}
+
+fn studio_impl(
+    path: &Path,
+    options: &ReplayOptions,
+    engine: &mut StreamingSession,
     mut lm: Option<&mut dyn Qwen35Backend>,
+    soak_seconds: Option<u32>,
 ) -> Result<Value> {
     options.validate()?;
     require(
@@ -504,6 +533,7 @@ pub fn studio(
         report["live_qwen_lambda"] = json!(live.lambda);
         report["live_qwen_hysteresis"] = json!(live.hysteresis_delta);
         report["live_qwen_word_boundary"] = json!(live.word_boundary_only);
+        report["live_qwen_margin"] = json!(live.margin_threshold);
     }
     let scorer = lm
         .as_deref()
@@ -517,7 +547,34 @@ pub fn studio(
         .transpose()?;
     let mut times = ReplayTimings::default();
     let mut results = Vec::new();
-    if options.paired {
+    if let Some(seconds) = soak_seconds {
+        // The first quantum arrives at t=0. Schedule the last at or after
+        // the target, regardless of machine speed or previous overruns.
+        let arrivals = (seconds * 1000).div_ceil(320) + 1;
+        let mut remaining = arrivals as usize * 16;
+        let mut blocks = Vec::new();
+        for clip in library.clips.iter().cycle() {
+            let bins = remaining.min(clip.bins);
+            blocks.push(Block::prefix(clip, bins)?);
+            remaining -= bins;
+            if remaining == 0 {
+                break;
+            }
+        }
+        let take = Take {
+            id: "soak".into(),
+            blocks,
+            beam: width,
+        };
+        let start = monotonic_ms();
+        report["soak"] = play(&take, &library, engine, options, None, &mut times)?;
+        report["soak_elapsed_ms"] = json!(monotonic_ms() - start);
+        report["soak_seconds"] = json!(seconds);
+        require(
+            times.total.compute.len() == arrivals as usize,
+            "incomplete soak timeline",
+        )?;
+    } else if options.paired {
         let (mut mismatches, mut count) = (0usize, 0usize);
         for take in library.sequences(&root, width)? {
             if options.live_qwen.is_some() && take.beam != 3 {
@@ -571,9 +628,33 @@ pub fn studio(
             let pair = scorer
                 .as_ref()
                 .zip(lm.as_mut().map(|b| &mut **b as &mut dyn Qwen35Backend));
-            results.push(play(&take, &library, engine, options, pair, &mut times)?);
+            let mut result = play(&take, &library, engine, options, pair, &mut times)?;
+            if clip.kind == "speech" && clip.day >= 0 {
+                let reference = normalized_words(&clip.cue);
+                result["reference_words"] = json!(reference.len());
+                for (key, metric) in [
+                    ("live_text", "live_word_edits"),
+                    ("rescored_text", "rescored_word_edits"),
+                ] {
+                    let text = normalized_words(&field::<String>(&result, key)?);
+                    result[metric] = json!(crate::word_edits(&reference, &text));
+                }
+            }
+            results.push(result);
         }
         report["clips"] = Value::Array(results);
+    }
+    if options.live_qwen.is_some() {
+        let takes = if options.paired { "sequences" } else { "clips" };
+        for key in ["live_qwen_calls", "live_qwen_skipped_margin"] {
+            let mut total = 0u64;
+            for take in array(&report, takes)? {
+                for arrival in array(take, "arrivals")? {
+                    total += arrival.get(key).and_then(Value::as_u64).unwrap_or_default();
+                }
+            }
+            report[key] = json!(total);
+        }
     }
     options.check_cancel()?;
     times.write(&mut report)?;

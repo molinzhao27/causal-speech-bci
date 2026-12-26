@@ -125,6 +125,7 @@ impl VulkanFettuccineBackend {
         for op in [3, revision_op(m.d_model / m.n_heads)] {
             ctx.prewarm(k("sirloin_revision", op))?;
         }
+        ctx.save_cache();
         let gpu = &ctx.gpu;
         let n = m.capacity_bins;
         let kv = KvCache::new(

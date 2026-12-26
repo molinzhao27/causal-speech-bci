@@ -1,7 +1,8 @@
 //! CPU inference for SIRLOIN, FETTUCCINE and Qwen3.5 validation packs.
 //!
-//! Each constructor accepts a directory or a set of detached SAF file
-//! descriptors. Keep mapped files immutable for the lifetime of the backend.
+//! Each constructor accepts a directory or a set of file descriptors.
+//! Directory weights may be mapped and must stay immutable while in use.
+//! Use descriptors for removable storage. Their weights are read into RAM.
 //! Setting [PackSource::owns_fds] transfers ownership on entry, including
 //! on validation failure. Supply those descriptors only once. Borrowed
 //! descriptors remain open and keep their file positions.

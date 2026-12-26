@@ -129,6 +129,8 @@ pub struct StreamingSession {
     gate_open: bool,
     closed: bool,
     gate_encoder: bool,
+    chain_live: bool,
+    chained_arrivals: u64,
     partial: bool,
     arrived: u32,
     mask: u32,
@@ -205,6 +207,8 @@ impl StreamingSession {
             gate_open: false,
             closed: false,
             gate_encoder: false,
+            chain_live: true,
+            chained_arrivals: 0,
             partial: false,
             arrived: 0,
             mask: 0,
@@ -508,12 +512,7 @@ impl StreamingSession {
         }
         self.append_impl(spikes, count, false)
     }
-    fn append_impl(
-        &mut self,
-        spikes: &[f32],
-        count: u32,
-        flush: bool,
-    ) -> Result<EncoderChunkResult> {
+    fn check_arrival(&self, spikes: &[f32], count: u32) -> Result<()> {
         self.check_ready()?;
         let c = self.manifest().in_channels as usize;
         let reserved = count.div_ceil(16) * 16;
@@ -528,52 +527,132 @@ impl StreamingSession {
         {
             return Err(invalid("invalid streaming arrival or partial continuation"));
         }
-        validate_spikes(spikes)?;
+        validate_spikes(spikes)
+    }
+
+    fn record_arrival(
+        &mut self,
+        spikes: &[f32],
+        count: u32,
+        flush: bool,
+        mut result: EncoderChunkResult,
+    ) -> Result<EncoderChunkResult> {
+        let c = self.manifest().in_channels as usize;
+        let blank = &result.ctc_blank_prob_fp16;
+        let nonblank = &result.ctc_nonblank_prob_fp32;
+        if blank.len() != count as usize
+            || nonblank.len() != count as usize
+            || blank
+                .iter()
+                .chain(nonblank)
+                .any(|p| !(0.0..=1.0).contains(p))
+        {
+            return Err(BciError::Backend("incomplete or invalid CTC output".into()));
+        }
+        if self.closed {
+            for packet in spikes.chunks(16 * c) {
+                self.pending.push(Arrival {
+                    spikes: packet.to_vec(),
+                    count: (packet.len() / c) as u32,
+                    flush,
+                });
+            }
+        }
+        self.arrived += count;
+        // A short arrival consumed all 16 FIFO slots. Its missing tail
+        // must never be filled by a later append.
+        self.partial = count % 16 != 0;
+        if !self.studio && !self.gate_open {
+            for &p in blank {
+                self.mask = (self.mask << 1) | u32::from(1. - p >= self.config.ctc_threshold);
+            }
+            if self.mask.count_ones() >= self.config.ctc_min_frames {
+                let replay = self.ensure_live()?;
+                self.gate_open = true;
+                result.encode_ms += replay.encode_ms;
+                result.gpu_ms += replay.gpu_ms;
+            }
+        }
+        Ok(result)
+    }
+
+    fn append_impl(
+        &mut self,
+        spikes: &[f32],
+        count: u32,
+        flush: bool,
+    ) -> Result<EncoderChunkResult> {
+        self.check_arrival(spikes, count)?;
         self.step(|s| {
-            let mut result = if s.gate_encoder {
+            let result = if s.gate_encoder {
                 s.current_mut()
                     .encode_chunk_gate_only(spikes, count, flush)?
             } else {
                 s.current_mut().encode_chunk(spikes, count, flush)?
             };
-            let blank = &result.ctc_blank_prob_fp16;
-            let nonblank = &result.ctc_nonblank_prob_fp32;
-            if blank.len() != count as usize
-                || nonblank.len() != count as usize
-                || blank
-                    .iter()
-                    .chain(nonblank)
-                    .any(|p| !(0.0..=1.0).contains(p))
-            {
-                return Err(BciError::Backend("incomplete or invalid CTC output".into()));
-            }
-            if s.closed {
-                for packet in spikes.chunks(16 * c) {
-                    s.pending.push(Arrival {
-                        spikes: packet.to_vec(),
-                        count: (packet.len() / c) as u32,
-                        flush,
-                    });
-                }
-            }
-            s.arrived += count;
-            // A short arrival consumed all 16 FIFO slots. Its missing tail
-            // must never be filled by a later append.
-            s.partial = count % 16 != 0;
-            if !s.studio && !s.gate_open {
-                for &p in blank {
-                    s.mask = (s.mask << 1) | u32::from(1. - p >= s.config.ctc_threshold);
-                }
-                if s.mask.count_ones() >= s.config.ctc_min_frames {
-                    let replay = s.ensure_live()?;
-                    s.gate_open = true;
-                    result.encode_ms += replay.encode_ms;
-                    result.gpu_ms += replay.gpu_ms;
-                }
-            }
-            Ok(result)
+            s.record_arrival(spikes, count, flush, result)
         })
     }
+
+    /// Keep a separate encode and decode as a parity control for the same backend.
+    pub fn set_live_chaining(&mut self, enabled: bool) {
+        self.chain_live = enabled;
+    }
+
+    /// Number of successful combined calls across all turns in this session.
+    pub fn chained_arrivals(&self) -> u64 {
+        self.chained_arrivals
+    }
+
+    pub(crate) fn can_chain_live(&self) -> bool {
+        self.chain_live
+            && self.gate_open
+            && !self.gate_encoder
+            && !self.closed
+            && self.idle.is_none()
+            && self.config.backend == self.config.closed_gate_backend
+    }
+
+    /// Append and propose in one backend submission only when the active
+    /// decoder has no deferred wake or idle-backend work. As with decode(),
+    /// budget includes committed tokens and the session supplies the prompt.
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_and_decode_live(
+        &mut self,
+        spikes: &[f32],
+        count: u32,
+        flush: bool,
+        committed: &[i32],
+        beam: u32,
+        budget: u32,
+        final_arrival: bool,
+        draft: &[i32],
+    ) -> Result<(EncoderChunkResult, DecodeOutput)> {
+        if !self.can_chain_live() || count > 16 {
+            return Err(invalid("expected one active live quantum"));
+        }
+        self.check_arrival(spikes, count)?;
+        self.check_search(committed, beam, budget)?;
+        self.step(|s| {
+            let prompt = s.prompt(committed);
+            let draft = s.live_draft(beam, draft);
+            let (chunk, mut output) = s.main.model_mut().encode_and_decode_live(
+                spikes,
+                count,
+                flush,
+                &prompt,
+                beam,
+                budget - committed.len() as u32,
+                final_arrival,
+                draft,
+            )?;
+            let chunk = s.record_arrival(spikes, count, flush, chunk)?;
+            s.chained_arrivals += 1;
+            output.gate_open = s.gate_open;
+            Ok((chunk, output))
+        })
+    }
+
     fn prompt(&self, committed: &[i32]) -> Vec<i32> {
         let mut prompt = self.tokenizer.prefix_tokens.clone();
         prompt.extend_from_slice(committed);
@@ -584,6 +663,21 @@ impl StreamingSession {
             && budget > 0
             && budget <= self.manifest().cache_size - self.tokenizer.prefix_tokens.len() as u32
     }
+    fn check_search(&self, committed: &[i32], beam: u32, budget: u32) -> Result<()> {
+        if !self.search_budget(beam, budget) || committed.len() > budget as usize {
+            return Err(invalid("invalid streaming search budget"));
+        }
+        Ok(())
+    }
+
+    fn live_draft<'a>(&self, beam: u32, draft: &'a [i32]) -> &'a [i32] {
+        if self.config.beam_draft && beam == 1 {
+            draft
+        } else {
+            &[]
+        }
+    }
+
     pub fn decode(
         &mut self,
         committed: &[i32],
@@ -591,11 +685,19 @@ impl StreamingSession {
         budget: u32,
         final_arrival: bool,
     ) -> Result<DecodeOutput> {
+        self.decode_with_draft(committed, beam, budget, final_arrival, &[])
+    }
+    pub fn decode_with_draft(
+        &mut self,
+        committed: &[i32],
+        beam: u32,
+        budget: u32,
+        final_arrival: bool,
+        draft: &[i32],
+    ) -> Result<DecodeOutput> {
         self.check_ready()?;
-        if self.arrived == 0
-            || !self.search_budget(beam, budget)
-            || committed.len() > budget as usize
-        {
+        self.check_search(committed, beam, budget)?;
+        if self.arrived == 0 {
             return Err(invalid("invalid streaming search budget"));
         }
         if !self.studio
@@ -613,11 +715,13 @@ impl StreamingSession {
         self.step(|s| {
             let replay = s.ensure_live()?;
             let prompt = s.prompt(committed);
-            let mut result = s.main.model_mut().decode_live(
+            let draft = s.live_draft(beam, draft);
+            let mut result = s.main.model_mut().decode_live_with_draft(
                 &prompt,
                 beam,
                 budget - committed.len() as u32,
                 final_arrival,
+                draft,
             )?;
             result.gate_open = s.gate_open;
             result.encode_ms += replay.encode_ms;

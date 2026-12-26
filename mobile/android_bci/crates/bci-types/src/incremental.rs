@@ -1,6 +1,10 @@
 use crate::{DecodeOutput, Qwen35Format, Result};
 use serde::{Deserialize, Serialize};
 
+/// A live turn can produce arbitrarily many distinct candidate lists.
+/// Bound the score memo independently of the committed token cache.
+pub const QWEN_MEMO_LIMIT: usize = 64;
+
 /// One live Beam-3 hypothesis captured with its raw acoustic tail sum for
 /// optional live incremental Qwen3.5 rescoring.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -31,6 +35,10 @@ pub struct LiveRescoreConfig {
     pub hysteresis_delta: f64,
     pub include_suffix: bool,
     pub word_boundary_only: bool,
+    /// When > 0.0, skip invoking Qwen whenever Beam-3's top-1 hypothesis beats #2
+    /// by at least this acoustic log-prob margin (or when all deduplicated texts match).
+    #[serde(default)]
+    pub margin_threshold: f64,
 }
 
 impl Default for LiveRescoreConfig {
@@ -41,6 +49,7 @@ impl Default for LiveRescoreConfig {
             hysteresis_delta: 0.15,
             include_suffix: false,
             word_boundary_only: false,
+            margin_threshold: 0.0,
         }
     }
 }

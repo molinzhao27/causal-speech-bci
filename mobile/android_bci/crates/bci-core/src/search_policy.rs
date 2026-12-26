@@ -61,6 +61,10 @@ impl SearchPolicy {
         self.recent.clear();
     }
 
+    pub(crate) fn uncommitted(&self) -> &[i32] {
+        &self.display[self.committed.len()..]
+    }
+
     pub fn spans(ids: &[i32], tokenizer: &WhisperTokenizer) -> Result<Vec<(usize, usize)>> {
         let mut spans = Vec::new();
         let mut previous = Vec::new();

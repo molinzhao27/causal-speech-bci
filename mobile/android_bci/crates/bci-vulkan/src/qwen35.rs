@@ -224,22 +224,41 @@ impl Product<'_> {
             } else {
                 limit.min(128)
             };
+            let (kernel, cols, tile) = if self.cooperative(b, a, shard.rows, count) {
+                (k("coopmat", 0), 16, 16)
+            } else {
+                (
+                    k("qwen35_projection", op).fusion(u32::from(narrow)),
+                    channels,
+                    tile_rows,
+                )
+            };
             for start in (0..count).step_by(rows as usize) {
                 let active = rows.min(count - start);
-                if head.is_some() {
+                let dispatch = if head.is_some() {
                     let cost = u64::from(active) * per_row;
                     if products != 0 && products + cost > LIMIT {
                         b.split()?;
                         products = 0;
                     }
+                    // Shards own distinct vocabulary tiles and only the one
+                    // containing an edge's token can write its target logit.
+                    let first_in_slice = products == 0;
                     products += cost;
-                } else if start != 0 {
-                    b.split()?;
-                }
-                b.dispatch(
-                    k("qwen35_projection", op)
-                        .bits(a.bits)
-                        .fusion(u32::from(narrow)),
+                    if first_in_slice {
+                        Batch::dispatch
+                    } else {
+                        Batch::dispatch_independent
+                    }
+                } else {
+                    if start != 0 {
+                        b.split()?;
+                    }
+                    Batch::dispatch
+                };
+                dispatch(
+                    b,
+                    kernel.bits(a.bits),
                     bind![
                         &shard.buf,
                         x,
@@ -258,11 +277,7 @@ impl Product<'_> {
                         splits,
                         start,
                     ],
-                    [
-                        shard.rows.div_ceil(channels),
-                        active.div_ceil(tile_rows),
-                        splits,
-                    ],
+                    [shard.rows.div_ceil(cols), active.div_ceil(tile), splits],
                 )?;
             }
         }
@@ -383,6 +398,7 @@ impl VulkanQwen35Backend {
         for op in 0..=9 {
             ctx.prewarm(k("qwen35_attention", op))?;
         }
+        ctx.save_cache();
         Ok(Self {
             model: Arc::new(Model {
                 m,

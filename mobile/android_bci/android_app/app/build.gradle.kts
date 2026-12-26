@@ -1,3 +1,7 @@
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
 plugins {
     id("com.android.application")
     kotlin("android")
@@ -60,12 +64,42 @@ val prepareJni = if (prebuiltJniDir == null) {
         inputs.file(library)
         outputs.file(destination)
         doLast {
-            val header = library.inputStream().use { it.readNBytes(20) }
-            // Little-endian ELF64, ET_DYN, EM_AARCH64.
-            require(header.size == 20 &&
-                header.copyOfRange(0, 6).contentEquals(byteArrayOf(0x7f, 69, 76, 70, 2, 1)) &&
-                header.copyOfRange(16, 20).contentEquals(byteArrayOf(3, 0, 0xb7.toByte(), 0))) {
-                "Expected an arm64 Android shared library at $library"
+            // Prebuilt CI needs no NDK. Inspect the ELF64 headers directly,
+            // including every PT_LOAD, before replacing the staged library.
+            RandomAccessFile(library, "r").use { elf ->
+                val length = elf.length()
+                val header = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN)
+                require(length >= header.capacity()) { "Truncated ELF header at $library" }
+                elf.readFully(header.array())
+                require(header.getInt(0) == 0x464c457f && header.get(4).toInt() == 2 &&
+                    header.get(5).toInt() == 1 && header.getShort(16).toInt() == 3 &&
+                    header.getShort(18).toInt() == 183) {
+                    "Expected an arm64 Android shared library at $library"
+                }
+                val offset = header.getLong(32)
+                val stride = header.getShort(54).toInt() and 0xffff
+                val count = header.getShort(56).toInt() and 0xffff
+                val segment = ByteBuffer.allocate(56).order(ByteOrder.LITTLE_ENDIAN)
+                require(offset >= 64 && stride >= segment.capacity() && offset <= length - count.toLong() * stride) {
+                    "Invalid ELF program header table at $library"
+                }
+                var loads = 0
+                for (i in 0 until count) {
+                    elf.seek(offset + i.toLong() * stride)
+                    elf.readFully(segment.array())
+                    if (segment.getInt(0) != 1) continue
+                    val start = segment.getLong(8)
+                    val address = segment.getLong(16)
+                    val size = segment.getLong(32)
+                    val alignment = segment.getLong(48)
+                    require(start >= 0 && size >= 0 && start <= length - size &&
+                        alignment >= 16384 && (alignment and (alignment - 1)) == 0L &&
+                        (address - start) % alignment == 0L) {
+                        "Expected 16 KiB alignment and valid bounds for ELF PT_LOAD $i at $library"
+                    }
+                    loads++
+                }
+                require(loads > 0) { "No ELF PT_LOAD segments at $library" }
             }
             if (library.canonicalFile != destination.canonicalFile) {
                 library.copyTo(destination, overwrite = true)

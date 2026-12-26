@@ -10,7 +10,10 @@ variant order in [build.rs](../crates/bci-vulkan/build.rs).
 Build each entry point as compute `main` with `glslc -std=460 -Werror
 --target-env=vulkan1.3 --target-spv=spv1.5 -fshader-stage=compute`. Include the
 shader directory. Exclude `common_*` from the entry list. Build `coopmat` only
-when the compiler supports `GL_KHR_cooperative_matrix`.
+when the compiler supports `GL_KHR_cooperative_matrix`. Compile `gemv_gemm`
+again as `gemv_gemm_half_in` with `BCI_FP16_INPUT=1` and as
+`gemv_gemm_half_out` with `BCI_FP16_OUTPUT=1`. Each entry gets all eight
+variants. With cooperative matrix support this gives 14 × 8 modules.
 
 | Variant index | Name | Preprocessor definitions, each set to 1 |
 | --- | --- | --- |
@@ -34,6 +37,7 @@ variant, OP, BITS, FUSION, local size and half conversion within the device.
 | 2 | u32 | OP, default 0 |
 | 3 | u32 | local_size_x, set explicitly, Y and Z are 1 |
 | 4 | VkBool32 | SOFTWARE_HALF, 1 selects integer RTE conversion |
+| 5 | VkBool32 | NATIVE_HALF_MUL, only in the two compact FFN modules. Enable W8 half products after an exact probe. |
 
 **The following pipelines require exactly 128 invocations in X.** All 128
 invocations do useful work even with forced virtual subgroups. The Rust
@@ -42,14 +46,15 @@ host sets these overrides in [`Kernel::local_size`](../crates/bci-vulkan/src/con
 
 | Shader | OP | FUSION |
 | --- | --- | --- |
-| gemv_gemm | 1, 4 | all |
+| gemv_gemm and both compact FFN variants | 1, 4 | all |
 | sirloin_revision | 5 | all |
 | sirloin_attention | 3 | all |
 | fettuccine_unet | 4 | all |
 | qwen35_projection | 1, 2, 3 | 0 only |
 | qwen35_attention | 6 | all |
 
-Otherwise use `max(32, subgroupSize)`, a multiple of the physical width
+Use exactly one full physical subgroup for `coopmat`, including on
+16-wide devices. Otherwise use `max(32, subgroupSize)`, a multiple of the physical width
 at most 128. [Split-lane testing](../crates/bci-vulkan/src/context/device.rs)
 requires full compute subgroups with shuffle support and width at most 64.
 It uses `max(64, 2 × subgroupSize)`. `common_warp32` defines logical
@@ -58,6 +63,9 @@ own writes. XOR reductions use strides 1, 2, 4, 8, 16. Each crossing of a
 physical or forced 16-lane boundary needs a write barrier and a read
 barrier. With split lanes enabled on 32/64-wide shuffle devices
 the owners are the first 16 lanes of each of two physical subgroups.
+Limit workgroup storage to 16 KiB. The embedded SPIR-V test sums fixed
+workgroup allocations. The largest module, `qwen35_projection`, uses
+14,720 bytes. The cooperative tile uses 2,048 bytes.
 
 ## Buffers and dispatch notation
 
@@ -121,12 +129,31 @@ global vocabulary base. During a step use `control[8+t]` and
 | 2 | `(ceil(K/32),N)` | Embedding plus position. Visit each vocabulary shard. |
 | 3 | `(ceil(M/32),ceil(N/4))` | Vocabulary, one output row per lane. |
 | 4 | `(ceil(M/32),1)` | 32 × 16 × 32 shared tile for N ≤ 16, 2 × 2 register block. |
+| 5 | `1` | Compact startup probe only, push `[count,packedSignedBytes]`. Store four half values per lane, then load and widen the stored values and their W8 products. |
 
 Use OP 0 for Warp, including live draft verification, and Auto with N ≤ 4.
 Use OP 4 for other projections with N ≤ 16, including TurnSearch steps at
 beam 8 and 16. Use OP 1 above 16. The U-Net selects Tile even for short
 inputs. Both tiles visit K in increasing order and zero-fill tails.
 Vocabulary always uses OP 3.
+
+### Optional compact speech FFN
+
+`has_storage16` requires both `storageBuffer16BitAccess` and
+`shaderFloat16`. Request the compact path with
+`RuntimeConfig.enable_fp16_activations` or `BCI_VULKAN_FP16_ACTIVATIONS=1`.
+Require native RTE and passing packed and typed conversion tests, including
+signed zeros, ties and subnormals. A failed typed store/load test keeps
+the FP32 path. A widened half product keeps the ordinary W8 dequantizer
+while allowing compact storage. Device loss propagates to the caller.
+
+Only the two typed modules declare `StorageBuffer16BitAccess`.
+`gemv_gemm_half_out` writes GELU to binding 2 as `float16_t`.
+`gemv_gemm_half_in` reads the same scratch through `float16_t` at 1
+and `f16vec4` at 6. Offsets count elements in the bound type. The FFN
+scratch takes two bytes per element, with one conversion between fc1
+and fc2. Both projections accumulate in FP32. Residuals, LayerNorm,
+attention inputs and output logits keep their original precision.
 
 ## sirloin_frontend and sirloin_revision
 
@@ -144,9 +171,21 @@ width, H heads, L head width. Use BITS 16 unless overridden.
 | frontend 3 | `[C,gelu,xOff,yOff]` | `T` | Frame/LayerNorm, scale then bias, epsilon 1e-5. |
 | frontend 4 | `[T*D,singleGelu,save,saveOff,positionOff]` | `E(T*D)` | Save the post-GELU features when requested. Add half-rounded positions from 2. |
 | frontend 5 | `[classes,blankID,yOff,statusOff]` | `T` | FP32 nonblank to 3. Put half blank probability in bits 0–15 and blank winner in bit 16 at 7. Ties favor lower ID. |
+| frontend 6 | `[D,0,deltaOff,yOff,residualOff]` | `T` | Add the biased FP32 delta at 0 to the FP32 residual at 4 in place and write LayerNorm at 3. Scale and bias at 1 match OP 3. |
 | revision 3, 4 | `[validElements,sinkElements,singleGelu,totalElements,savedOff]` | `E(totalElements)` | Fresh (3) or saved (4) entry. Add FP32 prefix, position and mode from 2. Zero the padded suffix. |
 | revision 5 | `[D,T,64]` | `(H,ceil(T/16))` | Bidirectional tiled attention. Input `[T,3,D]` in Q,K,V order. Output `[T,D]`. |
 | revision 6 | `[D,T,L]` | `(H,T)` | Generic bidirectional attention for L other than 64. |
+
+For frontend OP 6, `D` is a multiple of four, at most 2,048. Lane `l` retains
+quartets starting at `4*l + 128*i` through both FP32 moment reductions.
+Use OP 3 for other widths. The projection writes its biased delta into
+retired QKV scratch. The fused dispatch reads each delta and residual once,
+updates the residual at `residualOff + deltaOff + t*D` and writes the
+normalized row at `yOff + t*D`. The projection and norm still take two
+dispatches. This removes the separate global reads of the updated row
+for variance and affine output. In the last decoder layer, after the
+self-KV append, Warp uses `residualOff` to skip prompt-only rows for the
+remaining projections, cross-attention and FFN.
 
 `common_flash` processes 16 queries against 16 keys per FP32 softmax
 update. Each group cooperatively loads 256 vec4 keys and 256 vec4 values.
@@ -266,8 +305,10 @@ Preserve the full N stride between Z planes when slicing a dispatch.
 OP 3 writes pairs (maximum, sum of exponentials relative to maximum) at 2
 with shape `[chunk,W/16,2]`. Reduce consecutive 16-token blocks, with the
 same pairwise reduction tree in both kernels. Gather target logits at 5
-using starts at 3 and tokens at 4. Visit **every** vocabulary shard before
-OP 4. The host groups adjacent 512-row pages into shards of up to 16,384
+using starts at 3 and tokens at 4. Each shard writes distinct tiles and
+only the targets in its vocabulary range. Visit **every** shard, then
+publish all writes with one barrier before OP 4. The host groups adjacent
+512-row pages into shards of up to 16,384
 rows for D≥1024, or 512 otherwise. Use the actual shard extent to locate
 scale planes. Keep the LSE scratch until the merge. No full logits buffer
 is needed. Limit vocabulary work to 64 gathered rows per chunk and
@@ -360,6 +401,21 @@ Use the first prompt directly, then indirect dispatch. Zero all used
 triples on halt. Cap slices at four steps and read the actual step counter
 before the next slice. Ancestry has two banks of `beam*cache` u32 slots.
 
+For an active non-flush arrival of 1–16 bins, record the frontend, causal
+encoder, cross-KV, CTC and first live search slice in one command buffer.
+Use the pending visible count and reserve a full 16-bin quantum even on a
+partial arrival. A timestamp between stages separates their GPU durations
+without an intermediate fence. Publish stream counters only after both
+results are readable. A failure after submission requires reset. Flushes
+retain separate stages. A zero budget still submits the encoder work.
+
+When `beam_draft` is enabled, verify up to `min(15,budget-1)` proposed
+tokens after the prompt in a single greedy prefill. Read predictions in
+order through the first mismatch or terminal and resume from the accepted
+path. Keep Warp projection order independent of proposal count. Wider
+beams ignore proposals because a slot-zero match cannot determine the
+other paths, terminal ranking or captured Beam-3 candidates.
+
 ### sirloin_classifier
 
 For OP 0–2 bind 0 packed vocabulary, 1 FP32 activations or logits, 2 u32
@@ -414,23 +470,72 @@ Tree nodes are u32 token/position pairs.
 | --- | --- | --- |
 | 3 | `(ceil(D/32),treeCount)` | 0 vocabulary (weight BITS), 1 nodes, 4 positions, 5 FP32 embeddings. |
 | 4 | `(heads,treeCount)` | 0 FP32 QKV, 1 nodes, 2 ancestors with row stride, 5 attention output. |
-| 5 | `ceil(shardRows/32)` | 0 vocabulary (weight BITS), 1 mask, 2 LSE pairs, 4 FP32 input, 5 selected logits, 6 targets. Slice start by four rows and visit every shard. |
+| 5 | `(ceil(shardRows/32),ceil(sliceRows/4))` | 0 vocabulary (weight BITS), 1 mask, 2 LSE pairs, 4 FP32 input, 5 selected logits, 6 targets. Project up to 16 rows per submission and visit every shard. |
 | 6 | `treeEdges` | 2 LSE pairs, 5 selected logits in place, 6 edge parents. Normalize after all projections. |
+
+## coopmat
+
+Request with `RuntimeConfig.enable_coopmat` (`--coopmat`, off by default).
+The device must expose the KHR extension, Vulkan memory model, native RTE,
+half storage and arithmetic, and a nonsaturating subgroup-scope 16 × 16 × 16
+FP16 × FP16 → FP32 multiply-add in the compute stage. Select only native
+full-subgroup mode. Before enabling inference, run both production OPs
+with W16, W8 and W4. Check an offset input, 17 tokens, sentinel columns,
+split-K planes, speech bias and in-place residuals against exact dyadic
+products. Unsupported hardware, missing compiler support or a failed
+probe retains the existing projection kernels.
+
+Bindings are 0 packed weight shard, 1 input, 2 output. Use one physical
+subgroup per 16-token × 16-column tile. Require at least 16 input rows
+and multiples of 16 for K and selected output columns. Zero-fill token
+tails, keep every lane in both barriers and mask the final writes. Each
+tile stages the activations and transposed weight rows in two 256-half
+arrays and stores its accumulator in a 256-float tile. This opt-in mode
+rounds speech inputs to half and permits hardware matrix reduction order.
+
+| OP | Push and grid | Operation |
+| --- | --- | --- |
+| 0 | `[K,shardRows,N,shardBase,W,inputRow,S,start]`, `(shardRows/16,ceil(active/16),S)` | Qwen in/out/down. Read packed halves. Write FP32 at `(z*N+t)*W+shardBase+c` for global token `t`. |
+| 1 | `[K,shardRows,N,xOff,yOff,yStride,firstLocalRow,M,activation]`, `(M/16,ceil(N/16))` | Speech Auto/Tile. Apply bias then FUSION 0 plain, 1 add FP32 residual, or 2 GELU. Activation 0 uses FP32, 1 consumes packed halves, 2 emits packed GELU pairs. |
+
+Qwen retains its original 32-coefficient stripes starting at `32*z`
+and advancing by `32*S` with S = 1 or 8. Keep the global plane stride
+through sliced dispatches and fold planes in the original order. SwiGLU
+and vocabulary use their existing kernels. Compact speech offsets and
+output strides must be pair-aligned. Keep the ordinary path for W6,
+misaligned extents, Warp (including speculative verification), vocabulary
+and rounded logits.
+
+The host-only test build defines `BCI_COOPMAT_REFERENCE` to substitute
+a scalar FP32 tile product for the KHR instruction. This exercises both
+dispatchers, the partial token tile, split-K slicing at 128 rows and the
+speech epilogues on hosts without the extension. The reference module
+is never embedded in a runtime. KHR execution still needs a capable GPU.
 
 ## Probe entry points
 
 Use FUSION 0. OP defaults to 0 and is ignored by these probes. The
-rounding test may use OP 1 as a distinct pipeline cache key.
-No inference dispatch depends on cooperative matrices.
+rounding test may use OP 1 as a distinct pipeline cache key. The compact
+activation and cooperative probes use the production modules above.
 
 | Shader | Push and grid | Bindings and result |
 | --- | --- | --- |
 | warp_test | Empty, one group per 32 inputs | 0 FP32 inputs, 1 nine FP32 values per input (sum, min, max, XOR 16, broadcast 19, first lane ≥17, empty ballot, forced flag, physical subgroup ID or −1). |
 | round_test | `[pairCount]`, `ceil(pairCount/32)` | 0 vec2 inputs, 1 uvec4 per pair (packed half, two rounded FP32 bit patterns, finite flags). Exercise specialization 4. |
-| coopmat | `[K,M]`, `(M/16,N/16)` | One full physical subgroup. 0 Qwen weights with BITS 16, 8 or 4, 1 packed halves, 2 FP32 `[N,M]`. K, M and N must be multiples of 16. |
 
 Run the [workspace tests and synthetic replay](../README.md).
 For Vulkan replay, set `BCI_VULKAN_VALIDATION=1` to enable Khronos
 synchronization validation. Add `BCI_VULKAN_FORCE_SPLIT_LANE=1` for the
 split-lane check or `BCI_VULKAN_FORCE_VIRTUAL_SUBGROUP_16=1` for the
-virtual-16 path. Keep `--val-only` on every replay.
+virtual-16 path. Use `BCI_VULKAN_FORCE_PORTABLE=1` and
+`BCI_VULKAN_FORCE_SOFTWARE_HALF=1` to exercise the two fallbacks.
+Keep `--val-only` on every replay.
+
+For paired latency measurements, run the release library test
+`paired_live_replay_and_compact_activation_parity` with
+`--test-threads=1 --nocapture` and `BCI_VULKAN_BENCH=1`. Optionally set
+`BCI_VULKAN_BENCH_PACK` to an exported validation architecture stub
+containing `pack/` and `trial_0.f32`. Use a pack with at least two
+generated tokens. The test alternates order, discards two warmup pairs
+and prints 51-pair medians for wall and GPU time. The active-arrival
+measurements time the second 16-bin chunk after one untimed quantum.

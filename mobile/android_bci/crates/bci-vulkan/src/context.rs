@@ -6,6 +6,7 @@ use ash::vk;
 use std::{
     collections::HashMap,
     io::Cursor,
+    mem::ManuallyDrop,
     sync::{atomic::Ordering, Arc},
 };
 
@@ -74,7 +75,7 @@ impl Kernel {
         // Shared tiles use every invocation, including on forced-16 devices.
         // The narrow Qwen kernels (fusion 1) still use one logical warp.
         match (self.name, self.op, self.fusion) {
-            ("gemv_gemm", 1 | 4, _)
+            ("gemv_gemm" | "gemv_gemm_half_in" | "gemv_gemm_half_out", 1 | 4, _)
             | ("fettuccine_unet", 4, _)
             | ("sirloin_revision", 5, _)
             | ("sirloin_attention", 3, _)
@@ -101,25 +102,40 @@ const SETS_PER_POOL: usize = 512;
 const COMPUTE: vk::ShaderStageFlags = vk::ShaderStageFlags::COMPUTE;
 const BIND_POINT: vk::PipelineBindPoint = vk::PipelineBindPoint::COMPUTE;
 
-pub(crate) struct VkContext {
-    pub gpu: Arc<Device>,
+/// Device capabilities alone never authorize an optional inference path.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Features {
+    pub fp16_activations: bool,
+    pub native_half_mul: bool,
+    pub coopmat_enabled: bool,
+}
+
+// Keep everything a submitted command can reference together. Each Owned
+// handle also keeps the device, instance and dynamic loader alive.
+struct CommandResources {
     // Destruction follows declaration order, with the command pool first.
     pool: Owned<vk::CommandPool>,
-    cmd: vk::CommandBuffer,
     fence: Owned<vk::Fence>,
     timestamps: Option<Owned<vk::QueryPool>>,
     pipelines: HashMap<PipelineKey, Owned<vk::Pipeline>>,
     pools: Vec<Owned<vk::DescriptorPool>>,
-    sets: HashMap<[u64; 8], vk::DescriptorSet>,
     layout: Owned<vk::PipelineLayout>,
     descriptors: Owned<vk::DescriptorSetLayout>,
     cache: Cache,
     dummy: Buffer,
     staging: Option<Buffer>,
     retained: HashMap<u64, Buffer>,
+}
+
+pub(crate) struct VkContext {
+    pub gpu: Arc<Device>,
+    resources: ManuallyDrop<CommandResources>,
+    cmd: vk::CommandBuffer,
+    sets: HashMap<[u64; 8], vk::DescriptorSet>,
+    saved_pipelines: usize,
     pending: bool,
     software_half: bool,
-    coop: bool,
+    features: Features,
     pub submissions: u64,
     #[cfg(test)]
     pub(super) fault: Option<(bool, vk::Result)>,
@@ -127,9 +143,16 @@ pub(crate) struct VkContext {
 impl Drop for VkContext {
     fn drop(&mut self) {
         self.idle();
-        if !self.pending && !self.pipelines.is_empty() {
-            let _ = self.cache.save();
+        if self.pending {
+            // Both idle waits failed without device loss. There is no safe
+            // point to unmap memory or destroy any in-flight object. Leave
+            // the resources (including their device references) alive.
+            return;
         }
+        self.save_cache();
+        // SAFETY: The only manual drop, after completion or device loss.
+        // No field of resources is accessed after this point.
+        unsafe { ManuallyDrop::drop(&mut self.resources) }
     }
 }
 impl VkContext {
@@ -170,7 +193,7 @@ impl VkContext {
             let timestamps = if gpu.timestamp_bits > 0 {
                 let info = vk::QueryPoolCreateInfo::default()
                     .query_type(vk::QueryType::TIMESTAMP)
-                    .query_count(2);
+                    .query_count(3);
                 Some(owned!(
                     &gpu,
                     gpu.check("create timestamps", device.create_query_pool(&info, None))?,
@@ -215,51 +238,63 @@ impl VkContext {
         let cache = Cache::new(&gpu, cfg, engine)?;
         let dummy = gpu.host(32u32)?;
         dummy.clear()?;
-        let software_half = !gpu.caps.has_rounding_rte;
-        let mut ctx = Self {
-            gpu,
+        let software_half = !gpu.caps.has_rounding_rte
+            || std::env::var_os("BCI_VULKAN_FORCE_SOFTWARE_HALF").is_some_and(|v| v == "1");
+        let resources = CommandResources {
             pool,
-            cmd,
             fence,
             timestamps,
             pipelines: HashMap::new(),
             pools: Vec::new(),
-            sets: HashMap::new(),
             layout,
             descriptors,
             cache,
             dummy,
             staging: None,
             retained: HashMap::new(),
+        };
+        let mut ctx = Self {
+            gpu,
+            resources: ManuallyDrop::new(resources),
+            cmd,
+            sets: HashMap::new(),
+            saved_pipelines: 0,
             pending: false,
             software_half,
-            coop: false,
+            features: Features::default(),
             submissions: 0,
             #[cfg(test)]
             fault: None,
         };
-        ctx.startup_probes()?;
+        ctx.startup_probes(cfg)?;
         Ok(ctx)
     }
     #[cfg(test)]
     pub fn resource_counts(&self) -> (usize, u64, usize) {
         (
-            self.pipelines.len(),
+            self.resources.pipelines.len(),
             self.gpu.serial.load(Ordering::Relaxed),
             self.sets.len(),
         )
     }
     pub fn caps(&self) -> BackendCapabilities {
         let mut c = self.gpu.caps.clone();
-        c.has_coopmat = self.coop;
+        c.has_coopmat = self.features.coopmat_enabled;
         c.has_rounding_rte = !self.software_half;
         c
+    }
+    pub fn features(&self) -> Features {
+        self.features
     }
     pub fn record(&mut self) -> Result<Batch<'_>> {
         let mut b = Batch {
             ctx: self,
+            #[cfg(test)]
+            barriers: 0,
             indirect: None,
             elapsed: 0.0,
+            encode_marker: false,
+            encode_ms: 0.0,
         };
         b.begin()?;
         Ok(b)
@@ -267,24 +302,46 @@ impl VkContext {
     pub fn prewarm(&mut self, key: Kernel) -> Result<()> {
         self.pipeline(key).map(|_| ())
     }
-    fn pipeline(&mut self, key: Kernel) -> Result<vk::Pipeline> {
+    pub fn save_cache(&mut self) {
+        // Cache I/O is optional. Retry failures on teardown and avoid a
+        // second disk write if no new pipelines were compiled since open.
+        let count = self.resources.pipelines.len();
+        if count != self.saved_pipelines && matches!(self.resources.cache.save(), Ok(true)) {
+            self.saved_pipelines = count;
+        }
+    }
+    fn pipeline_key(&self, key: Kernel) -> PipelineKey {
         let gpu = &self.gpu;
         let variant = usize::from(!self.software_half) * 4
             + usize::from(!gpu.shuffle) * 2
             + usize::from(gpu.force16);
-        let pipeline_key = PipelineKey {
+        PipelineKey {
             kernel: key,
             variant,
-            local_size: key.local_size(gpu.local_size),
-        };
-        if let Some(p) = self.pipelines.get(&pipeline_key) {
+            local_size: if key.name == "coopmat" {
+                // The KHR tile belongs to a single *physical* subgroup,
+                // including on 16-wide Mali devices.
+                gpu.caps.subgroup_size
+            } else {
+                key.local_size(gpu.local_size)
+            },
+        }
+    }
+    fn pipeline(&mut self, key: Kernel) -> Result<vk::Pipeline> {
+        let pipeline_key = self.pipeline_key(key);
+        if let Some(p) = self.resources.pipelines.get(&pipeline_key) {
             return Ok(p.handle);
         }
         let shader = SHADERS
             .iter()
             .find(|x| x.0 == key.name)
             .ok_or_else(|| backend(format!("Missing shader {}", key.name)))?;
-        let words = ash::util::read_spv(&mut Cursor::new(shader.1[variant]))?;
+        self.compile_pipeline(pipeline_key, shader.1[pipeline_key.variant])
+    }
+    fn compile_pipeline(&mut self, pipeline_key: PipelineKey, code: &[u8]) -> Result<vk::Pipeline> {
+        let gpu = &self.gpu;
+        let key = pipeline_key.kernel;
+        let words = ash::util::read_spv(&mut Cursor::new(code))?;
         let info = vk::ShaderModuleCreateInfo::default().code(&words);
         let module = owned!(
             gpu,
@@ -299,14 +356,16 @@ impl VkContext {
             key.op,
             pipeline_key.local_size,
             u32::from(self.software_half),
+            u32::from(self.features.native_half_mul),
         ];
-        let entries = std::array::from_fn::<_, 5, _>(|id| vk::SpecializationMapEntry {
+        let entries = std::array::from_fn::<_, 6, _>(|id| vk::SpecializationMapEntry {
             constant_id: id as u32,
             offset: id as u32 * 4,
             size: 4,
         });
+        let compact = matches!(key.name, "gemv_gemm_half_in" | "gemv_gemm_half_out");
         let spec = vk::SpecializationInfo::default()
-            .map_entries(&entries)
+            .map_entries(&entries[..5 + usize::from(compact)])
             .data(buffer::bytes(&values));
         let mut stage = vk::PipelineShaderStageCreateInfo::default()
             .stage(COMPUTE)
@@ -318,10 +377,10 @@ impl VkContext {
         }
         let info = [vk::ComputePipelineCreateInfo::default()
             .stage(stage)
-            .layout(self.layout.handle)];
+            .layout(self.resources.layout.handle)];
         let pipeline = match unsafe {
             gpu.raw
-                .create_compute_pipelines(self.cache.handle.handle, &info, None)
+                .create_compute_pipelines(self.resources.cache.handle.handle, &info, None)
         } {
             Ok(p) => p[0],
             Err((partial, err)) => {
@@ -335,7 +394,8 @@ impl VkContext {
                 return gpu.check(&format!("create {key:?}"), Err(err));
             }
         };
-        self.pipelines
+        self.resources
+            .pipelines
             .insert(pipeline_key, owned!(gpu, pipeline, destroy_pipeline));
         Ok(pipeline)
     }
@@ -343,7 +403,8 @@ impl VkContext {
         if !Arc::ptr_eq(&buf.0.buffer.device, &self.gpu) {
             return Err(invalid("Buffer belongs to a different Vulkan device"));
         }
-        self.retained
+        self.resources
+            .retained
             .entry(buf.0.serial)
             .or_insert_with(|| buf.clone());
         Ok(())
@@ -354,7 +415,7 @@ impl VkContext {
         }
         let mut key = [0; 8];
         let mut infos = [vk::DescriptorBufferInfo::default(); 8];
-        let dummy = self.dummy.clone();
+        let dummy = self.resources.dummy.clone();
         for i in 0..8 {
             let buf = bindings.get(i).copied().flatten().unwrap_or(&dummy);
             self.retain(buf)?;
@@ -369,7 +430,7 @@ impl VkContext {
         }
         let gpu = &self.gpu;
         let index = self.sets.len() / SETS_PER_POOL;
-        if index >= self.pools.len() {
+        if index >= self.resources.pools.len() {
             let sizes = [vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::STORAGE_BUFFER,
                 descriptor_count: 8 * SETS_PER_POOL as u32,
@@ -377,7 +438,7 @@ impl VkContext {
             let info = vk::DescriptorPoolCreateInfo::default()
                 .pool_sizes(&sizes)
                 .max_sets(SETS_PER_POOL as u32);
-            self.pools.push(owned!(
+            self.resources.pools.push(owned!(
                 gpu,
                 gpu.check("create descriptor pool", unsafe {
                     gpu.raw.create_descriptor_pool(&info, None)
@@ -385,9 +446,9 @@ impl VkContext {
                 destroy_descriptor_pool
             ));
         }
-        let layouts = [self.descriptors.handle];
+        let layouts = [self.resources.descriptors.handle];
         let info = vk::DescriptorSetAllocateInfo::default()
-            .descriptor_pool(self.pools[index].handle)
+            .descriptor_pool(self.resources.pools[index].handle)
             .set_layouts(&layouts);
         let set = gpu.check("allocate descriptor set", unsafe {
             gpu.raw.allocate_descriptor_sets(&info)
@@ -437,7 +498,7 @@ impl VkContext {
             || unsafe {
                 self.gpu
                     .raw
-                    .wait_for_fences(&[self.fence.handle], true, u64::MAX)
+                    .wait_for_fences(&[self.resources.fence.handle], true, u64::MAX)
             },
             Err,
         );
@@ -459,13 +520,13 @@ impl VkContext {
         if off % 4 != 0 {
             return Err(invalid("Unaligned transfer offset"));
         }
-        if self.staging.is_none() {
-            self.staging = Some(self.gpu.allocate(
+        if self.resources.staging.is_none() {
+            self.resources.staging = Some(self.gpu.allocate(
                 (8 << 20).min(self.gpu.caps.max_storage_buffer_range),
                 Memory::Host,
             )?);
         }
-        let staging = self.staging.as_ref().unwrap().clone();
+        let staging = self.resources.staging.as_ref().unwrap().clone();
         for (i, chunk) in src.chunks(staging.size() as usize).enumerate() {
             staging.write(chunk, 0)?;
             let mut b = self.record()?;
@@ -490,14 +551,18 @@ struct Indirect {
 }
 pub(crate) struct Batch<'a> {
     ctx: &'a mut VkContext,
+    #[cfg(test)]
+    pub(super) barriers: usize,
     indirect: Option<Indirect>,
     elapsed: f64,
+    encode_marker: bool,
+    encode_ms: f64,
 }
 impl Drop for Batch<'_> {
     fn drop(&mut self) {
         self.ctx.idle();
         if !self.ctx.pending {
-            self.ctx.retained.clear();
+            self.ctx.resources.retained.clear();
         }
     }
 }
@@ -510,23 +575,42 @@ fn timestamp_delta(start: u64, end: u64, bits: u32) -> u64 {
         }
 }
 impl Batch<'_> {
+    pub fn features(&self) -> Features {
+        self.ctx.features()
+    }
     pub fn gpu(&self) -> &Arc<Device> {
         &self.ctx.gpu
+    }
+    /// Attribute the prefix of the first live search slice to the encoder
+    /// without submitting the command buffer or waiting for a host fence.
+    pub fn mark_encode_end(&mut self) {
+        let s = &self.ctx;
+        if let Some(t) = &s.resources.timestamps {
+            unsafe {
+                s.gpu.raw.cmd_write_timestamp(
+                    s.cmd,
+                    vk::PipelineStageFlags::COMPUTE_SHADER,
+                    t.handle,
+                    2,
+                );
+            }
+        }
+        self.encode_marker = true;
     }
     fn begin(&mut self) -> Result<()> {
         let s = &mut self.ctx;
         s.drain()?;
-        s.retained.clear();
+        s.resources.retained.clear();
         let gpu = &s.gpu;
         let d = &gpu.raw;
         unsafe {
             gpu.check(
                 "reset command pool",
-                d.reset_command_pool(s.pool.handle, vk::CommandPoolResetFlags::empty()),
+                d.reset_command_pool(s.resources.pool.handle, vk::CommandPoolResetFlags::empty()),
             )?;
             if gpu.stale.swap(false, Ordering::AcqRel) {
                 s.sets.clear();
-                for p in &s.pools {
+                for p in &s.resources.pools {
                     gpu.check(
                         "reset descriptor pool",
                         d.reset_descriptor_pool(p.handle, vk::DescriptorPoolResetFlags::empty()),
@@ -536,21 +620,32 @@ impl Batch<'_> {
             let info = vk::CommandBufferBeginInfo::default()
                 .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
             gpu.check("begin command buffer", d.begin_command_buffer(s.cmd, &info))?;
-            if let Some(t) = &s.timestamps {
-                d.cmd_reset_query_pool(s.cmd, t.handle, 0, 2);
+            if let Some(t) = &s.resources.timestamps {
+                // Reset the optional encoder boundary alongside the two
+                // endpoint queries, before the first compute dispatch.
+                d.cmd_reset_query_pool(s.cmd, t.handle, 0, 3);
                 d.cmd_write_timestamp(s.cmd, vk::PipelineStageFlags::TOP_OF_PIPE, t.handle, 0);
             }
         }
-        self.barrier();
         Ok(())
     }
-    fn barrier(&self) {
+    // Record dependencies immediately before their consumer. In particular
+    // the first indirect grid can be written by a *direct* prefill dispatch.
+    fn barrier(&mut self, indirect: bool) {
+        #[cfg(test)]
+        {
+            self.barriers += 1;
+        }
         let s = &self.ctx;
         let d = &s.gpu.raw;
         use vk::{AccessFlags as A, PipelineStageFlags as P};
-        let stages = P::COMPUTE_SHADER | P::TRANSFER | P::DRAW_INDIRECT;
+        let mut stages = P::COMPUTE_SHADER | P::TRANSFER;
         let write = A::SHADER_WRITE | A::TRANSFER_WRITE;
-        let all = write | A::SHADER_READ | A::TRANSFER_READ | A::INDIRECT_COMMAND_READ;
+        let mut all = write | A::SHADER_READ | A::TRANSFER_READ;
+        if indirect {
+            stages |= P::DRAW_INDIRECT;
+            all |= A::INDIRECT_COMMAND_READ;
+        }
         unsafe {
             if s.gpu.sync2 {
                 let stage2 = vk::PipelineStageFlags2::from_raw(stages.as_raw() as u64);
@@ -609,6 +704,18 @@ impl Batch<'_> {
         args: &[u32],
         grid: Grid,
     ) -> Result<()> {
+        self.barrier(self.indirect.is_some());
+        self.dispatch_independent(key, bindings, args, grid)
+    }
+    /// The first dispatch in a group must use `dispatch`. Subsequent
+    /// dispatches may share inputs but must touch disjoint output ranges.
+    pub fn dispatch_independent(
+        &mut self,
+        key: Kernel,
+        bindings: &[Option<&Buffer>],
+        args: &[u32],
+        grid: Grid,
+    ) -> Result<()> {
         if args.len() > 32
             || grid
                 .iter()
@@ -625,8 +732,21 @@ impl Batch<'_> {
         let d = &s.gpu.raw;
         unsafe {
             d.cmd_bind_pipeline(s.cmd, BIND_POINT, pipeline);
-            d.cmd_bind_descriptor_sets(s.cmd, BIND_POINT, s.layout.handle, 0, &[set], &[]);
-            d.cmd_push_constants(s.cmd, s.layout.handle, COMPUTE, 0, buffer::bytes(&push));
+            d.cmd_bind_descriptor_sets(
+                s.cmd,
+                BIND_POINT,
+                s.resources.layout.handle,
+                0,
+                &[set],
+                &[],
+            );
+            d.cmd_push_constants(
+                s.cmd,
+                s.resources.layout.handle,
+                COMPUTE,
+                0,
+                buffer::bytes(&push),
+            );
             if let Some(ind) = &mut self.indirect {
                 let id = ind
                     .grids
@@ -648,7 +768,6 @@ impl Batch<'_> {
                 d.cmd_dispatch(s.cmd, grid[0], grid[1], grid[2]);
             }
         }
-        self.barrier();
         Ok(())
     }
     pub fn copy(&mut self, src: &Buffer, dst: &Buffer, n: u64, from: u64, to: u64) -> Result<()> {
@@ -666,6 +785,7 @@ impl Batch<'_> {
             .size(n)
             .src_offset(from)
             .dst_offset(to)];
+        self.barrier(false);
         unsafe {
             self.ctx.gpu.raw.cmd_copy_buffer(
                 self.ctx.cmd,
@@ -674,11 +794,11 @@ impl Batch<'_> {
                 &region,
             );
         }
-        self.barrier();
         Ok(())
     }
     pub fn zero(&mut self, dst: &Buffer) -> Result<()> {
         self.ctx.retain(dst)?;
+        self.barrier(false);
         unsafe {
             self.ctx.gpu.raw.cmd_fill_buffer(
                 self.ctx.cmd,
@@ -688,7 +808,6 @@ impl Batch<'_> {
                 0,
             );
         }
-        self.barrier();
         Ok(())
     }
     pub fn split(&mut self) -> Result<()> {
@@ -701,6 +820,20 @@ impl Batch<'_> {
     pub fn submit(mut self) -> Result<f64> {
         self.finish()?;
         Ok(self.elapsed)
+    }
+    /// Inspect GPU control words only after publication. Start recording
+    /// another slice only if the search still needs one.
+    pub fn submit_slice(
+        &mut self,
+        done: impl FnOnce() -> Result<bool>,
+    ) -> Result<Option<(f64, f64)>> {
+        self.finish()?;
+        if done()? {
+            Ok(Some((self.encode_ms, self.elapsed - self.encode_ms)))
+        } else {
+            self.begin()?;
+            Ok(None)
+        }
     }
     fn finish(&mut self) -> Result<()> {
         self.direct()?;
@@ -723,19 +856,21 @@ impl Batch<'_> {
                 &[],
                 &[],
             );
-            if let Some(t) = &s.timestamps {
+            if let Some(t) = &s.resources.timestamps {
                 d.cmd_write_timestamp(s.cmd, P::BOTTOM_OF_PIPE, t.handle, 1);
             }
             gpu.check("end command buffer", d.end_command_buffer(s.cmd))?;
-            gpu.check("reset fence", d.reset_fences(&[s.fence.handle]))?;
+            gpu.check("reset fence", d.reset_fences(&[s.resources.fence.handle]))?;
             let commands = [s.cmd];
             let submits = [vk::SubmitInfo::default().command_buffers(&commands)];
             #[cfg(test)]
             let fault = s.fault.take_if(|f| !f.0).map(|(_, e)| e);
             #[cfg(not(test))]
             let fault: Option<vk::Result> = None;
-            let submit =
-                fault.map_or_else(|| d.queue_submit(gpu.queue, &submits, s.fence.handle), Err);
+            let submit = fault.map_or_else(
+                || d.queue_submit(gpu.queue, &submits, s.resources.fence.handle),
+                Err,
+            );
             if let Err(err) = gpu.check("queue_submit", submit) {
                 // No fence will signal on rejection. Wait for the device
                 // before releasing the batch's last references to its buffers.
@@ -748,21 +883,28 @@ impl Batch<'_> {
         s.pending = true;
         s.submissions += 1;
         s.drain()?;
-        if let Some(t) = &s.timestamps {
-            let mut ticks = [0u64; 2];
+        if let Some(t) = &s.resources.timestamps {
+            let mut ticks = [0u64; 3];
             let gpu = &s.gpu;
             gpu.check("read GPU timestamps", unsafe {
                 gpu.raw.get_query_pool_results(
                     t.handle,
                     0,
-                    &mut ticks,
+                    &mut ticks[..2 + usize::from(self.encode_marker)],
                     vk::QueryResultFlags::TYPE_64 | vk::QueryResultFlags::WAIT,
                 )
             })?;
-            self.elapsed += timestamp_delta(ticks[0], ticks[1], gpu.timestamp_bits) as f64
-                * gpu.props.limits.timestamp_period as f64
-                * 1e-6;
+            let ms = |end| {
+                timestamp_delta(ticks[0], end, gpu.timestamp_bits) as f64
+                    * gpu.props.limits.timestamp_period as f64
+                    * 1e-6
+            };
+            self.elapsed += ms(ticks[1]);
+            if self.encode_marker {
+                self.encode_ms = ms(ticks[2]).min(self.elapsed);
+            }
         }
+        self.encode_marker = false;
         Ok(())
     }
 }

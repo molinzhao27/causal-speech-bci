@@ -69,6 +69,12 @@ pub(super) fn add_qwen_json(out: &mut Value, qwen: &QwenTelemetry) {
 
 pub(super) fn add_live_qwen_json(out: &mut Value, r: &ConversationPrediction) {
     add_qwen_json(out, &r.qwen);
+    if r.qwen.live_qwen_calls > 0 {
+        out["live_qwen_calls"] = json!(r.qwen.live_qwen_calls);
+    }
+    if r.qwen.live_qwen_skipped_margin > 0 {
+        out["live_qwen_skipped_margin"] = json!(r.qwen.live_qwen_skipped_margin);
+    }
     if !r.live_qwen_error.is_empty() {
         out["live_qwen_error"] = json!(r.live_qwen_error);
     }

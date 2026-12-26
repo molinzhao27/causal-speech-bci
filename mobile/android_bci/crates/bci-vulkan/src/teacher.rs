@@ -194,11 +194,14 @@ impl Teacher {
             self.count,
             0,
         ];
-        for start in (0..self.count).step_by(4) {
+        // Each shader workgroup projects four consecutive tree nodes.
+        const NODES_PER_SLICE: u32 = 16;
+        for start in (0..self.count).step_by(NODES_PER_SLICE as usize) {
             if start > 0 {
                 b.split()?;
             }
             push[15] = start;
+            let groups = (self.count - start).min(NODES_PER_SLICE).div_ceil(4);
             for s in &v.shards {
                 push[12] = s.first;
                 push[13] = s.rows;
@@ -214,7 +217,7 @@ impl Teacher {
                         &self.targets
                     ],
                     &push,
-                    [s.rows.div_ceil(32), 1, 1],
+                    [s.rows.div_ceil(32), groups, 1],
                 )?;
             }
         }

@@ -68,15 +68,13 @@ impl Beam {
     }
     pub fn run(
         &self,
-        ctx: &mut VkContext,
+        mut b: Batch<'_>,
         requested: u32,
         mut step: impl FnMut(&mut Batch<'_>, u32) -> Result<()>,
-    ) -> Result<f64> {
+    ) -> Result<(f64, f64)> {
         let slice = if requested == 0 { 4 } else { requested.min(4) };
-        let mut gpu = 0.;
         let mut first = 0;
-        while first < self.budget {
-            let mut b = ctx.record()?;
+        loop {
             let end = (first + slice).min(self.budget);
             for j in first..end {
                 // Prefill always runs. A stop clears remaining grids in this
@@ -86,17 +84,20 @@ impl Beam {
                 }
                 step(&mut b, j)?;
             }
-            gpu += b.submit()?;
-            let header = self.control.read::<u32>(3, 0)?;
-            if header[0] != 0 {
-                break;
+            if let Some(times) = b.submit_slice(|| {
+                let header = self.control.read::<u32>(3, 0)?;
+                if header[0] != 0 {
+                    return Ok(true);
+                }
+                if header[2] < end || header[2] >= self.budget {
+                    return Err(backend("Invalid GPU beam progress"));
+                }
+                first = header[2];
+                Ok(false)
+            })? {
+                return Ok(times);
             }
-            if header[2] < end || header[2] >= self.budget {
-                return Err(backend("Invalid GPU beam progress"));
-            }
-            first = header[2];
         }
-        Ok(gpu)
     }
 }
 

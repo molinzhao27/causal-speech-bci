@@ -72,14 +72,19 @@ data class QwenTelemetry(
     val rolledBack: Boolean,
     val memoHit: Boolean,
     val liveQwenMs: Double?,
+    val liveCalls: Int = 0,
+    val marginSkips: Int = 0,
 ) {
     companion object {
         fun parse(json: JSONObject): QwenTelemetry? {
-            if (json.isNull("cache_hit_tokens")) return null
+            val calls = json.optInt("live_qwen_calls").coerceAtLeast(0)
+            val skips = json.optInt("live_qwen_skipped_margin").coerceAtLeast(0)
+            if (json.isNull("cache_hit_tokens") && calls == 0 && skips == 0) return null
             return QwenTelemetry(
                 json.optInt("cache_hit_tokens").coerceAtLeast(0),
                 json.optInt("advanced_tokens").coerceAtLeast(0),
                 json.optBoolean("rolled_back"), json.optBoolean("memo_hit"), json.finite("live_qwen_ms"),
+                calls, skips,
             )
         }
     }

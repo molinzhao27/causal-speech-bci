@@ -174,6 +174,40 @@ fn mixed_mode_reports_share_encoder_and_revision_excludes_flush() {
 }
 
 #[test]
+fn speech_replay_drafts_only_the_previous_greedy_display() {
+    let tmp = TempDir::new();
+    let path = write(&tmp, &corpus(vec![row(48)]));
+    let options = ReplayOptions {
+        modes: "greedy,beam3".into(),
+        policy: DecodePolicy::ConfLa3,
+        run_probes: Some(false),
+        ..ReplayOptions::validation()
+    };
+    for enabled in [true, false] {
+        let (mut engine, state) = session(
+            2048,
+            RuntimeConfig {
+                beam_draft: enabled,
+                ..Default::default()
+            },
+        );
+        replay::speech(&path, &options, &mut engine, None).unwrap();
+        let state = state.lock().unwrap();
+        let drafts: Vec<_> = state
+            .drafts
+            .iter()
+            .filter(|(width, _)| *width == 1)
+            .collect();
+        assert!(drafts[0].1.is_empty());
+        assert_eq!(drafts[1].1, if enabled { vec![0] } else { vec![] });
+        assert!(state
+            .drafts
+            .iter()
+            .all(|(width, tail)| *width == 1 || tail.is_empty()));
+    }
+}
+
+#[test]
 fn future_probe_detects_prior_deltas_and_skips_when_requested() {
     let tmp = TempDir::new();
     let (mut engine, s) = session(2048, RuntimeConfig::default());
@@ -593,6 +627,29 @@ fn paired_live_replay_filters_widths_and_counts_only_changed_arrivals() {
     let off = replay::studio(&path, &options, &mut engine, Some(&mut lm)).unwrap();
     assert_eq!(off["paired_mismatches"], 0);
     assert!(off.get("live_qwen").is_none());
+}
+
+#[test]
+fn soak_uses_one_pacer_and_completes_the_requested_duration() {
+    let tmp = TempDir::new();
+    let path = write(&tmp, &studio_library(&tmp));
+    let (mut model, _) = Scripted::new(2048);
+    model.m.in_channels = 512;
+    let mut engine = StreamingSession::with_backends(
+        StreamingBackend::Extended(Box::new(model)),
+        None,
+        tokenizer(),
+        RuntimeConfig::default(),
+    )
+    .unwrap();
+    let mut opts = ReplayOptions::validation();
+    assert!(replay::studio_soak(&path, &opts, &mut engine, 1).is_err());
+    opts.paced = true;
+    let report = replay::studio_soak(&path, &opts, &mut engine, 1).unwrap();
+    assert_eq!(report["soak"]["effective_bins"], 80);
+    assert_eq!(report["chunk_ms"].as_array().unwrap().len(), 5);
+    assert_eq!(report["backlog_completion_ms"].as_array().unwrap().len(), 5);
+    assert!(report["soak_elapsed_ms"].as_f64().unwrap() >= 1280.);
 }
 
 #[test]

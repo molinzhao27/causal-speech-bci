@@ -45,6 +45,8 @@ fn report(c: &BackendCapabilities) -> Value {
         "min_storage_offset_alignment": c.min_storage_offset_alignment,
         "max_storage_buffer_range": c.max_storage_buffer_range,
         "has_fp16": c.has_fp16,
+        "has_storage16": c.has_storage16,
+        "has_rounding_rte": c.has_rounding_rte,
         "has_int8": c.has_int8,
         "has_coopmat": c.has_coopmat,
         "has_neon": c.has_neon,
@@ -202,7 +204,22 @@ impl StudioHandle {
         hysteresis_delta: f64,
         word_boundary_only: i32,
     ) -> Result<()> {
-        if !matches!(enabled, 0 | 1) || !matches!(word_boundary_only, 0 | 1) {
+        self.set_live_qwen_with_margin(enabled, lambda, hysteresis_delta, word_boundary_only, 0.)
+    }
+
+    pub(crate) fn set_live_qwen_with_margin(
+        &self,
+        enabled: i32,
+        lambda: f64,
+        hysteresis_delta: f64,
+        word_boundary_only: i32,
+        margin_threshold: f64,
+    ) -> Result<()> {
+        if !matches!(enabled, 0 | 1)
+            || !matches!(word_boundary_only, 0 | 1)
+            || !margin_threshold.is_finite()
+            || margin_threshold < 0.
+        {
             return Err(invalid("Invalid Studio live Qwen setting"));
         }
         let mut state = self.lock();
@@ -223,6 +240,7 @@ impl StudioHandle {
             hysteresis_delta,
             include_suffix: false,
             word_boundary_only: word_boundary_only != 0,
+            margin_threshold,
         };
         controller.set_live_qwen_rescore(Some(config), Some(rescore.model.as_mut()))
     }
@@ -240,6 +258,7 @@ impl StudioHandle {
         day: i32,
         day_start: Option<u32>,
         eof: bool,
+        max_output_bytes: usize,
     ) -> Result<CString> {
         let mut state = self.lock();
         let Studio {
@@ -256,7 +275,15 @@ impl StudioHandle {
         }
         let mut out = replay::prediction_json(&prediction);
         out["is_eof"] = eof.into();
-        let result = encode(&out);
+        // Check the JNI destination while still holding the session lock.
+        // Losing an already-consumed packet requires an explicit reset.
+        let result = encode(&out).and_then(|json| {
+            if json.as_bytes().len() > max_output_bytes {
+                Err(invalid("Prediction exceeds session buffer"))
+            } else {
+                Ok(json)
+            }
+        });
         if result.is_err() {
             controller.poison();
         }

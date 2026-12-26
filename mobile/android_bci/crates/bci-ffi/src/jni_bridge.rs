@@ -490,6 +490,29 @@ pub extern "system" fn Java_org_bitexperiments_bci_NativeBridge_studioSetLiveQwe
 }
 
 #[no_mangle]
+pub extern "system" fn Java_org_bitexperiments_bci_NativeBridge_studioSetLiveQwenRescoreWithMargin(
+    env: JNIEnv<'_>,
+    _this: JObject<'_>,
+    id: jlong,
+    enabled: jboolean,
+    lambda: jdouble,
+    hysteresis: jdouble,
+    word_boundary_only: jboolean,
+    margin_threshold: jdouble,
+) {
+    invoke(env, "studioSetLiveQwenRescoreWithMargin", |_| {
+        studio(id)?.set_live_qwen_with_margin(
+            i32::from(enabled),
+            lambda,
+            hysteresis,
+            i32::from(word_boundary_only),
+            margin_threshold,
+        )?;
+        Ok(())
+    })
+}
+
+#[no_mangle]
 pub extern "system" fn Java_org_bitexperiments_bci_NativeBridge_studioReset(
     env: JNIEnv<'_>,
     _this: JObject<'_>,
@@ -557,11 +580,14 @@ pub extern "system" fn Java_org_bitexperiments_bci_NativeBridge_studioStepJson(
         // exclusively owned by the serial session. Read only the declared
         // aligned prefix. The input borrow ends before writing the result.
         let samples = unsafe { slice::from_raw_parts(data, count) };
-        let prediction = handle.step(samples, day, Some(day_start as u32), eof != 0)?;
+        let prediction = handle.step(
+            samples,
+            day,
+            Some(day_start as u32),
+            eof != 0,
+            capacity.min(jint::MAX as usize),
+        )?;
         let bytes = prediction.as_bytes();
-        if bytes.len() > capacity || bytes.len() > jint::MAX as usize {
-            return Err(Argument(OP, "Prediction exceeds session buffer"));
-        }
         // SAFETY: dst is writable and large enough. The JSON is a separate
         // native allocation. Kotlin consumes exactly the returned length.
         unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len()) };

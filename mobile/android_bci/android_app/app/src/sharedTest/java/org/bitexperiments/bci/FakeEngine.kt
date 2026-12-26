@@ -41,6 +41,7 @@ internal class FakeEngine : Engine {
     var onIncrementalQwen: (Boolean) -> Unit = {}
     var onLiveQwen: (QwenSettings) -> Unit = {}
     val liveOptions = mutableListOf<QwenSettings>()
+    val activeMargin get() = liveOptions.lastOrNull()?.takeIf { it.live }?.marginThreshold ?: 0.0
     var onClose: () -> Unit = {}
     var onOpen: (Settings) -> Unit = {}
     var onDecode: () -> Unit = {}

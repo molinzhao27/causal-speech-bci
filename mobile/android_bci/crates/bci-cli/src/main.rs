@@ -15,6 +15,9 @@ fn replay_command(command: &Command) -> Result<Value> {
     let opts = &command.options;
     match &command.job {
         Job::SelfTest => checks::run(cfg),
+        Job::ThermalSample => Ok(json!({
+            "split":"val", "thermal_headroom": bci_core::telemetry::thermal_headroom(),
+        })),
         Job::Offline { pack, corpus } => {
             let source = PackSource::from_dir(pack);
             let model = match cfg.backend {
@@ -62,6 +65,8 @@ fn replay_command(command: &Command) -> Result<Value> {
             pack,
             corpus,
             studio,
+            separate_arrivals,
+            soak_seconds,
             qwen,
             turn_beam,
             mbr_temperature,
@@ -101,7 +106,15 @@ fn replay_command(command: &Command) -> Result<Value> {
                 } else {
                     corpus.clone()
                 };
-                replay::studio(&path, &options, &mut engine, model)
+                engine.set_live_chaining(!separate_arrivals);
+                let mut report = if let Some(seconds) = soak_seconds {
+                    replay::studio_soak(&path, &options, &mut engine, *seconds)
+                } else {
+                    replay::studio(&path, &options, &mut engine, model)
+                }?;
+                report["separate_arrivals"] = json!(separate_arrivals);
+                report["chained_arrivals"] = json!(engine.chained_arrivals());
+                Ok(report)
             } else {
                 let mut report = replay::speech(corpus, &options, &mut engine, model)?;
                 report["closed_gate_backend"] =
@@ -132,6 +145,9 @@ fn run() -> Result<()> {
     })?;
     bci_cpu::configure_threads(command.threads as usize)?;
     let mut report = replay_command(&command)?;
+    report["beam_draft"] = json!(command.runtime.beam_draft);
+    report["fp16_activations"] = json!(command.runtime.enable_fp16_activations);
+    report["enable_coopmat"] = json!(command.runtime.enable_coopmat);
     // Count validation diagnostics after all engines and queues are dropped.
     let (errors, warnings) = bci_vulkan::validation_counts();
     if errors != 0 {

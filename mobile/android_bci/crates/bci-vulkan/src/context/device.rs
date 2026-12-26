@@ -273,11 +273,13 @@ impl Device {
             }
             let enabled = |key| std::env::var_os(key).is_some_and(|v| v == "1");
             let split = cfg.force_split_lane || enabled("BCI_VULKAN_FORCE_SPLIT_LANE");
+            let portable = enabled("BCI_VULKAN_FORCE_PORTABLE");
             let force16 = cfg.force_virtual_subgroup16
                 || split
                 || enabled("BCI_VULKAN_FORCE_VIRTUAL_SUBGROUP_16");
             let coop = cfg.enable_coopmat
                 && !force16
+                && !portable
                 && has(&exts, khr::cooperative_matrix::NAME)
                 && SHADERS.iter().any(|s| s.0 == "coopmat");
             let mut p11 = vk::PhysicalDeviceVulkan11Properties::default();
@@ -343,7 +345,8 @@ impl Device {
                 max_storage_buffer_range: p11
                     .max_memory_allocation_size
                     .min(props.limits.max_storage_buffer_range as u64),
-                has_fp16: b.shader_float16 != 0 && a.storage_buffer16_bit_access != 0,
+                has_fp16: b.shader_float16 != 0,
+                has_storage16: b.shader_float16 != 0 && a.storage_buffer16_bit_access != 0,
                 has_int8: b.shader_int8 != 0 && b.storage_buffer8_bit_access != 0,
                 has_rounding_rte: p12.shader_rounding_mode_rte_float16 != 0,
                 ..Default::default()
@@ -362,11 +365,10 @@ impl Device {
                 .maintenance4(c.maintenance4 != 0);
             let coop_probe = coop
                 && cm.cooperative_matrix != 0
-                && caps.has_fp16
+                && caps.has_storage16
                 && caps.has_rounding_rte
                 && b.vulkan_memory_model != 0
                 && shuffle
-                && subgroup == local_size
                 && pc
                     .cooperative_matrix_supported_stages
                     .contains(vk::ShaderStageFlags::COMPUTE)
@@ -412,7 +414,7 @@ impl Device {
                 caps,
                 sync2,
                 full,
-                shuffle,
+                shuffle: shuffle && !portable,
                 local_size,
                 force16,
                 coop_probe,

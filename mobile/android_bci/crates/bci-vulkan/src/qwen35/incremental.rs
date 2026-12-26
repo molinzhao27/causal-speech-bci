@@ -1,6 +1,7 @@
 //! A turn owns its prefix. Tail-only graphs read that prefix without changing
 //! its length, and an advancing graph publishes its new length only on success.
 use super::*;
+use bci_types::incremental::QWEN_MEMO_LIMIT;
 
 type MemoKey = (Qwen35Format, bool, Vec<String>);
 
@@ -218,6 +219,9 @@ impl Qwen35IncrementalSession for Session {
                 }
             })
             .collect();
+        if self.memo.len() >= QWEN_MEMO_LIMIT && !self.memo.contains_key(&key) {
+            self.memo.clear();
+        }
         self.memo.insert(
             key,
             Memo {

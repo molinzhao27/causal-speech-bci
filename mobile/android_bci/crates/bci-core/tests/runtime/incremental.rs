@@ -320,6 +320,120 @@ fn failed_prefill_recovers_cold_but_device_loss_requires_reset() {
 }
 
 #[test]
+fn acoustic_margin_ignores_aliases_skips_at_equality_and_reopens_close_contests() {
+    let mut rig = Rig::new(1024, DecodePolicy::Unconstrained);
+    rig.live(LiveRescoreConfig {
+        margin_threshold: 1.5,
+        word_boundary_only: true,
+        ..Default::default()
+    });
+    let first = beam(&[0, 1, 2], -2.);
+    let alias = beam(&[7, 1, 2, 8], -2.05);
+    let mut other = beam(&[0, 3, 2], -3.499);
+    rig.speech.lock().unwrap().live_paths = vec![first.clone(), alias.clone(), other.clone()];
+    rig.cache.lock().unwrap().scores = vec![-8., 0.];
+    let close = rig.send();
+    assert_eq!(close.words, ["the", "red", "car"]);
+    assert_eq!(close.qwen.live_qwen_calls, 1);
+    assert_eq!(replay::prediction_json(&close)["live_qwen_calls"], 1);
+    assert_eq!(close.qwen.live_qwen_skipped_margin, 0);
+    // Even with an old divergent display, neither the forced Whisper
+    // comparator nor Qwen is needed for a clear acoustic decision.
+    other.acoustic_tail_sum = -3.5;
+    rig.speech.lock().unwrap().live_paths[2] = other;
+    let clear = rig.send();
+    assert_eq!(clear.words, ["the", "green", "car"]);
+    assert_eq!(clear.qwen.live_qwen_calls, 0);
+    assert!(!clear.qwen.qwen_scored && !clear.qwen.memo_hit);
+    let json = replay::prediction_json(&clear);
+    assert_eq!(json["live_qwen_skipped_margin"], 1);
+    assert!(json.get("cache_hit_tokens").is_none());
+    assert!(json.get("live_qwen_ms").is_none());
+    rig.speech.lock().unwrap().live_paths[2].acoustic_tail_sum = -2.1;
+    assert_eq!(rig.send().words, ["the", "red", "car"]);
+    rig.speech.lock().unwrap().live_paths = vec![first, alias];
+    let identical = rig.send();
+    assert_eq!(identical.words, ["the", "green", "car"]);
+    assert_eq!(identical.qwen.live_qwen_skipped_margin, 1);
+    assert_eq!(rig.speech.lock().unwrap().forced, 0);
+    assert_eq!(rig.cache.lock().unwrap().live, 2);
+}
+
+#[test]
+fn live_scoring_cannot_replace_an_empty_acoustic_winner_with_words() {
+    // One false wake, then silence. Whisper prefers "no words yet" in both
+    // cases, by a wide lead or by less than the 1.5 nat margin.
+    for (margin, blank, word) in [(0., -0.05, -6.), (1.5, -0.4, -1.3)] {
+        let mut rig = Rig::default();
+        rig.live(LiveRescoreConfig {
+            margin_threshold: margin,
+            ..Default::default()
+        });
+        rig.speech.lock().unwrap().live_paths =
+            vec![beam(&[], blank), beam(&[0], word), beam(&[1], -7.)];
+        for i in 0..4 {
+            let p = rig.packet(if i == 0 { 1. } else { 0. }).unwrap();
+            assert!(p.words.is_empty() && p.endpoint == Endpoint::None);
+            assert_eq!(p.awake, i < 3, "four empty proposals cancel the wake");
+        }
+        assert_eq!(rig.cache.lock().unwrap().live, 0);
+    }
+}
+
+#[test]
+fn an_empty_rival_blocks_confidence_from_agreement_between_words() {
+    let mut rig = Rig::default();
+    rig.live(LiveRescoreConfig::default());
+    let mut paths = vec![beam(&[0, 1], -1.3), beam(&[], -1.35), beam(&[0, 3], -1.7)];
+    for path in &mut paths {
+        path.hypothesis.token_logprobs.fill(-0.6);
+    }
+    rig.speech.lock().unwrap().live_paths = paths;
+    for _ in 0..4 {
+        // exp(-0.6) is below the 0.75 commitment threshold.
+        let p = rig.send();
+        assert_eq!((p.words.len(), p.stable), (2, 0));
+    }
+}
+
+#[test]
+fn a_margin_skip_still_compares_the_winner_with_the_display() {
+    let mut rig = Rig::default();
+    rig.live(LiveRescoreConfig {
+        margin_threshold: 1.5,
+        ..Default::default()
+    });
+    rig.cache.lock().unwrap().scores = vec![0.];
+    assert_eq!(rig.send().words, ["the", "green", "car"]);
+    // The displayed text left the beam, so no finished path contradicts
+    // the new one. Forced Whisper scores do not favor the rewrite.
+    rig.speech.lock().unwrap().live_paths =
+        vec![beam(&[0, 3, 2], -2.3), beam(&[7, 3, 2, 8], -2.35)];
+    let p = rig.send();
+    assert_eq!(p.qwen.live_qwen_skipped_margin, 1);
+    assert_eq!(p.words, ["the", "green", "car"]);
+    assert_eq!(rig.speech.lock().unwrap().forced, 2);
+}
+
+#[test]
+fn zero_margin_preserves_live_scoring_and_invalid_thresholds_are_rejected() {
+    for threshold in [-0.1, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert!(LiveIncrementalRescorer::new(LiveRescoreConfig {
+            margin_threshold: threshold,
+            ..Default::default()
+        })
+        .is_err());
+    }
+    let mut rig = Rig::default();
+    rig.live(LiveRescoreConfig::default());
+    rig.speech.lock().unwrap().live_paths[1].acoustic_tail_sum = -20.;
+    let ungated = rig.send();
+    assert_eq!(ungated.qwen.live_qwen_calls, 1);
+    assert_eq!(ungated.qwen.live_qwen_skipped_margin, 0);
+    assert_eq!(rig.cache.lock().unwrap().live, 1);
+}
+
+#[test]
 fn live_rewrites_use_joint_per_token_margin_and_rejection_cannot_vote_for_eos() {
     let mut rig = Rig::default();
     rig.turn(true);

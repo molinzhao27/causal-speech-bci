@@ -8,7 +8,7 @@ use crate::{
     teacher::Teacher,
     tokenizer::WhisperTokenizer,
     unet::layer_norm,
-    weights::{embedding, Fusion, Linear, Projection, Weights},
+    weights::{embedding, Activation, Fusion, Linear, Projection, Tensor, Weights},
     *,
 };
 use half::f16;
@@ -27,6 +27,8 @@ pub(crate) struct Model {
 }
 struct Graph {
     model: Model,
+    fused_norm: bool,
+    half_ffn: bool,
     weights: Weights,
     tok: WhisperTokenizer,
     positions: Buffer,
@@ -71,24 +73,144 @@ fn linear(order: Projection, fusion: Fusion) -> Linear {
         ..Default::default()
     }
 }
+/// Once attention has consumed QKV, the same storage holds the biased
+/// projection delta. The next norm updates the FP32 residual in place.
+struct Block<'a> {
+    graph: &'a Graph,
+    s: &'a Scratch,
+    x: &'a Buffer,
+    n: u32,
+    residual_offset: u32,
+    order: Projection,
+}
+impl Block<'_> {
+    fn add_norm(
+        &self,
+        b: &mut Batch<'_>,
+        (input, mut project): (&Buffer, Linear),
+        weight: &Tensor,
+        norm: &Tensor,
+        output: &Buffer,
+        last: u32,
+    ) -> Result<()> {
+        let first = self.n - last;
+        if !self.graph.fused_norm {
+            project.fusion = Fusion::Residual;
+            project.run(b, weight, input, self.x, self.n)?;
+            return layer_norm(b, norm, self.x, output, last, false, first);
+        }
+        project.run(b, weight, input, &self.s.qkv, self.n)?;
+        // The last decoder layer needs only the prediction rows. Earlier
+        // rows have no remaining readers once self-attention appended KV.
+        b.dispatch(
+            k("sirloin_frontend", 6),
+            bind![&self.s.qkv, norm.single(), None, output, self.x],
+            &[
+                norm.spec.cols,
+                0,
+                first * norm.spec.cols,
+                0,
+                self.residual_offset,
+            ],
+            [last, 1, 1],
+        )
+    }
+    fn attention_output(
+        &self,
+        b: &mut Batch<'_>,
+        key: &str,
+        projection: &str,
+        next: &str,
+    ) -> Result<()> {
+        let w = &self.graph.weights;
+        let input = Linear {
+            order: self.order,
+            x_offset: if projection == "out" {
+                self.residual_offset
+            } else {
+                0
+            },
+            ..Default::default()
+        };
+        self.add_norm(
+            b,
+            (&self.s.norm, input),
+            &w[&format!("{key}.{projection}")],
+            &w[&format!("{key}.{next}")],
+            &self.s.norm,
+            self.n,
+        )
+    }
+    fn ffn(
+        &self,
+        b: &mut Batch<'_>,
+        key: &str,
+        next: &str,
+        output: &Buffer,
+        last: u32,
+    ) -> Result<()> {
+        let w = &self.graph.weights;
+        Linear {
+            activation: self.graph.activation("fc1"),
+            ..linear(self.order, Fusion::Gelu)
+        }
+        .run(
+            b,
+            &w[&format!("{key}.fc1")],
+            &self.s.norm,
+            &self.s.ffn,
+            self.n,
+        )?;
+        let fc2 = Linear {
+            activation: self.graph.activation("fc2"),
+            order: self.order,
+            ..Default::default()
+        };
+        self.add_norm(
+            b,
+            (&self.s.ffn, fc2),
+            &w[&format!("{key}.fc2")],
+            &w[next],
+            output,
+            last,
+        )
+    }
+}
+
 impl Graph {
+    fn activation(&self, name: &str) -> Activation {
+        match (self.half_ffn, name) {
+            (true, "fc1") => Activation::HalfOutput,
+            (true, "fc2") => Activation::HalfInput,
+            _ => Activation::Fp32,
+        }
+    }
     fn warm(&self, ctx: &mut VkContext) -> Result<()> {
         let w = &self.weights;
+        let residual = if self.fused_norm {
+            ctx.prewarm(k("sirloin_frontend", 6))?;
+            Fusion::None
+        } else {
+            Fusion::Residual
+        };
         for (stack, n) in [("enc", self.model.enc), ("dec", self.model.dec)] {
             for l in 0..n {
                 for (name, fusion) in [
                     ("qkv", Fusion::None),
-                    ("out", Fusion::Residual),
+                    ("out", residual),
                     ("fc1", Fusion::Gelu),
-                    ("fc2", Fusion::Residual),
+                    ("fc2", residual),
                     ("cross_q", Fusion::None),
-                    ("cross_out", Fusion::Residual),
+                    ("cross_out", residual),
                 ] {
                     if stack == "enc" && name.starts_with("cross") {
                         continue;
                     }
-                    linear(Projection::Auto, fusion)
-                        .warm(ctx, &w[&format!("{stack}.{l}.{name}")])?;
+                    Linear {
+                        activation: self.activation(name),
+                        ..linear(Projection::Auto, fusion)
+                    }
+                    .warm(ctx, &w[&format!("{stack}.{l}.{name}")])?;
                 }
             }
         }
@@ -134,7 +256,12 @@ impl Graph {
                 x: gpu.floats(words)?,
                 norm: gpu.floats(words)?,
                 qkv: gpu.floats(3 * words)?,
-                ffn: gpu.floats(u64::from(capacity) * u64::from(self.model.ff))?,
+                ffn: gpu.allocate(
+                    u64::from(capacity)
+                        * u64::from(self.model.ff)
+                        * if self.half_ffn { 2 } else { 4 },
+                    Memory::Device,
+                )?,
             });
         }
         Ok(slot.as_ref().unwrap())
@@ -183,38 +310,16 @@ impl Graph {
         }
         Ok(())
     }
-    fn ffn(
-        &self,
-        b: &mut Batch<'_>,
-        s: &Scratch,
-        key: &str,
-        residual: &Buffer,
-        n: u32,
-        order: Projection,
-    ) -> Result<()> {
-        let w = &self.weights;
-        layer_norm(
-            b,
-            &w[&format!("{key}.ff_ln")],
-            residual,
-            &s.norm,
-            n,
-            false,
-            0,
-        )?;
-        linear(order, Fusion::Gelu).run(b, &w[&format!("{key}.fc1")], &s.norm, &s.ffn, n)?;
-        linear(order, Fusion::Residual).run(b, &w[&format!("{key}.fc2")], &s.ffn, residual, n)
-    }
     fn decode(
         &self,
         b: &mut Batch<'_>,
         s: &Scratch,
-        source: &Source,
+        (cross, view): (&KvCache, View<'_>),
         decoder: Decoder<'_>,
         n: u32,
         last: u32,
     ) -> Result<()> {
-        if n > s.capacity || n < last || last == 0 || source.visible == 0 {
+        if n > s.capacity || n < last || last == 0 || view.visible == 0 {
             return Err(invalid("Invalid decoder rows or source"));
         }
         let Model { d, heads, dec, .. } = self.model;
@@ -235,17 +340,22 @@ impl Graph {
                     n,
                     step.map(|t| &t.control),
                 )?;
-                (order, step.is_none() && n > 16)
+                // Keep the entire live prefill (up to 16 predictions) with
+                // its arrival, even for long committed prompts. Large forced
+                // and offline passes may still yield between layers.
+                (
+                    order,
+                    step.is_none() && n > 16 && (self.model.offline || last > 16),
+                )
             }
         };
         let project = linear(order, Fusion::None);
-        let residual = linear(order, Fusion::Residual);
+        layer_norm(b, &w["dec.0.self_ln"], &s.x, &s.norm, n, false, 0)?;
         for l in 0..dec {
             if slice && l > 0 && l % 2 == 0 {
                 b.split()?;
             }
             let key = format!("dec.{l}");
-            layer_norm(b, &w[&format!("{key}.self_ln")], &s.x, &s.norm, n, false, 0)?;
             project.run(b, &w[&format!("{key}.qkv")], &s.norm, &s.qkv, n)?;
             match decoder {
                 Decoder::Tree(tree) => tree.attend(b, d, heads, &s.qkv, &s.norm)?,
@@ -255,22 +365,34 @@ impl Graph {
                     kv.attend(b, l, &s.qkv, &s.norm, n, view)?;
                 }
             }
-            residual.run(b, &w[&format!("{key}.out")], &s.norm, &s.x, n)?;
-            layer_norm(
-                b,
-                &w[&format!("{key}.cross_ln")],
-                &s.x,
-                &s.norm,
-                n,
-                false,
-                0,
-            )?;
-            project.run(b, &w[&format!("{key}.cross_q")], &s.norm, &s.qkv, n)?;
-            source.kv.attend(b, l, &s.qkv, &s.norm, n, source.view())?;
-            residual.run(b, &w[&format!("{key}.cross_out")], &s.norm, &s.x, n)?;
-            self.ffn(b, s, &key, &s.x, n, order)?;
+            // After the last self-KV append the prompt-only rows are dead.
+            // Compact the fused norm's output for cross-attention and FFN,
+            // keeping the residual at its original offset. Warp projections
+            // preserve the per-row reduction order at every batch size.
+            let active = if self.fused_norm && l + 1 == dec && order == Projection::Warp {
+                last
+            } else {
+                n
+            };
+            let block = Block {
+                graph: self,
+                s,
+                x: &s.x,
+                n: active,
+                residual_offset: (n - active) * d,
+                order,
+            };
+            block.attention_output(b, &key, "out", "cross_ln")?;
+            project.run(b, &w[&format!("{key}.cross_q")], &s.norm, &s.qkv, active)?;
+            cross.attend(b, l, &s.qkv, &s.norm, active, view)?;
+            block.attention_output(b, &key, "cross_out", "ff_ln")?;
+            if l + 1 == dec {
+                block.ffn(b, &key, "dec.ln", &s.norm, last)?;
+            } else {
+                block.ffn(b, &key, &format!("dec.{}.self_ln", l + 1), &s.norm, n)?;
+            }
         }
-        layer_norm(b, &w["dec.ln"], &s.x, &s.norm, last, false, n - last)
+        Ok(())
     }
 }
 
@@ -304,6 +426,8 @@ impl Whisper {
         let gpu = &ctx.gpu;
         let graph = Graph {
             model,
+            fused_norm: d % 4 == 0,
+            half_ffn: ctx.features().fp16_activations,
             weights,
             positions: gpu.upload(&positions)?,
             mask: gpu.upload(&tok.mask)?,
@@ -323,6 +447,19 @@ impl Whisper {
             turn_self: None,
         })
     }
+    #[cfg(test)]
+    pub fn set_fused_norm(&mut self, enabled: bool) {
+        self.graph.fused_norm = enabled && self.graph.model.d % 4 == 0;
+    }
+    #[cfg(test)]
+    pub fn force_fp32_scratch(&mut self) {
+        self.graph.half_ffn = false;
+        self.scratch = None;
+    }
+    #[cfg(test)]
+    pub fn ffn_bytes(&self) -> u64 {
+        self.scratch.as_ref().unwrap().ffn.size()
+    }
     pub fn weights(&self) -> &Weights {
         &self.graph.weights
     }
@@ -341,12 +478,22 @@ impl Whisper {
         let Model { d, heads, enc, .. } = g.model;
         let s = g.reserve(b.gpu(), &mut self.scratch, n)?;
         let w = &g.weights;
+        let block = Block {
+            graph: g,
+            s,
+            x,
+            n,
+            residual_offset: 0,
+            order: Projection::Auto,
+        };
         for l in 0..enc {
             if live.is_none() {
                 b.split()?;
             }
             let key = format!("enc.{l}");
-            layer_norm(b, &w[&format!("{key}.self_ln")], x, &s.norm, n, false, 0)?;
+            if l == 0 {
+                layer_norm(b, &w["enc.0.self_ln"], x, &s.norm, n, false, 0)?;
+            }
             Linear::default().run(b, &w[&format!("{key}.qkv")], &s.norm, &s.qkv, n)?;
             if let Some((kv, first)) = live {
                 let view = View {
@@ -358,16 +505,14 @@ impl Whisper {
             } else {
                 revision_attention(b, &s.qkv, &s.norm, d, heads, n)?;
             }
-            linear(Projection::Auto, Fusion::Residual).run(
-                b,
-                &w[&format!("{key}.out")],
-                &s.norm,
-                x,
-                n,
-            )?;
-            g.ffn(b, s, &key, x, n, Projection::Auto)?;
+            block.attention_output(b, &key, "out", "ff_ln")?;
+            if l + 1 == enc {
+                block.ffn(b, &key, "enc.ln", hidden, n)?;
+            } else {
+                block.ffn(b, &key, &format!("enc.{}.self_ln", l + 1), &s.norm, n)?;
+            }
         }
-        layer_norm(b, &w["enc.ln"], x, hidden, n, false, 0)
+        Ok(())
     }
     pub fn project_cross(
         &mut self,
@@ -409,6 +554,18 @@ impl Whisper {
         source: &Source,
         request: Search<'_>,
     ) -> Result<DecodeOutput> {
+        self.search_batch(ctx.record()?, source, 0, request)
+            .map(|(_, out)| out)
+    }
+    /// Append search to a recorded arrival. Visibility is prospective until
+    /// the caller publishes the stream after successful CTC and path reads.
+    pub fn search_batch(
+        &mut self,
+        mut batch: Batch<'_>,
+        source: &Source,
+        pending: u32,
+        request: Search<'_>,
+    ) -> Result<(f64, DecodeOutput)> {
         let start = Instant::now();
         let Search {
             prompt,
@@ -433,13 +590,15 @@ impl Whisper {
         let limit = g.model.cache + u32::from(g.model.offline);
         let budget = budget.min(limit - pre);
         if budget == 0 {
-            return Ok(DecodeOutput {
+            let out = DecodeOutput {
                 token_ids: committed.to_vec(),
                 token_logprobs: vec![0.; committed.len()],
                 text: g.tok.text(committed)?,
                 stop: Some(StopReason::Budget),
                 ..Default::default()
-            });
+            };
+            // An exhausted prompt still consumes its arrival.
+            return Ok((if pending == 0 { 0. } else { batch.submit()? }, out));
         }
         let proposal = if beam == 1 && !g.model.offline {
             &draft[..draft.len().min(15).min(budget as usize - 1)]
@@ -451,9 +610,10 @@ impl Whisper {
         }
         let rows = pre + proposal.len() as u32;
         let predictions = proposal.len() as u32 + 1;
-        let s = g.reserve(&ctx.gpu, &mut self.scratch, beam.max(rows))?;
+        let gpu = batch.gpu();
+        let s = g.reserve(gpu, &mut self.scratch, beam.max(rows))?;
         let kv = g.reserve_self(
-            &ctx.gpu,
+            gpu,
             &mut self.live_self,
             pre + budget - 1,
             beam,
@@ -466,10 +626,14 @@ impl Whisper {
             t.beam.restart(budget, pre)?;
             t
         } else {
-            let control = Beam::new(&ctx.gpu, limit, beam, pre, budget)?;
-            slot.insert(Live::new(&ctx.gpu, control, &g.tok, &g.mask, predictions)?)
+            let control = Beam::new(gpu, limit, beam, pre, budget)?;
+            slot.insert(Live::new(gpu, control, &g.tok, &g.mask, predictions)?)
         };
-        let gpu = live.beam.run(ctx, self.steps, |b, j| {
+        if pending != 0 {
+            batch.mark_encode_end();
+        }
+        let cross = source.view(pending);
+        let (encode_gpu, gpu) = live.beam.run(batch, self.steps, |b, j| {
             let (count, last, step) = if j == 0 {
                 (rows, predictions, None)
             } else {
@@ -478,7 +642,7 @@ impl Whisper {
             g.decode(
                 b,
                 s,
-                source,
+                cross,
                 Decoder::Tokens(kv, step, Projection::Warp),
                 count,
                 last,
@@ -510,8 +674,8 @@ impl Whisper {
             *capture = terminals;
         }
         out.gpu_ms = gpu;
-        out.decode_ms = start.elapsed().as_secs_f64() * 1000.;
-        Ok(out)
+        out.decode_ms = (start.elapsed().as_secs_f64() * 1000. - encode_gpu).max(0.);
+        Ok((encode_gpu, out))
     }
     pub fn forced(
         &mut self,
@@ -541,7 +705,7 @@ impl Whisper {
                 g.decode(
                     &mut b,
                     s,
-                    source,
+                    source.view(0),
                     Decoder::Tokens(kv, None, Projection::Warp),
                     n,
                     n,
@@ -599,7 +763,7 @@ impl Whisper {
         g.decode(
             &mut b,
             s,
-            source,
+            source.view(0),
             Decoder::Tokens(kv, None, Projection::Warp),
             n,
             count,
@@ -649,7 +813,7 @@ impl Whisper {
         // (possibly quantized) live prompt, including for beam 16.
         let kv = g.reserve_self(&ctx.gpu, &mut self.turn_self, pre + budget - 1, beam, 32)?;
         g.ids.write(&g.tok.prefix, 0)?;
-        turn.beam.run(ctx, self.steps, |b, j| {
+        turn.beam.run(ctx.record()?, self.steps, |b, j| {
             let (n, last, step) = if j == 0 {
                 (pre, 1, None)
             } else {
@@ -661,7 +825,14 @@ impl Whisper {
             } else {
                 Projection::Auto
             };
-            g.decode(b, s, source, Decoder::Tokens(kv, step, order), n, last)?;
+            g.decode(
+                b,
+                s,
+                source.view(0),
+                Decoder::Tokens(kv, step, order),
+                n,
+                last,
+            )?;
             linear(Projection::Vocabulary, Fusion::None).run(
                 b,
                 &g.weights["vocab"],
@@ -688,7 +859,7 @@ impl Whisper {
             g.decode(
                 &mut b,
                 s,
-                source,
+                source.view(0),
                 Decoder::Tree(&tree),
                 tree.count,
                 tree.count,

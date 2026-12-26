@@ -45,19 +45,51 @@ def command(case, pack, corpus, *, paired=False, language=None, variant=None):
     return args
 
 
+FEATURE_FLAGS = {
+    "fp16_activations": "--fp16-activations",
+    "enable_coopmat": "--coopmat",
+    "force_virtual_subgroup16": "--force-virtual-subgroup16",
+}
+
+
+def runtime_flags(backend, requested):
+    """Keep Vulkan switches out of the verifier's CPU fast-int8 controls."""
+    flags = []
+    if "threads" in requested:
+        flags += ["--threads", str(requested["threads"])]
+    if backend == "vulkan":
+        flags += [option for field, option in FEATURE_FLAGS.items() if requested.get(field)]
+    return flags
+
+
+def check_runtime(report, backend, requested):
+    for field, expected in requested.items():
+        if field in FEATURE_FLAGS and backend == "cpu":
+            expected = False
+        require(type(report.get(field)) is type(expected) and report[field] == expected, f"Wrong {field} setting")
+
+
 class Runner:
-    def __init__(self, replay, backend, *, val_only, adb="adb", serial=None):
+    def __init__(self, replay, backend, *, val_only, adb="adb", serial=None, runtime=None, log=None):
         require(val_only and backend in ("cpu", "vulkan"), "Expected --val-only and a valid backend")
         self.replay = Path(replay).expanduser().resolve(strict=True)
         self.binary_sha256 = sha256(self.replay)
         self.backend = backend
+        self.runtime = runtime or {}
+        self.log = log
         self.adb = [adb, "-s", serial] if serial else None
         self.remote = REMOTE / ("run-" + secrets.token_hex(8)) if serial else None
         self.executable = self.remote / "bci_replay_rs" if self.remote else self.replay
         self.packs = {}
 
     def _adb(self, *args):
-        subprocess.run([*self.adb, *map(str, args)], check=True)
+        command = [*self.adb, *map(str, args)]
+        if self.log is None:
+            subprocess.run(command, check=True)
+        else:
+            with self.log.open("a", encoding="utf-8") as stream:
+                print("$", shlex.join(command), file=stream, flush=True)
+                subprocess.run(command, check=True, stdout=stream, stderr=subprocess.STDOUT)
 
     def _shell(self, *args):
         self._adb("shell", shlex.join(list(map(str, args))))
@@ -70,6 +102,7 @@ class Runner:
         self._shell("mkdir", "-p", REMOTE)
         self._shell("mkdir", self.remote)
         try:
+            self._shell("chmod", "700", self.remote)
             self._adb("push", self.replay, self.executable)
             self._shell("chmod", "700", self.executable)
             yield
@@ -101,7 +134,8 @@ class Runner:
         require(not out.exists() and (probes is None or not probes.exists()), f"Output already exists at {out}")
         directory = self.remote / out.parent.name if self.remote else out.parent
         report = directory / out.name
-        argv = [self.executable, "--val-only", "--backend", backend, *args, "--out", report]
+        argv = [self.executable, "--val-only", "--backend", backend,
+                *runtime_flags(backend, self.runtime), *args, "--out", report]
         if probes is not None:
             argv += ["--probe-out", directory / probes.name]
         if self.remote:
@@ -121,6 +155,7 @@ class Runner:
             f"Native replay failed in {out}",
         )
         require(result.get("backend") == backend, "Native backend differs from requested backend")
+        check_runtime(result, backend, self.runtime)
         return result
 
     def self_test(self, output):
@@ -141,6 +176,7 @@ class Runner:
             "corpus_sha256": sha256(case.path),
             "backend": self.backend,
             "reference_source": case.reference_source,
+            "runtime": self.runtime,
         }
         pack = self._pack(case.pack, case.pack_files)
         corpus = case.path
@@ -241,13 +277,14 @@ def _check_timing(case, name, data, paired, full):
     return {"chunks": count, "chunks_over_320ms": over, "latency_ms": latency}
 
 
-def check_reports(case, directory, backend, *, timing=False, full=False, rescore=False):
+def check_reports(case, directory, backend, *, timing=False, full=False, rescore=False, runtime=None):
     def report(name):
         data = read_json(directory / (name + ".json"))
         validation(data, validation(case.corpus))
         require(data.get("ok", True) is True and data.get("passed", True) is True, f"Native {name} reports failure")
         expected_backend = "cpu" if name == "fast_int8" else backend
         require(data.get("backend") == expected_backend, "Wrong report backend")
+        check_runtime(data, expected_backend, runtime or {})
         if case.pipeline in ("sirloin", "studio"):
             policy = "confla3" if name == "confla3" or case.pipeline == "studio" else "unconstrained"
             require(data.get("policy") == policy, "Wrong replay policy")

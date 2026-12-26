@@ -178,7 +178,9 @@ impl Files<'_> {
     ) -> Result<WeightBytes> {
         let (file, len) = self.open(name)?;
         ensure_pack(len as u64 == length, "Incorrect packed weight file size")?;
-        if swizzled.is_none() && file.metadata()?.is_file() {
+        // Descriptor sources can disappear on card ejection. A failed pread
+        // returns an I/O error, whereas touching a lost mapping can SIGBUS.
+        if swizzled.is_none() && self.0.directory_path.is_some() && file.metadata()?.is_file() {
             // SAFETY: Files are opened for immutable pack access. The embedding
             // contract keeps the backing file unchanged for the handle lifetime.
             if let Ok(map) = unsafe { MmapOptions::new().len(len).map_copy_read_only(&file) } {
@@ -189,7 +191,10 @@ impl Files<'_> {
                 return Ok(WeightBytes::Mapped(map));
             }
         }
-        let mut data = vec![0; len];
+        let mut data = Vec::new();
+        data.try_reserve_exact(len)
+            .map_err(|_| bad_pack("Packed weights do not fit in memory"))?;
+        data.resize(len, 0);
         let mut hash = Sha256::new();
         let mut pos = 0;
         let mut read = |mut dst: &mut [u8]| -> Result<()> {
@@ -1156,6 +1161,20 @@ mod tests {
             perm.sort_unstable();
             assert_eq!(perm, (0..c).collect::<Vec<_>>());
         }
+    }
+
+    #[test]
+    fn regular_file_descriptors_load_owned_weights() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+        let file = File::open(path).unwrap();
+        let data = std::fs::read(path).unwrap();
+        let mut source = PackSource::default();
+        source.file_fds.insert("weights".into(), file.as_raw_fd());
+        let weights = Files(&source)
+            .weights("weights", data.len() as u64, &sha(&data), None)
+            .unwrap();
+        assert!(matches!(weights, WeightBytes::Linear(_)));
+        assert_eq!(&*weights, data);
     }
 
     #[test]

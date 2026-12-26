@@ -310,6 +310,8 @@ pub struct RuntimeConfig {
     pub reuse_frontend: bool,
     pub revision_draft: bool,
     pub enable_coopmat: bool,
+    #[serde(default)]
+    pub enable_fp16_activations: bool,
     pub fast_int8: bool,
     pub force_virtual_subgroup16: bool,
     pub force_split_lane: bool,
@@ -330,6 +332,7 @@ impl Default for RuntimeConfig {
             reuse_frontend: false,
             revision_draft: false,
             enable_coopmat: false,
+            enable_fp16_activations: false,
             fast_int8: false,
             force_virtual_subgroup16: false,
             force_split_lane: false,
@@ -346,6 +349,8 @@ pub struct BackendCapabilities {
     pub min_storage_offset_alignment: u32,
     pub max_storage_buffer_range: u64,
     pub has_fp16: bool,
+    #[serde(default)]
+    pub has_storage16: bool,
     pub has_int8: bool,
     pub has_coopmat: bool,
     pub has_rounding_rte: bool,
@@ -488,6 +493,40 @@ pub trait SirloinBackend: Send {
         max_new_tokens: u32,
         final_arrival: bool,
     ) -> Result<DecodeOutput>;
+
+    /// Live decoder search with an optional speculative draft tail (e.g., previous
+    /// arrival's uncommitted tokens). Backends verify the draft in one prefill pass
+    /// with bit-exact output parity. Default delegates to `decode_live`.
+    fn decode_live_with_draft(
+        &mut self,
+        prompt_prefix: &[i32],
+        beam: u32,
+        max_new_tokens: u32,
+        final_arrival: bool,
+        _draft: &[i32],
+    ) -> Result<DecodeOutput> {
+        self.decode_live(prompt_prefix, beam, max_new_tokens, final_arrival)
+    }
+
+    /// Optional chained active arrival (`encode_chunk` + `decode_live_with_draft`),
+    /// allowing GPU backends to eliminate the host fence stall between encode and decode.
+    #[allow(clippy::too_many_arguments)]
+    fn encode_and_decode_live(
+        &mut self,
+        spikes: &[f32],
+        count: u32,
+        is_flush: bool,
+        prompt_prefix: &[i32],
+        beam: u32,
+        max_new_tokens: u32,
+        final_arrival: bool,
+        draft: &[i32],
+    ) -> Result<(EncoderChunkResult, DecodeOutput)> {
+        let enc = self.encode_chunk(spikes, count, is_flush)?;
+        let dec =
+            self.decode_live_with_draft(prompt_prefix, beam, max_new_tokens, final_arrival, draft)?;
+        Ok((enc, dec))
+    }
 
     fn score_forced_tail(&mut self, prompt_prefix: &[i32], tail_tokens: &[i32]) -> Result<f32>;
 

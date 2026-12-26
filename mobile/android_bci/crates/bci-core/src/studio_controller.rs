@@ -171,14 +171,23 @@ impl Context {
         } else {
             engine.append(spikes, count, false)?
         };
-        timing.account_encoder(&output);
-        self.encoded += count as usize;
+        self.record(&output, day_start, timing);
+        Ok(())
+    }
+
+    fn record(
+        &mut self,
+        output: &EncoderChunkResult,
+        day_start: usize,
+        timing: &mut ConversationPrediction,
+    ) {
+        timing.account_encoder(output);
+        self.encoded += output.ctc_nonblank_prob_fp32.len();
         self.nonblank
             .extend_from_slice(&output.ctc_nonblank_prob_fp32[day_start..]);
         if self.nonblank.len() > 32 {
             self.nonblank.drain(..self.nonblank.len() - 32);
         }
-        Ok(())
     }
 }
 
@@ -497,7 +506,7 @@ impl<E: BorrowMut<StreamingSession>> StudioController<E> {
         let candidates = engine.last_live_candidates();
         let display = &self.display;
         let mut score_previous = || {
-            let tail = &display.display[display.committed.len()..];
+            let tail = display.uncommitted();
             let start = Instant::now();
             let mean = engine.score_tail(&display.committed, tail)?;
             timing.decode_ms += start.elapsed().as_secs_f64() * 1000.;
@@ -528,13 +537,26 @@ impl<E: BorrowMut<StreamingSession>> StudioController<E> {
         }
     }
 
-    fn propose(&mut self, timing: &mut ConversationPrediction) -> Result<Proposal> {
-        let mut hyp = self.engine.as_mut().unwrap().borrow_mut().decode(
-            &self.display.committed,
-            self.options.beam,
-            self.budget,
-            false,
-        )?;
+    fn propose(
+        &mut self,
+        timing: &mut ConversationPrediction,
+        chained: Option<DecodeOutput>,
+    ) -> Result<Proposal> {
+        let mut hyp = match chained {
+            Some(hyp) => hyp,
+            None => self
+                .engine
+                .as_mut()
+                .unwrap()
+                .borrow_mut()
+                .decode_with_draft(
+                    &self.display.committed,
+                    self.options.beam,
+                    self.budget,
+                    false,
+                    self.display.uncommitted(),
+                )?,
+        };
         timing.account_decoder(&hyp);
         let (mut accepted, mut bypass) = (true, false);
         if let Some(decision) = self.live_decision(timing)? {
@@ -695,12 +717,45 @@ impl<E: BorrowMut<StreamingSession>> StudioController<E> {
         let day = preroll.day;
         let count = spikes.len() / self.engine().manifest().in_channels as usize;
         let mut timing = ConversationPrediction::default();
+        let mut chained = None;
+        // A fired CTC score can restart the window *before* the proposal.
+        // Keep the fence whenever that decision depends on this packet.
+        let next_bins = self.context.encoded + count;
+        let may_refresh = (self.day != Some(day) || next_bins >= self.capacity / 2)
+            && self.gate.gap_carry().is_some();
         if !self.speaking()
             && (preroll.day_start > 0
                 || self.day != Some(day)
                 || self.context.encoded + count > 144)
         {
             self.restart(day, 9, &mut timing, Some(&preroll))?;
+        } else if self.speaking()
+            && count == 16
+            && preroll.day_start == 0
+            && self.bound_day == Some(day)
+            && self.day == Some(day)
+            && !may_refresh
+            && next_bins < self.capacity
+            && self.display.committed.len() < self.budget.saturating_sub(4).max(1) as usize
+            && self.engine().can_chain_live()
+        {
+            let (chunk, hyp) = self
+                .engine
+                .as_mut()
+                .unwrap()
+                .borrow_mut()
+                .encode_and_decode_live(
+                    spikes,
+                    count as u32,
+                    false,
+                    &self.display.committed,
+                    self.options.beam,
+                    self.budget,
+                    false,
+                    self.display.uncommitted(),
+                )?;
+            self.context.record(&chunk, 0, &mut timing);
+            chained = Some(hyp);
         } else {
             // During speech a mixed packet uses the outgoing calibration.
             // The first complete packet of the new day changes the binding.
@@ -727,7 +782,9 @@ impl<E: BorrowMut<StreamingSession>> StudioController<E> {
             timing.score = score;
             return Ok(timing);
         }
-        timing.account_encoder(&self.engine_mut().activate()?);
+        if chained.is_none() {
+            timing.account_encoder(&self.engine_mut().activate()?);
+        }
         let mut refreshed = false;
         if score >= self.options.threshold
             && (self.day != Some(day) || self.context.encoded >= self.capacity / 2)
@@ -739,7 +796,7 @@ impl<E: BorrowMut<StreamingSession>> StudioController<E> {
                 refreshed = true;
             }
         }
-        let proposal = self.propose(&mut timing)?;
+        let proposal = self.propose(&mut timing, chained)?;
         let verify = self.gate.extended()
             && self.speaking()
             && score < self.options.threshold
@@ -786,7 +843,7 @@ impl<E: BorrowMut<StreamingSession>> StudioController<E> {
                             >= self.budget.saturating_sub(4).max(1) as usize)))
         {
             self.restart(day, self.gate.replay_limit(self.overlap), &mut timing, None)?;
-            let replay = self.propose(&mut timing)?.words;
+            let replay = self.propose(&mut timing, None)?.words;
             result.rolled = true;
             result.stable = result.words.len();
             result.words = self.window.roll(&result.words, &replay);

@@ -12,7 +12,7 @@ pub use report::{
     ReportWriter, TimingSeries, TurnScore,
 };
 pub use speech::{speech, speech_with_rescorer};
-pub use studio::studio;
+pub use studio::{studio, studio_soak};
 
 use crate::json::{field, optional};
 use crate::telemetry::monotonic_ms;

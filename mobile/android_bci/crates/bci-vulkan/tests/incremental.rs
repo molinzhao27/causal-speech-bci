@@ -29,6 +29,29 @@ fn check_stateless(
 }
 
 #[test]
+fn memo_limit_preserves_committed_prefix() -> Result<()> {
+    enable_validation();
+    let pack = qwen::build(2);
+    let mut model = VulkanQwen35Backend::open(&pack.source(), &RuntimeConfig::default())?;
+    let mut s = model.create_incremental_session()?.unwrap();
+    s.prefill_prefix(&words(["yes", "next"]), RawLower)?;
+    let prefix = s.cached_token_count();
+    assert!(prefix > 0);
+    let mut score =
+        |n, suffix| s.score_incremental(&vec![String::new(); n], RawLower, suffix, None);
+    for n in 1..=64 {
+        assert!(!score(n, false)?.memo_hit);
+    }
+    assert!(score(1, false)?.memo_hit);
+    assert!(!score(1, true)?.memo_hit);
+    assert!(score(1, true)?.memo_hit);
+    assert!(!score(1, false)?.memo_hit);
+    assert_eq!(s.cached_token_count(), prefix);
+    assert_eq!(validation_counts().0, 0);
+    Ok(())
+}
+
+#[test]
 fn incremental_prefix_edits_boundary_scores_and_nonconsecutive_memo() -> Result<()> {
     enable_validation();
     let pack = qwen::build(2);

@@ -321,6 +321,13 @@ class StudioViewModel(
         }
     }
 
+    fun setLiveQwenMargin(threshold: Double) {
+        val options = state.value.qwen
+        if (options.live && threshold.isFinite() && threshold >= 0.0) {
+            setQwen(options.copy(marginThreshold = threshold))
+        }
+    }
+
     fun setQwen(options: QwenSettings) {
         val current = state.value
         if (!current.editing || current.activeLm == null) return
@@ -382,8 +389,9 @@ class StudioViewModel(
                 val lmFailed = failure.code == "RESCORE" && state.value.lmEnabled
                 if ((!failure.deviceLost && !lmFailed) || failures >= 2) throw failure
                 failures++
-                session.rewind()
+                val previousBackend = settings.backend
                 if (failure.deviceLost && failures == 2) settings = settings.cpu
+                session.rewind(backendChanged = settings.backend != previousBackend)
                 mutableState.update {
                     it.copy(work = Work.RECOVER, take = session.take, settings = settings,
                         lmEnabled = !lmFailed && it.lmEnabled,

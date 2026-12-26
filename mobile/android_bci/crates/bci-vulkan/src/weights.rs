@@ -316,16 +316,47 @@ pub(crate) enum Fusion {
     Gelu,
     RoundLogits,
 }
+#[derive(Clone, Copy, Default, PartialEq)]
+#[repr(u32)]
+pub(crate) enum Activation {
+    #[default]
+    Fp32,
+    HalfInput,
+    HalfOutput,
+}
+
+/// Only whole output-column tiles and whole K tiles. Token tails are
+/// zero-padded in the shader. A Vulkan 1.3 device permits at least 65535 X groups.
+pub(super) fn cooperative_shape(bits: u32, cols: u32, rows: u32) -> bool {
+    matches!(bits, 4 | 8 | 16) && cols % 16 == 0 && rows % 16 == 0 && rows / 16 <= 65535
+}
+impl Activation {
+    fn shader(self) -> &'static str {
+        match self {
+            Self::Fp32 => "gemv_gemm",
+            Self::HalfInput => "gemv_gemm_half_in",
+            Self::HalfOutput => "gemv_gemm_half_out",
+        }
+    }
+}
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Linear {
     pub order: Projection,
     pub fusion: Fusion,
+    pub activation: Activation,
     pub x_offset: u32,
     pub y_offset: u32,
     pub first: u32,
     pub rows: u32,
 }
 impl Linear {
+    fn cooperative(self, a: &TensorEntry, n: u32, out: u32, stride: u32) -> bool {
+        matches!(self.order, Projection::Auto | Projection::Tile)
+            && !matches!(self.fusion, Fusion::RoundLogits)
+            && cooperative_shape(a.bits, a.cols, n)
+            && (self.activation != Activation::HalfInput || self.x_offset % 2 == 0)
+            && (self.activation != Activation::HalfOutput || (out | stride) % 2 == 0)
+    }
     pub fn warm(self, ctx: &mut VkContext, t: &Tensor) -> Result<()> {
         let ops: &[u32] = match self.order {
             Projection::Auto => &[0, 1, 4],
@@ -335,10 +366,14 @@ impl Linear {
         };
         for &op in ops {
             ctx.prewarm(
-                k("gemv_gemm", op)
+                k(self.activation.shader(), op)
                     .bits(t.spec.bits)
                     .fusion(self.fusion as u32),
             )?;
+        }
+        if ctx.features().coopmat_enabled && self.cooperative(&t.spec, t.spec.rows, 0, t.spec.rows)
+        {
+            ctx.prewarm(k("coopmat", 1).bits(t.spec.bits).fusion(self.fusion as u32))?;
         }
         Ok(())
     }
@@ -353,12 +388,25 @@ impl Linear {
         let a = &t.spec;
         let first = self.first;
         let rows = if self.rows == 0 { a.rows } else { self.rows };
+        let x_bytes = if self.activation == Activation::HalfInput {
+            2
+        } else {
+            4
+        };
+        let y_bytes = if self.activation == Activation::HalfOutput {
+            2
+        } else {
+            4
+        };
         if a.raw
+            || (self.activation != Activation::Fp32 && !b.features().fp16_activations)
+            || (self.activation == Activation::HalfOutput && !matches!(self.fusion, Fusion::Gelu))
             || first >= a.rows
             || rows > a.rows - first
             || count == 0
-            || 4 * (u64::from(self.x_offset) + u64::from(count) * u64::from(a.cols)) > x.size()
-            || 4 * (u64::from(self.y_offset) + u64::from(count) * u64::from(rows)) > y.size()
+            || x_bytes * (u64::from(self.x_offset) + u64::from(count) * u64::from(a.cols))
+                > x.size()
+            || y_bytes * (u64::from(self.y_offset) + u64::from(count) * u64::from(rows)) > y.size()
         {
             return Err(invalid("Invalid linear projection bounds"));
         }
@@ -369,33 +417,40 @@ impl Linear {
                 continue;
             }
             let n = end - begin;
-            let (op, grid) = if self.order == Projection::Warp
-                || (self.order == Projection::Auto && count <= 4)
-            {
-                let quads = n.div_ceil(4);
-                (
-                    0,
-                    [quads.min(65535), count.div_ceil(4), quads.div_ceil(65535)],
-                )
-            } else if self.order == Projection::Vocabulary {
-                (3, [n.div_ceil(32), count.div_ceil(4), 1])
-            } else if count <= 16 {
-                (4, [n.div_ceil(32), 1, 1])
-            } else {
-                (1, [n.div_ceil(64), count.div_ceil(64), 1])
-            };
+            let out = self.y_offset + (begin - first);
+            let shader = self.activation.shader();
+            let (kernel, grid) =
+                if b.features().coopmat_enabled && count >= 16 && self.cooperative(a, n, out, rows)
+                {
+                    (k("coopmat", 1), [n / 16, count.div_ceil(16), 1])
+                } else if self.order == Projection::Warp
+                    || (self.order == Projection::Auto && count <= 4)
+                {
+                    let quads = n.div_ceil(4);
+                    (
+                        k(shader, 0),
+                        [quads.min(65535), count.div_ceil(4), quads.div_ceil(65535)],
+                    )
+                } else if self.order == Projection::Vocabulary {
+                    (k(shader, 3), [n.div_ceil(32), count.div_ceil(4), 1])
+                } else if count <= 16 {
+                    (k(shader, 4), [n.div_ceil(32), 1, 1])
+                } else {
+                    (k(shader, 1), [n.div_ceil(64), count.div_ceil(64), 1])
+                };
             b.dispatch(
-                k("gemv_gemm", op).bits(a.bits).fusion(self.fusion as u32),
+                kernel.bits(a.bits).fusion(self.fusion as u32),
                 bind![&s.buf, x, y, None, None, None, x],
                 &[
                     a.cols,
                     s.rows,
                     count,
                     self.x_offset,
-                    self.y_offset + (begin - first),
+                    out,
                     rows,
                     begin - s.first,
                     n,
+                    self.activation as u32,
                 ],
                 grid,
             )?;

@@ -149,9 +149,15 @@ class NativeIntegrationTest {
             val cached = QwenSettings(incremental = true)
             assertEquals(decisions(baseline), decisions(replay(cached)))
             val live = cached.copy(live = true)
-            val calls = replay(live).count { it.liveQwen != null }
-            val throttled = replay(live.copy(wordBoundaryOnly = true)).count { it.liveQwen != null }
-            assertTrue(throttled in 1 until calls)
+            fun calls(rows: List<Prediction>) = rows.sumOf { it.liveQwen?.liveCalls ?: 0 }
+            val unrestricted = calls(replay(live))
+            val throttled = calls(replay(live.copy(wordBoundaryOnly = true)))
+            assertTrue(throttled in 1 until unrestricted)
+            // A small positive threshold accepts the fixture's distinct
+            // acoustic winners. Zero disables the gate entirely.
+            val gated = replay(live.copy(marginThreshold = 1e-6))
+            assertTrue(gated.any { (it.liveQwen?.marginSkips ?: 0) > 0 })
+            assertEquals(0, calls(gated))
             assertEquals(decisions(baseline), decisions(replay(QwenSettings())))
         } finally { engine.close(handle) }
     }

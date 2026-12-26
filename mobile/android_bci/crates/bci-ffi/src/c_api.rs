@@ -542,7 +542,8 @@ unsafe fn step(
     }
     let samples = unsafe { input(spikes, (bins * channels) as usize) }
         .ok_or_else(|| invalid("Invalid or unaligned buffer"))?;
-    Ok(h.step(samples, day, start, eof != 0)?.into_raw())
+    Ok(h.step(samples, day, start, eof != 0, usize::MAX)?
+        .into_raw())
 }
 
 /// # Safety

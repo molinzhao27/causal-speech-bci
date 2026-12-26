@@ -7,6 +7,7 @@ use crate::{
     Qwen35Format, Qwen35IncrementalRun, Qwen35IncrementalSession, Qwen35Manifest, Result,
     RuntimeConfig,
 };
+use bci_types::incremental::QWEN_MEMO_LIMIT;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -155,7 +156,6 @@ impl Trie {
 
 #[derive(Default)]
 struct LayerCache {
-    state: Vec<f32>,
     conv: Vec<f32>,
     kv: Vec<f32>,
     factors: Vec<f32>,
@@ -185,7 +185,6 @@ impl Cache {
             .map(|kind| {
                 if kind == "linear_attention" {
                     LayerCache {
-                        state: vec![0.; HIDDEN * DELTA],
                         conv: vec![0.; 3 * FACTORS],
                         ..Default::default()
                     }
@@ -278,31 +277,6 @@ fn reverse_delta_head(
     }
 }
 
-// Only the common chain advances the recurrent matrix. Candidate forks
-// read immutable factors without copying a private 128 x 128 state.
-fn delta_step(factors: &[f32], h: usize, state: &mut [f32]) {
-    let at = h * DELTA;
-    let k = &factors[HIDDEN + at..HIDDEN + at + DELTA];
-    let v = &factors[2 * HIDDEN + at..2 * HIDDEN + at + DELTA];
-    let decay = factors[FACTORS + h];
-    let beta = factors[FACTORS + 16 + h];
-    let mut error = [0.0; DELTA];
-    for (row, &key) in state.as_chunks::<DELTA>().0.iter().zip(k) {
-        for j in 0..DELTA {
-            error[j] = key.mul_add(row[j], error[j]);
-        }
-    }
-    for j in 0..DELTA {
-        error[j] = v[j] - decay * error[j];
-    }
-    for (r, row) in state.as_chunks_mut::<DELTA>().0.iter_mut().enumerate() {
-        let scale = beta * k[r];
-        for j in 0..DELTA {
-            row[j] = scale.mul_add(error[j], decay * row[j]);
-        }
-    }
-}
-
 fn delta(
     trie: &Trie,
     w: &Weights,
@@ -357,21 +331,10 @@ fn delta(
         }
     });
 
-    const MATRIX: usize = DELTA * DELTA;
-    struct Head<'a> {
-        state: Option<&'a mut [f32]>,
-        rows: Vec<&'a mut [f32]>,
-    }
     let mut result = Tensor::new(x.rows, HIDDEN);
-    let mut heads: [Head; 16] = std::array::from_fn(|_| Head {
-        state: None,
-        rows: Vec::with_capacity(x.rows),
-    });
+    let mut heads: [Vec<&mut [f32]>; 16] = std::array::from_fn(|_| Vec::with_capacity(x.rows));
     let mut prefix = &[][..];
     if let Some(c) = cache {
-        for (h, state) in heads.iter_mut().zip(c.state.as_chunks_mut::<MATRIX>().0) {
-            h.state = Some(state);
-        }
         if trie.advance > 0 {
             grow(&mut c.factors, trie.prefix + trie.advance, FACTOR_STRIDE);
             for i in 0..trie.advance {
@@ -389,22 +352,13 @@ fn delta(
     }
     for row in result.data.as_chunks_mut::<HIDDEN>().0 {
         for (h, part) in heads.iter_mut().zip(row.as_chunks_mut::<DELTA>().0) {
-            h.rows.push(part);
+            h.push(part);
         }
     }
     pool::chunks(&mut heads, 1, |first, part| {
-        for (at, work) in part.iter_mut().enumerate() {
+        for (at, rows) in part.iter_mut().enumerate() {
             let h = first + at;
-            if trie.advance > 0 {
-                let state = work.state.as_deref_mut().unwrap();
-                if trie.prefix == 0 {
-                    state.fill(0.);
-                }
-                for i in 0..trie.advance {
-                    delta_step(factors.row(i), h, state);
-                }
-            }
-            for (i, y) in work.rows.iter_mut().enumerate() {
+            for (i, y) in rows.iter_mut().enumerate() {
                 reverse_delta_head(trie, &factors, prefix, i, h, y);
                 let inv = inv_rms(y);
                 let z = &mixed.row(i)[FACTORS + h * DELTA..];
@@ -748,8 +702,8 @@ impl Session {
 
 impl Qwen35IncrementalSession for Session {
     fn reset_turn(&mut self) {
-        // A zero prefix blocks all history reads and resets the dense
-        // recurrent state on first use. Keep the allocation for reuse.
+        // A zero prefix makes old KV and convolution rows unreachable.
+        // Reuse the committed factor allocation on the next turn.
         for layer in &mut self.cache.layers {
             layer.factors.clear();
         }
@@ -830,6 +784,9 @@ impl Qwen35IncrementalSession for Session {
         let mut result = self.run(&seqs, target, false)?;
         result.cache_hit_tokens = hits;
         result.rolled_back = rollback;
+        if self.memo.len() >= QWEN_MEMO_LIMIT && !self.memo.contains_key(&key) {
+            self.memo.clear();
+        }
         self.memo.insert(key, result.clone());
         Ok(result)
     }
@@ -931,7 +888,6 @@ mod tests {
         let trie = branched();
         let mut factors = Tensor::new(trie.nodes.len(), FACTORS + 32);
         let mut history: Vec<Vec<f64>> = Vec::new();
-        let mut recurrent: Vec<Vec<f32>> = Vec::new();
         for (i, node) in trie.nodes.iter().enumerate() {
             let row = factors.row_mut(i);
             for j in 0..DELTA {
@@ -961,15 +917,6 @@ mod tests {
                     expected[j] += q(t) * *value;
                 }
             }
-            let mut saved = node
-                .parent
-                .map(|p| recurrent[p].clone())
-                .unwrap_or_else(|| vec![0.; DELTA * DELTA]);
-            delta_step(row, H, &mut saved);
-            for (&actual, &reference) in saved.iter().zip(&state) {
-                assert!((f64::from(actual) - reference).abs() < 1e-6);
-            }
-            recurrent.push(saved);
             history.push(state);
             let mut actual = [0.0; DELTA];
             reverse_delta_head(&trie, &factors, &[], i, H, &mut actual);

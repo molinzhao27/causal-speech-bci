@@ -180,6 +180,83 @@ fn idle_preroll_is_bounded_and_never_decodes() {
 }
 
 #[test]
+fn separate_and_chained_studio_keep_identical_search_and_gate_decisions() {
+    for beam in [1, 3] {
+        let replay = |enabled| {
+            let (mut engine, state) = session(512, RuntimeConfig::default());
+            engine.set_live_chaining(enabled);
+            let mut studio = StudioController::new(
+                &mut engine,
+                StudioOptions {
+                    beam,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let mut rows = vec![];
+            for sample in [0., 1., 0.25, 1., 0., 0.] {
+                let row = studio.consume(&[sample; 16], 3).unwrap();
+                rows.push((
+                    row.score.to_bits(),
+                    row.words,
+                    row.stable,
+                    row.woke,
+                    row.hold,
+                    row.endpoint,
+                ));
+            }
+            drop(studio);
+            let state = state.lock().unwrap();
+            assert_eq!(engine.chained_arrivals(), state.chains as u64);
+            assert_eq!(state.chains > 0, enabled);
+            (rows, state.drafts.clone())
+        };
+        assert_eq!(replay(false), replay(true));
+    }
+}
+
+#[test]
+fn studio_chains_only_ordinary_awake_packets_and_drafts_only_greedy_tails() {
+    for (beam, enabled) in [(1, true), (1, false), (3, true)] {
+        let (engine, s) = session(
+            512,
+            RuntimeConfig {
+                beam_draft: enabled,
+                ..Default::default()
+            },
+        );
+        let mut h = StudioController::new(
+            engine,
+            StudioOptions {
+                beam,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(!h.consume(&[0.; 16], 3).unwrap().awake);
+        assert!(h.consume(&[1.; 16], 3).unwrap().woke);
+        let ordinary = h.consume(&[0.25; 16], 3).unwrap();
+        assert_eq!(ordinary.words, ["yes"]);
+        assert_eq!((ordinary.encode_ms, ordinary.decode_ms), (1., 0.25));
+        let expected = if enabled && beam == 1 {
+            vec![0]
+        } else {
+            vec![]
+        };
+        {
+            let state = s.lock().unwrap();
+            assert_eq!(state.chains, 1);
+            assert_eq!(state.drafts, [(beam, vec![]), (beam, expected)]);
+        }
+        s.lock().unwrap().fail_next = true;
+        assert!(h.consume(&[1.; 16], 3).is_err());
+        assert!(h.poisoned());
+        assert_eq!(s.lock().unwrap().chains, 2);
+        assert_eq!(h.history_size(), 3);
+    }
+}
+
+#[test]
 fn mixed_speech_keeps_outgoing_context_then_rebinds_without_reset() {
     let (mut h, s) = studio(2048);
     h.consume(&[1.; 16], 3).unwrap();
@@ -190,6 +267,7 @@ fn mixed_speech_keeps_outgoing_context_then_rebinds_without_reset() {
     h.consume(&[0.; 16], 8).unwrap();
     assert_eq!(h.bound_day(), Some(8));
     assert_eq!(s.lock().unwrap().binds, 1);
+    assert_eq!(s.lock().unwrap().chains, 0);
     assert_eq!(s.lock().unwrap().resets, resets);
     for _ in 0..7 {
         h.consume(&[0.; 16], 8).unwrap();
@@ -203,24 +281,29 @@ fn mixed_speech_keeps_outgoing_context_then_rebinds_without_reset() {
 
 #[test]
 fn refresh_at_half_capacity_and_limit_rollover_to_quiet_suffix() {
-    let (mut h, _) = studio(512);
+    let (mut h, s) = studio(512);
     for _ in 0..8 {
         h.consume(&[1.; 16], 3).unwrap();
     }
     for _ in 0..8 {
         h.consume(&[0.; 16], 3).unwrap();
     }
+    let before = s.lock().unwrap().chains;
+    assert!(before > 0);
     assert!(h.consume(&[1.; 16], 3).unwrap().refreshed);
+    assert_eq!(s.lock().unwrap().chains, before);
     assert_eq!(h.encoded_bins(), 144);
-    let (mut h, _) = studio(320);
+    let (mut h, s) = studio(320);
     for _ in 0..14 {
         h.consume(&[1.; 16], 3).unwrap();
     }
     for _ in 0..5 {
         h.consume(&[0.; 16], 3).unwrap();
     }
+    let before = s.lock().unwrap().chains;
     let p = h.consume(&[0.; 16], 3).unwrap();
     assert!(p.rolled && p.awake);
+    assert_eq!(s.lock().unwrap().chains, before);
     assert_eq!(p.words, ["yes"]);
     assert_eq!(h.encoded_bins(), 80);
     assert!(h.consume(&[1.; 16], 4).is_err());

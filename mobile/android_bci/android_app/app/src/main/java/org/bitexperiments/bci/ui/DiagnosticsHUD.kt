@@ -44,9 +44,13 @@ internal fun DiagnosticsHUD(
         Metric("Missed deadlines", timing.deadlineMisses.toString(), if (timing.deadlineMisses > 0) Amber else Primary)
         Metric("GPU active", timing.gpuMs.ms())
         if (liveQwen != null) {
-            Metric("Last live Qwen", liveQwen.liveQwenMs.ms())
-            Metric("Cached tokens", liveQwen.cacheHitTokens.toString())
-            Metric("Memo", if (liveQwen.memoHit) "Hit" else "Miss", if (liveQwen.memoHit) Mint else Primary)
+            Metric("Live calls · last update", liveQwen.liveCalls.toString())
+            Metric("Margin skips", liveQwen.marginSkips.toString())
+            if (liveQwen.liveQwenMs != null) {
+                Metric("Last live Qwen", liveQwen.liveQwenMs.ms())
+                Metric("Cached tokens", liveQwen.cacheHitTokens.toString())
+                Metric("Memo", if (liveQwen.memoHit) "Hit" else "Miss", if (liveQwen.memoHit) Mint else Primary)
+            }
         }
         if (compact) {
             Metric("VmHWM", hwm)

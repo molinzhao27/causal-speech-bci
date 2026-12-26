@@ -1,5 +1,7 @@
 # Android validation tools
 
+Use the [Galaxy Tab bring-up guide](../TABLET_BRINGUP.md) for the automated APK, instrumentation, precision, battery and thermal checks. The single-backend verifier below also accepts `--threads 4`, `--fp16-activations`, `--coopmat` and `--force-virtual-subgroup16`. GPU options apply only to Vulkan cases.
+
 Run from the repository root with the project Python environment. Keep `--val-only` on all export and replay commands. Corpus and pack files stay local. Use a fresh destination for each run.
 
 ## Synthetic parity
@@ -17,7 +19,9 @@ The [workspace release build](../README.md#build-and-test) produces the default 
 
 The default suite includes 44 cases. SIRLOIN checks Greedy, Beam-3, Beam-8, ConfLA-3 and Pass-2 when available. The CPU fast-int8 runs cover both speech pipelines. Studio includes a CPU closed-gate replay, a paired trace and per-arrival comparisons of holds, stability, wake events, window rollovers, refreshes and CTC score bits. Qwen comparisons check packed PyTorch and BF16 scores for tokens and whole candidates across trie and flat decoding. Use `--with-timing` for additional unpaced and paced runs. Those runs disable future perturbations and ILME probes. Dedicated parity runs retain the probes.
 
-Set `BCI_REPLAY` to test a specific local executable with `python -m pytest tests/test_android_bci_exporters.py`. Without it the test looks for `bci_replay_rs` in `target/release` and then `target/debug` under `mobile/android_bci`. It skips the native run if neither binary exists.
+Set `BCI_REPLAY` to test a specific local executable with `python -m pytest tests/test_android_bci_exporters.py mobile/android_bci/verification/test_tablet_bringup.py`. Without it the test looks for `bci_replay_rs` in `target/release` and then `target/debug` under `mobile/android_bci`. It skips the native run if neither binary exists.
+
+Regenerate older fixtures before measuring parity. The SIRLOIN checkpoint reference initializes the incremental prefix before folding LoRA and rounds the seeds to FP16 before cache compression. The FETTUCCINE reference preserves the channel-first convolution and GELU layouts. These details can affect near-tie scores even when pack bytes are identical.
 
 ## Fitted daily adapters
 

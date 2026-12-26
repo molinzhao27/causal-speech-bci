@@ -13,6 +13,7 @@ Usage
   bci_replay_rs --val-only --fettuccine PACK --corpus JSON [options]
   bci_replay_rs --val-only --qwen35 PACK --corpus JSON [options]
   bci_replay_rs --val-only --self-test [--backend cpu|vulkan] [--out FILE]
+  bci_replay_rs --val-only --thermal-sample [--out FILE]
 
 Options
   --backend cpu|vulkan       --closed-gate-backend cpu|vulkan
@@ -20,11 +21,15 @@ Options
   --kv-cache fp16|q8_0|q8_decoder|q8_source|q8_cross|q8_cross_blocks|q11_0
   --policy unconstrained|la3|confla3  --max-tokens N  --wake always|gated|shadow
   --ctc-threshold P  --short-hold  --paced  --allow-unseen-days
+  --soak-seconds N          One continuous paced greedy Studio take (1..3600)
+  --separate-arrivals       Studio parity control with separate encode and decode
   --revision-reuse (alias --reuse-frontend)  --revision-draft
   --mbr  --mbr-temperature T  --turn-beam 8|16
   --incremental-qwen        Cache Qwen prefixes or verify standalone Qwen parity
   --live-qwen               Joint Beam-3 scoring in Studio (requires --qwen35)
   --live-qwen-lambda FLOAT  --live-qwen-hysteresis FLOAT  --live-qwen-word-boundary
+  --live-qwen-margin FLOAT  Skip clear acoustic decisions (0 disables, default)
+  --beam-draft (default) | --no-beam-draft  --fp16-activations
   --threads 1..4  --fast-int8  --steps-per-submission N (0 uses 4, capped at 4)
   --coopmat (alias --enable-coopmat) | --no-coopmat  --pipeline-cache PATH
   --force-virtual-subgroup16 (alias --force-virtual-subgroup-16)  --force-split-lane
@@ -36,6 +41,7 @@ Options
 #[derive(Debug)]
 pub enum Job {
     SelfTest,
+    ThermalSample,
     Offline {
         pack: PathBuf,
         corpus: PathBuf,
@@ -48,6 +54,8 @@ pub enum Job {
         pack: PathBuf,
         corpus: PathBuf,
         studio: bool,
+        separate_arrivals: bool,
+        soak_seconds: Option<u32>,
         qwen: Option<PathBuf>,
         turn_beam: Option<u32>,
         mbr_temperature: Option<f64>,
@@ -108,6 +116,7 @@ impl Command {
         let mut out = PathBuf::from("-");
         let mut threads = 4;
         let mut turn_beam = None;
+        let mut soak_seconds = None;
         let mut mbr_temperature = None;
         let mut flags = HashSet::new();
         let mut args = args.iter().map(String::as_str);
@@ -128,7 +137,7 @@ impl Command {
             };
             match key {
                 "--val-only" => options.val_only = true,
-                "--self-test" => {}
+                "--self-test" | "--thermal-sample" => {}
                 "--sirloin" => sirloin = Some(PathBuf::from(value()?)),
                 "--fettuccine" => fettuccine = Some(PathBuf::from(value()?)),
                 "--qwen35" => qwen = Some(PathBuf::from(value()?)),
@@ -136,6 +145,7 @@ impl Command {
                 "--live-qwen" => {}
                 "--live-qwen-lambda" => live.lambda = decimal(value()?)?,
                 "--live-qwen-hysteresis" => live.hysteresis_delta = decimal(value()?)?,
+                "--live-qwen-margin" => live.margin_threshold = decimal(value()?)?,
                 "--live-qwen-word-boundary" => live.word_boundary_only = true,
                 "--corpus" => corpus = Some(PathBuf::from(value()?)),
                 "--studio-pack" => studio = Some(PathBuf::from(value()?)),
@@ -187,12 +197,16 @@ impl Command {
                 }
                 "--mbr-temperature" => mbr_temperature = Some(decimal(value()?)?),
                 "--paced" => options.paced = true,
+                "--soak-seconds" => soak_seconds = Some(number(value()?)?),
                 "--paired-arrivals" => options.paired = true,
+                "--separate-arrivals" => (),
                 "--short-hold" => options.long_hold = false,
                 "--allow-unseen-days" => options.allow_unseen_days = true,
                 "--revision-reuse" => runtime.reuse_frontend = true,
                 "--revision-draft" => runtime.revision_draft = true,
                 "--fast-int8" => runtime.fast_int8 = true,
+                "--fp16-activations" => runtime.enable_fp16_activations = true,
+                "--beam-draft" | "--no-beam-draft" => runtime.beam_draft = key == "--beam-draft",
                 "--force-virtual-subgroup16" => runtime.force_virtual_subgroup16 = true,
                 "--force-split-lane" => runtime.force_split_lane = true,
                 "--coopmat" | "--no-coopmat" => runtime.enable_coopmat = key == "--coopmat",
@@ -202,6 +216,20 @@ impl Command {
         }
 
         options.validate()?;
+        if flags.contains("--separate-arrivals") && studio.is_none() {
+            return Err(invalid("--separate-arrivals requires --studio-pack"));
+        }
+        if soak_seconds.is_some_and(|s| {
+            !(1..=3600).contains(&s)
+                || !options.paced
+                || options.paired
+                || options.probes_enabled()
+                || options.modes != "greedy"
+                || studio.is_none()
+                || qwen.is_some()
+        }) {
+            return Err(invalid("--soak-seconds needs 1..3600 seconds, --studio-pack, --paced and greedy search without probes, pairs or Qwen"));
+        }
         if options.incremental_qwen && qwen.is_none() {
             return Err(invalid("--incremental-qwen requires --qwen35"));
         }
@@ -215,13 +243,14 @@ impl Command {
             if options.modes != "beam3" {
                 return Err(invalid("--live-qwen requires --modes beam3"));
             }
-            if live.lambda < 0. || live.hysteresis_delta < 0. {
+            if live.lambda < 0. || live.hysteresis_delta < 0. || live.margin_threshold < 0. {
                 return Err(invalid(
-                    "Live Qwen weight and hysteresis must be nonnegative",
+                    "Live Qwen weight, hysteresis and margin must be nonnegative",
                 ));
             }
             options.live_qwen = Some(live);
         } else if live.word_boundary_only
+            || flags.contains("--live-qwen-margin")
             || flags.contains("--live-qwen-lambda")
             || flags.contains("--live-qwen-hysteresis")
         {
@@ -240,6 +269,9 @@ impl Command {
         if flags.contains("--coopmat") && flags.contains("--no-coopmat") {
             return Err(invalid("choose one cooperative matrix setting"));
         }
+        if flags.contains("--beam-draft") && flags.contains("--no-beam-draft") {
+            return Err(invalid("choose one beam drafting setting"));
+        }
         if flags.contains("--modes") && flags.contains("--beam") {
             return Err(invalid("choose --beam or --modes"));
         }
@@ -252,7 +284,15 @@ impl Command {
         if !(1..=4).contains(&threads) {
             return Err(invalid("expected 1 to 4 CPU threads"));
         }
-        let job = if flags.contains("--self-test") {
+        let job = if flags.contains("--thermal-sample") {
+            if flags
+                .iter()
+                .any(|key| !matches!(*key, "--thermal-sample" | "--val-only" | "--out"))
+            {
+                return Err(invalid("--thermal-sample takes only --val-only and --out"));
+            }
+            Job::ThermalSample
+        } else if flags.contains("--self-test") {
             if sirloin.is_some()
                 || fettuccine.is_some()
                 || qwen.is_some()
@@ -288,6 +328,8 @@ impl Command {
                     pack,
                     corpus,
                     studio: studio_mode,
+                    separate_arrivals: flags.contains("--separate-arrivals"),
+                    soak_seconds,
                     qwen,
                     turn_beam,
                     mbr_temperature,
@@ -329,18 +371,68 @@ mod tests {
         assert!(!live.incremental_qwen);
         assert_eq!(live.modes, "beam3");
         let config = live.live_qwen.unwrap();
+        assert_eq!(config.margin_threshold, 0.);
         assert_eq!((config.lambda, config.hysteresis_delta), (0.60, 0.15));
         assert!(!config.include_suffix && !config.word_boundary_only);
         let both = parse(&format!(
             "{studio} --modes beam3 --live-qwen-lambda 0 --incremental-qwen --live-qwen \
-             --live-qwen-hysteresis 0.025 --live-qwen-word-boundary"
+             --live-qwen-hysteresis 0.025 --live-qwen-word-boundary --live-qwen-margin 1.5"
         ))
         .options;
         assert!(both.incremental_qwen);
         assert_eq!(both.modes, "beam3");
         let config = both.live_qwen.unwrap();
         assert_eq!((config.lambda, config.hysteresis_delta), (0., 0.025));
+        assert_eq!(config.margin_threshold, 1.5);
         assert!(!config.include_suffix && config.word_boundary_only);
+    }
+
+    #[test]
+    fn invalid_margins_and_conflicting_settings_are_rejected_before_opening_packs() {
+        for extra in [
+            "--live-qwen --live-qwen-margin -0.01",
+            "--live-qwen --live-qwen-margin NaN",
+            "--live-qwen --live-qwen-margin inf",
+            "--live-qwen-margin 0",
+            "--beam-draft --no-beam-draft",
+            "--thermal-sample",
+        ] {
+            let line = format!("--val-only --sirloin pack --studio-pack data --qwen35 lm {extra}");
+            let args: Vec<_> = line.split_whitespace().map(str::to_owned).collect();
+            assert!(Command::parse(&args).is_err(), "{extra}");
+        }
+        let runtime = parse("--self-test").runtime;
+        assert!(runtime.beam_draft && !runtime.enable_fp16_activations);
+        assert!(parse("--self-test --beam-draft").runtime.beam_draft);
+        let runtime = parse("--self-test --no-beam-draft --fp16-activations").runtime;
+        assert!(!runtime.beam_draft && runtime.enable_fp16_activations);
+        assert!(matches!(parse("--thermal-sample").job, Job::ThermalSample));
+    }
+
+    #[test]
+    fn soak_is_a_bounded_paced_acoustic_studio_take() {
+        let input = "--sirloin p --studio-pack data --paced --soak-seconds 1800";
+        assert!(matches!(
+            parse(input).job,
+            Job::Live {
+                soak_seconds: Some(1800),
+                ..
+            }
+        ));
+        for args in [
+            input.replace("1800", "0"),
+            input.replace("1800", "3601"),
+            input.replace("--paced", ""),
+            input.replace("--studio-pack", "--corpus"),
+            format!("{input} --paired-arrivals"),
+            format!("{input} --qwen35 lm"),
+            format!("{input} --modes beam3"),
+            format!("{input} --probes"),
+        ] {
+            let line = format!("--val-only {args}");
+            let values: Vec<_> = line.split_whitespace().map(str::to_owned).collect();
+            assert!(Command::parse(&values).is_err(), "{args}");
+        }
     }
 
     #[test]

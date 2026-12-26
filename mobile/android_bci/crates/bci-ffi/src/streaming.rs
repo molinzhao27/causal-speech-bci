@@ -113,6 +113,31 @@ impl<D: Device> SirloinBackend for Live<D> {
     ) -> Result<DecodeOutput> {
         self.model.decode_live(prefix, beam, n, last)
     }
+    fn decode_live_with_draft(
+        &mut self,
+        prefix: &[i32],
+        beam: u32,
+        n: u32,
+        last: bool,
+        draft: &[i32],
+    ) -> Result<DecodeOutput> {
+        self.model
+            .decode_live_with_draft(prefix, beam, n, last, draft)
+    }
+    fn encode_and_decode_live(
+        &mut self,
+        x: &[f32],
+        count: u32,
+        flush: bool,
+        prefix: &[i32],
+        beam: u32,
+        n: u32,
+        last: bool,
+        draft: &[i32],
+    ) -> Result<(EncoderChunkResult, DecodeOutput)> {
+        self.model
+            .encode_and_decode_live(x, count, flush, prefix, beam, n, last, draft)
+    }
     fn set_capture_live_nbest(&mut self, enabled: bool) {
         self.model.set_capture_live_nbest(enabled);
     }
@@ -178,14 +203,19 @@ fn live<D: Device + 'static>(
 /// Open a serial live decoder and its optional idle backend from a directory
 /// or borrowed descriptors. The caller owns the descriptors throughout open.
 pub fn open(source: &PackSource, cfg: RuntimeConfig) -> Result<StreamingSession> {
-    // Keep only the tokenizer and the calibration table. In particular drop
-    // the verifier's weight mapping before allocating a device backend.
+    // The verifier also reads every weight. Avoid even a temporary mapping
+    // while hashing files from a removable volume or a document provider.
+    // Drop the verified weights before allocating the device backend.
     let SirloinPackData {
         manifest,
         tokenizer,
         day_affines,
         ..
-    } = load_sirloin_pack(source)?;
+    } = if source.directory_path.is_some() {
+        load_sirloin_pack(source)?
+    } else {
+        load_sirloin_pack(&PackReader::new(source)?.pread_only())?
+    };
     let affines = Arc::from(day_affines);
     let factory = |config: &RuntimeConfig, idle| match config.backend {
         BackendKind::Cpu => live(

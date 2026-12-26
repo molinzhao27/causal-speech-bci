@@ -32,9 +32,11 @@ fn public_probe_and_per_engine_cache_headers() -> Result<()> {
         pipeline_cache_path: Some(pack.0.join("shared.cache")),
         ..Default::default()
     };
-    drop(open_sirloin(&pack.source(), &cfg)?);
-    drop(open_fettuccine(&support::speech(0).source(), &cfg)?);
-    drop(open_qwen35(&qwen::build(2).source(), &cfg)?);
+    // Android may kill a background process without running destructors.
+    // Check the persisted cache while each prewarmed model is still live.
+    let live = open_sirloin(&pack.source(), &cfg)?;
+    let offline = open_fettuccine(&support::speech(0).source(), &cfg)?;
+    let lm = open_qwen35(&qwen::build(2).source(), &cfg)?;
     for name in ["sirloin", "fettuccine", "qwen35"] {
         let bytes = fs::read(pack.0.join(format!("shared.cache.{name}")))?;
         assert_eq!(&bytes[..8], b"BCIVK001");
@@ -47,6 +49,7 @@ fn public_probe_and_per_engine_cache_headers() -> Result<()> {
             format!("{:x}", Sha256::digest(&bytes[80..])).as_bytes()
         );
     }
+    drop((live, offline, lm));
     assert_eq!(validation_counts().0, 0);
     Ok(())
 }

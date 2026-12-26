@@ -10,6 +10,8 @@ pub struct State {
     pub binds: usize,
     pub verified: usize,
     pub calls: usize,
+    pub drafts: Vec<(u32, Vec<i32>)>,
+    pub chains: usize,
     pub gates: usize,
     pub finishes: usize,
     pub day: i32,
@@ -166,6 +168,37 @@ impl SirloinBackend for Scripted {
             self.winners.push(u8::from(p <= 0.5));
         }
         Ok(out)
+    }
+    fn encode_and_decode_live(
+        &mut self,
+        x: &[f32],
+        count: u32,
+        flush: bool,
+        prefix: &[i32],
+        beam: u32,
+        budget: u32,
+        last: bool,
+        draft: &[i32],
+    ) -> Result<(EncoderChunkResult, DecodeOutput)> {
+        self.state.lock().unwrap().chains += 1;
+        let chunk = self.encode_chunk(x, count, flush)?;
+        let prediction = self.decode_live_with_draft(prefix, beam, budget, last, draft)?;
+        Ok((chunk, prediction))
+    }
+    fn decode_live_with_draft(
+        &mut self,
+        prefix: &[i32],
+        beam: u32,
+        budget: u32,
+        last: bool,
+        draft: &[i32],
+    ) -> Result<DecodeOutput> {
+        self.state
+            .lock()
+            .unwrap()
+            .drafts
+            .push((beam, draft.to_vec()));
+        self.decode_live(prefix, beam, budget, last)
     }
     fn decode_live(&mut self, prefix: &[i32], beam: u32, _: u32, _: bool) -> Result<DecodeOutput> {
         let mut s = self.state.lock().unwrap();

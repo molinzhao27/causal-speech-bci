@@ -480,7 +480,9 @@ class FettuccineSimulator:
         for j in range(2):
             name = f"{key}.{j}"
             w, b = self.data[name]
-            conv = w.reshape(len(w), 3, -1).transpose(1, 2)
+            # Restore Conv1d's contiguous [out, in, tap] layout. A strided
+            # weight changes FP32 reduction order on the trained Small model.
+            conv = w.reshape(len(w), 3, -1).transpose(1, 2).contiguous()
             h = F.conv1d(h, conv, b, padding=1)
             scale, shift = self.data[name + ".ln"]
             h = F.gelu(F.group_norm(h, math.gcd(8, len(w)), scale, shift, self.manifest["group_norm_eps"]))
@@ -500,7 +502,8 @@ class FettuccineSimulator:
             h = F.linear(h.transpose(1, 2), w, b).reshape(len(h), 2 * h.size(-1), -1).transpose(1, 2)
             h = F.pad(h, (0, skip.size(-1) - h.size(-1)))
             h = self._pair(f"refine.{i}", torch.cat((skip, h), dim=1))
-        return F.linear(h.transpose(1, 2), *self.data["project"])
+        w, b = self.data["project"]
+        return F.conv1d(h, w.unsqueeze(-1), b).transpose(1, 2)
 
     def _norm(self, x, name):
         return F.layer_norm(x, (x.size(-1),), *self.data[name])
@@ -532,7 +535,10 @@ class FettuccineSimulator:
         if day_ids is None:
             day_ids = [self.adapter_day if self.adapter_day is not None else -1] * len(trials)
         z = self._apply(self.adapter_features(trials, day_ids), self.latent_adapter)
-        return self._stack("enc", F.gelu(F.gelu(z)) + self.positions["enc"])
+        # The two frozen identity convolutions in the reference each feed
+        # GELU with a contiguous [batch, channels, time] activation.
+        h = F.gelu(F.gelu(z.transpose(1, 2).contiguous())).transpose(1, 2)
+        return self._stack("enc", h + self.positions["enc"])
 
     def _cross(self, hidden):
         return F.linear(hidden, *self.data["cross_kv"]).split(self.manifest["d_model"], -1)

@@ -27,6 +27,9 @@ pub struct QwenTelemetry {
     pub rolled_back: bool,
     pub memo_hit: bool,
     pub qwen_scored: bool,
+    /// Count proposals, since a rollover can produce two in one arrival.
+    pub live_qwen_calls: u32,
+    pub live_qwen_skipped_margin: u32,
     pub live_qwen_ms: f64,
 }
 

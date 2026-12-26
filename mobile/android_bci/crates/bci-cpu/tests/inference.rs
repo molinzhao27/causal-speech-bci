@@ -86,6 +86,129 @@ fn assert_same(a: &ForcedLogitsResult, b: &ForcedLogitsResult) {
     assert_eq!(a.logits, b.logits);
 }
 
+fn same_prediction(a: &DecodeOutput, b: &DecodeOutput) {
+    assert_eq!(a.token_ids, b.token_ids);
+    assert_eq!(
+        a.token_logprobs
+            .iter()
+            .map(|v| v.to_bits())
+            .collect::<Vec<_>>(),
+        b.token_logprobs
+            .iter()
+            .map(|v| v.to_bits())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(a.mean_logprob.to_bits(), b.mean_logprob.to_bits());
+    assert_eq!(a.text, b.text);
+    assert_eq!(a.stop, b.stop);
+    assert_eq!(a.gate_open, b.gate_open);
+}
+
+#[test]
+fn live_greedy_draft_verification_is_bit_exact_across_reduction_boundaries() {
+    use KvCacheMode::*;
+    let dir = speech_pack(true, true);
+    // Suppress the two stops in this deterministic fixture to exercise
+    // all 15 speculative rows and ordinary decoding beyond the last row.
+    let mut m = dir.json("bundle_manifest.json");
+    let mut w = dir.read("metal_weights.bin");
+    let v = &m["metal"]["tensors"]["vocab"];
+    let bias = (v["offset"].as_u64().unwrap() + v["bytes"].as_u64().unwrap()) as usize - 64;
+    for id in [EOS, WAIT] {
+        let offset = bias + 2 * id as usize;
+        w[offset..offset + 2].copy_from_slice(&f16::from_f32(-20.).to_le_bytes());
+    }
+    m["metal"]["weight_sha256"] = dir.put("metal_weights.bin", &w).into();
+    dir.put_json("bundle_manifest.json", &m);
+
+    for mode in [
+        Fp16,
+        Q8_0,
+        Q8Decoder,
+        Q8Source,
+        Q8Cross,
+        Q8CrossBlocks,
+        Q11_0,
+    ] {
+        for fast in [false, true] {
+            let mut config = live_config(mode);
+            config.fast_int8 = fast;
+            let mut model = open_sirloin(&dir.source(), &config).unwrap();
+            model.reset(8).unwrap();
+            replay(&mut *model, &signal(80 * C), false);
+            let probe = live_probe(&mut *model);
+            for committed in [0, 5, 6, 18] {
+                let prompt = [PREFIX, &vec![4; committed]].concat();
+                let baseline = model.decode_live(&prompt, 1, 19, false).unwrap();
+                let tail = &baseline.token_ids[committed..];
+                assert_eq!(tail.len(), 19);
+                for pos in [None, Some(0), Some(7), Some(14), Some(15)] {
+                    let mut draft = tail.to_vec();
+                    if let Some(i) = pos {
+                        draft[i] = if draft[i] == 4 { 5 } else { 4 };
+                    }
+                    let verified = model
+                        .decode_live_with_draft(&prompt, 1, 19, false, &draft)
+                        .unwrap();
+                    same_prediction(&baseline, &verified);
+                }
+                for budget in [0, 1, 2, 12] {
+                    let expected = model.decode_live(&prompt, 1, budget, true).unwrap();
+                    let verified = model
+                        .decode_live_with_draft(&prompt, 1, budget, true, tail)
+                        .unwrap();
+                    same_prediction(&expected, &verified);
+                }
+                let invalid = [tail[0], -1, 900, WAIT, EOS];
+                same_prediction(
+                    &baseline,
+                    &model
+                        .decode_live_with_draft(&prompt, 1, 19, false, &invalid)
+                        .unwrap(),
+                );
+            }
+            assert_same(&probe, &live_probe(&mut *model));
+        }
+    }
+}
+
+#[test]
+fn chained_live_arrivals_match_separate_ctc_probes_and_search_through_fifo_wrap() {
+    let dir = speech_pack(true, true);
+    let mut config = live_config(KvCacheMode::Q8CrossBlocks);
+    let mut chained = open_sirloin(&dir.source(), &config).unwrap();
+    config.beam_draft = false;
+    let mut separate = open_sirloin(&dir.source(), &config).unwrap();
+    for beam in [1, 3] {
+        separate.reset(3).unwrap();
+        chained.reset(3).unwrap();
+        let mut tail = vec![5; 15];
+        for x in signal(159 * C).chunks(16 * C) {
+            let n = (x.len() / C) as u32;
+            let last = n != 16;
+            let expected = separate.encode_chunk(x, n, last).unwrap();
+            let hyp = separate.decode_live(PREFIX, beam, 16, last).unwrap();
+            let (chunk, decoded) = chained
+                .encode_and_decode_live(x, n, last, PREFIX, beam, 16, last, &tail)
+                .unwrap();
+            same_prediction(&hyp, &decoded);
+            same_prediction(
+                &hyp,
+                &separate
+                    .decode_live_with_draft(PREFIX, beam, 16, last, &tail)
+                    .unwrap(),
+            );
+            assert_eq!(
+                chunk.ctc_nonblank_prob_fp32,
+                expected.ctc_nonblank_prob_fp32
+            );
+            assert_eq!(chunk.ctc_blank_prob_fp16, expected.ctc_blank_prob_fp16);
+            assert_same(&live_probe(&mut *separate), &live_probe(&mut *chained));
+            tail = decoded.token_ids;
+        }
+    }
+}
+
 fn replay(b: &mut dyn SirloinBackend, spikes: &[f32], gate: bool) -> EncoderChunkResult {
     let mut out = EncoderChunkResult::default();
     for chunk in spikes.chunks(if gate { 144 * C } else { 16 * C }) {
@@ -488,7 +611,7 @@ fn qwen_all_formats_both_layouts_trie_and_flat_are_identical() {
 }
 
 #[test]
-fn descriptors_preserve_positions_and_owned_mapping_survives_close() {
+fn descriptors_preserve_positions_and_owned_weights_survive_close() {
     let dir = speech_pack(true, false);
     let mut files = Vec::new();
     let mut source = PackSource::default();
@@ -742,16 +865,36 @@ fn check_incremental(run: &Qwen35IncrementalRun, reference: &[f64], terms: &[Vec
     assert_eq!(run.scores.len(), reference.len());
     assert_eq!(run.tokens.len(), reference.len());
     for (i, &expected) in reference.iter().enumerate() {
-        assert!(
-            (run.scores[i] - expected).abs() <= 1e-4,
-            "score {i}: {} vs {expected}",
-            run.scores[i]
-        );
+        assert_eq!(run.scores[i].to_bits(), expected.to_bits(), "score {i}");
         assert_eq!(run.tokens[i].len(), terms[i].len());
         for (&v, &r) in run.tokens[i].iter().zip(&terms[i]) {
-            assert!((f64::from(v) - r).abs() <= 1e-5);
+            assert_eq!(f64::from(v).to_bits(), r.to_bits(), "token in path {i}");
         }
     }
+}
+
+#[test]
+fn qwen_memo_is_bounded_without_losing_the_committed_prefix() {
+    use Qwen35Format::RawLower;
+    let dir = qwen_pack(2);
+    let mut model = CpuQwen35Backend::new(&dir.source(), &Default::default()).unwrap();
+    let mut s = model.create_incremental_session().unwrap().unwrap();
+    s.prefill_prefix(&["yes".into(), "next".into()], RawLower)
+        .unwrap();
+    let prefix = s.cached_token_count();
+    assert!(prefix > 0);
+    let mut score = |n, suffix| {
+        s.score_incremental(&vec![String::new(); n], RawLower, suffix, None)
+            .unwrap()
+    };
+    for n in 1..=64 {
+        assert!(!score(n, false).memo_hit);
+    }
+    assert!(score(1, false).memo_hit);
+    assert!(!score(1, true).memo_hit);
+    assert!(score(1, true).memo_hit);
+    assert!(!score(1, false).memo_hit);
+    assert_eq!(s.cached_token_count(), prefix);
 }
 
 #[test]

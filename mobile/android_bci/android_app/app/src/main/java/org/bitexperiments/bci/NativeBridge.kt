@@ -17,10 +17,12 @@ data class QwenSettings(
     val lambda: Double = .60,
     val hysteresis: Double = .15,
     val wordBoundaryOnly: Boolean = false,
+    val marginThreshold: Double = 0.0,
 ) {
     init {
         require(lambda.isFinite() && lambda >= 0)
         require(hysteresis.isFinite() && hysteresis >= 0)
+        require(marginThreshold.isFinite() && marginThreshold >= 0)
     }
 
     fun compatible(beam: Int, lmEnabled: Boolean) = when {
@@ -98,6 +100,10 @@ internal object NativeBridge {
     external fun studioSetLiveQwenRescore(
         handle: Long, enabled: Boolean, lambda: Double, hysteresis: Double, wordBoundaryOnly: Boolean,
     )
+    external fun studioSetLiveQwenRescoreWithMargin(
+        handle: Long, enabled: Boolean, lambda: Double, hysteresis: Double, wordBoundaryOnly: Boolean,
+        marginThreshold: Double,
+    )
     external fun studioReset(handle: Long, day: Int)
     external fun studioMixedDaySupported(): Boolean
     external fun studioStepJson(
@@ -159,10 +165,19 @@ class JniEngine(codeCacheDir: File, appVersion: String, deviceModel: String) : E
     override fun setIncrementalQwen(handle: Long, enabled: Boolean) =
         NativeBridge.studioSetIncrementalQwen(handle, enabled)
 
-    override fun setLiveQwenRescore(handle: Long, options: QwenSettings) =
-        NativeBridge.studioSetLiveQwenRescore(
-            handle, options.live, options.lambda, options.hysteresis, options.wordBoundaryOnly,
-        )
+    override fun setLiveQwenRescore(handle: Long, options: QwenSettings) {
+        if (!options.live || options.marginThreshold == 0.0) {
+            NativeBridge.studioSetLiveQwenRescore(
+                handle, options.live, options.lambda, options.hysteresis, options.wordBoundaryOnly,
+            )
+        } else try {
+            NativeBridge.studioSetLiveQwenRescoreWithMargin(
+                handle, true, options.lambda, options.hysteresis, options.wordBoundaryOnly, options.marginThreshold,
+            )
+        } catch (_: UnsatisfiedLinkError) {
+            throw NativeFailure("This runtime does not support a live Qwen margin.")
+        }
+    }
 
     override val mixedDays by lazy { NativeBridge.studioMixedDaySupported() }
 

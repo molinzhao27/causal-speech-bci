@@ -89,6 +89,21 @@ class StudioComposeTest {
         node("Clip library").assertIsDisplayed()
     }
 
+    @Test fun twoInjectedDeviceLossesRetryOnceAndContinueOnCpu() {
+        engine.onStep = { attempt ->
+            if (attempt < 3) throw NativeFailure("studioStepJson: [BCI_ERROR_DEVICE_LOST] injected")
+            Prediction("hello")
+        }
+        node("Step 320 ms").performClick()
+        idle()
+        val state = vm.state.value
+        assertEquals(listOf(Backend.VULKAN, Backend.VULKAN, Backend.CPU), engine.opened.map { it.backend })
+        assertEquals(Backend.CPU, state.settings.closedGate)
+        assertEquals(2, state.take.recoveries)
+        assertEquals("hello", state.take.transcript.draft)
+        assertEquals(0, state.take.transcript.releaseCount)
+    }
+
     @Test fun settingsPreserveDefaultsAndSwitchBeamAndHold() {
         node("Settings & packs").performClick()
         node("Greedy").performScrollTo().assertIsSelected()
@@ -157,6 +172,12 @@ class StudioComposeTest {
         idle()
         assertEquals(QwenSettings(incremental = true, live = true, hysteresis = 1.5, wordBoundaryOnly = true),
             engine.liveOptions.last())
+        node("1.5 nats").performScrollTo().performClick()
+        idle()
+        assertEquals(1.5, engine.liveOptions.last().marginThreshold, 0.0)
+        node("Margin off").performScrollTo().performClick()
+        idle()
+        assertEquals(0.0, engine.liveOptions.last().marginThreshold, 0.0)
         node("Greedy").performScrollTo().performClick()
         idle()
         live.performScrollTo().assertIsOff().assertIsNotEnabled()

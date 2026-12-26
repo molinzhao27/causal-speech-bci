@@ -465,6 +465,7 @@ pub struct VulkanSirloinBackend {
     manifest: SirloinManifest,
     days: Vec<f32>,
     mode: KvCacheMode,
+    beam_draft: bool,
     revision_draft: bool,
     whisper: Whisper,
     frontend: Frontend,
@@ -510,6 +511,7 @@ impl VulkanSirloinBackend {
             model,
             config.steps_per_submission,
         )?;
+        ctx.save_cache();
         let live = Stream::new(
             &ctx.gpu,
             &m,
@@ -522,6 +524,7 @@ impl VulkanSirloinBackend {
             manifest: m,
             days,
             mode,
+            beam_draft: config.beam_draft,
             revision_draft: config.revision_draft,
             whisper,
             frontend,
@@ -563,7 +566,8 @@ impl VulkanSirloinBackend {
         spikes: &[f32],
         count: u32,
         kind: ArrivalKind,
-    ) -> Result<EncoderChunkResult> {
+        search: Option<Search<'_>>,
+    ) -> Result<(EncoderChunkResult, DecodeOutput)> {
         let start = Instant::now();
         self.ctx.gpu.healthy()?;
         if !self.active
@@ -577,53 +581,91 @@ impl VulkanSirloinBackend {
             ));
         }
         let prior = self.ctx.submissions;
-        let arrival = Arrival {
-            samples: spikes,
-            count,
-            affine: self
-                .affine
-                .as_ref()
-                .ok_or_else(|| invalid("Reset before encoding"))?,
-            kind,
-        };
-        let gpu_ms =
-            match self
-                .frontend
-                .advance(&mut self.ctx, &mut self.whisper, &mut self.live, arrival)
-            {
-                Ok(elapsed) => elapsed,
-                Err(err) => {
-                    // The first submission allocates and clears each halo in
-                    // the same command buffer. A rejected submission did neither
-                    // GPU write. A failed fence wait leaves the ring ambiguous.
-                    if self.live.last == 0 {
-                        self.live.history.halos.clear();
-                    }
-                    if self.ctx.submissions != prior {
-                        self.active = false;
-                    }
-                    return Err(err);
-                }
+        let result = (|| {
+            let mut b = self.ctx.record()?;
+            self.frontend.record(
+                &mut b,
+                &mut self.whisper,
+                &mut self.live,
+                Arrival {
+                    samples: spikes,
+                    count,
+                    affine: self
+                        .affine
+                        .as_ref()
+                        .ok_or_else(|| invalid("Reset before encoding"))?,
+                    kind,
+                },
+            )?;
+            let (gpu_ms, decoded) = if let Some(request) = search {
+                self.candidates.clear();
+                let capture = (self.capture && request.beam == 3).then_some(&mut self.candidates);
+                self.whisper.search_batch(
+                    b,
+                    &self.live.source,
+                    count,
+                    Search { capture, ..request },
+                )?
+            } else {
+                (b.submit()?, DecodeOutput::default())
             };
-        self.revision = None;
-        let nonblank = self.frontend.nonblank.read::<f32>(count as usize, 0)?;
-        let words = self.frontend.winner.read::<u32>(count as usize, 0)?;
-        let blank = words
-            .iter()
-            .map(|&v| f16::from_bits(v as u16).to_f32())
-            .collect::<Vec<_>>();
-        if nonblank.iter().chain(&blank).any(|v| !v.is_finite()) {
-            self.active = false;
-            return Err(backend("Nonfinite CTC output"));
+            let nonblank = self.frontend.nonblank.read::<f32>(count as usize, 0)?;
+            let words = self.frontend.winner.read::<u32>(count as usize, 0)?;
+            let blank = words
+                .iter()
+                .map(|&v| f16::from_bits(v as u16).to_f32())
+                .collect::<Vec<_>>();
+            if nonblank.iter().chain(&blank).any(|v| !v.is_finite()) {
+                return Err(backend("Nonfinite CTC output"));
+            }
+            self.live.commit(count, kind == ArrivalKind::Gate);
+            self.revision = None;
+            self.winners.clear();
+            self.winners.extend(words.iter().map(|&v| (v >> 16) as u8));
+            let chunk = EncoderChunkResult {
+                ctc_blank_prob_fp16: blank,
+                ctc_nonblank_prob_fp32: nonblank,
+                encode_ms: (start.elapsed().as_secs_f64() * 1000. - decoded.decode_ms).max(0.),
+                gpu_ms,
+            };
+            Ok((chunk, decoded))
+        })();
+        if result.is_err() {
+            // A rejected first submission never cleared these new halos.
+            // Once a submission started, a failed wait or search may have
+            // modified the ring. Only reset can make it readable again.
+            if self.live.last == 0 {
+                self.live.history.halos.clear();
+            }
+            if self.ctx.submissions != prior {
+                self.active = false;
+                self.candidates.clear();
+            }
         }
-        self.winners.clear();
-        self.winners.extend(words.iter().map(|&v| (v >> 16) as u8));
-        Ok(EncoderChunkResult {
-            ctc_blank_prob_fp16: blank,
-            ctc_nonblank_prob_fp32: nonblank,
-            encode_ms: start.elapsed().as_secs_f64() * 1000.,
-            gpu_ms,
-        })
+        result
+    }
+    fn live_request<'a>(
+        &self,
+        prompt: &'a [i32],
+        beam: u32,
+        budget: u32,
+        final_arrival: bool,
+        draft: &'a [i32],
+    ) -> Search<'a> {
+        Search {
+            prompt,
+            beam,
+            budget,
+            final_arrival,
+            // A slot-zero match cannot prove the other paths in a beam
+            // lose after length penalties, termination and tie breaking.
+            draft: if self.beam_draft && beam == 1 {
+                draft
+            } else {
+                &[]
+            },
+            capture: None,
+        }
     }
 }
 impl SirloinBackend for VulkanSirloinBackend {
@@ -667,7 +709,8 @@ impl SirloinBackend for VulkanSirloinBackend {
         count: u32,
         _is_flush: bool,
     ) -> Result<EncoderChunkResult> {
-        self.encode(spikes, count, ArrivalKind::Full)
+        self.encode(spikes, count, ArrivalKind::Full, None)
+            .map(|(enc, _)| enc)
     }
     /// Closed-gate arrivals omit cross-KV, and with an adapter tap also
     /// omit the encoder. Reset and replay preroll when the gate opens.
@@ -677,7 +720,8 @@ impl SirloinBackend for VulkanSirloinBackend {
         count: u32,
         _is_flush: bool,
     ) -> Result<EncoderChunkResult> {
-        self.encode(spikes, count, ArrivalKind::Gate)
+        self.encode(spikes, count, ArrivalKind::Gate, None)
+            .map(|(enc, _)| enc)
     }
     fn decode_live(
         &mut self,
@@ -686,20 +730,44 @@ impl SirloinBackend for VulkanSirloinBackend {
         budget: u32,
         final_arrival: bool,
     ) -> Result<DecodeOutput> {
+        self.decode_live_with_draft(prompt, beam, budget, final_arrival, &[])
+    }
+    fn decode_live_with_draft(
+        &mut self,
+        prompt: &[i32],
+        beam: u32,
+        budget: u32,
+        final_arrival: bool,
+        draft: &[i32],
+    ) -> Result<DecodeOutput> {
         self.candidates.clear();
         self.check_source()?;
+        let request = self.live_request(prompt, beam, budget, final_arrival, draft);
+        let capture = (self.capture && beam == 3).then_some(&mut self.candidates);
         self.whisper.search(
             &mut self.ctx,
             &self.live.source,
-            Search {
-                prompt,
-                beam,
-                budget,
-                final_arrival,
-                draft: &[],
-                capture: (self.capture && beam == 3).then_some(&mut self.candidates),
-            },
+            Search { capture, ..request },
         )
+    }
+    fn encode_and_decode_live(
+        &mut self,
+        spikes: &[f32],
+        count: u32,
+        is_flush: bool,
+        prompt: &[i32],
+        beam: u32,
+        budget: u32,
+        final_arrival: bool,
+        draft: &[i32],
+    ) -> Result<(EncoderChunkResult, DecodeOutput)> {
+        if is_flush || count > QUANTUM {
+            let enc = self.encode_chunk(spikes, count, is_flush)?;
+            let out = self.decode_live_with_draft(prompt, beam, budget, final_arrival, draft)?;
+            return Ok((enc, out));
+        }
+        let request = self.live_request(prompt, beam, budget, final_arrival, draft);
+        self.encode(spikes, count, ArrivalKind::Full, Some(request))
     }
     fn set_capture_live_nbest(&mut self, enabled: bool) {
         self.capture = enabled;

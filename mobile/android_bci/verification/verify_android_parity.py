@@ -26,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pack_io import check_hash, read_json, sha256, write_json
 from parity_metrics import full_validation, require
 from replay_cases import KV_MODES, PIPELINES, load_case, load_cases
-from replay_runner import Runner, check_reports
+from replay_runner import FEATURE_FLAGS, Runner, check_reports
 
 
 def inputs(args, temporary):
@@ -80,6 +80,10 @@ def inputs(args, temporary):
 
 def run(cases, args):
     require(args.val_only and cases, "Expected nonempty --val-only input")
+    runtime = {field: True for field in FEATURE_FLAGS if getattr(args, field, False)}
+    require(not runtime or args.backend == "vulkan", "Vulkan switches require --backend vulkan")
+    if getattr(args, "threads", None) is not None:
+        runtime["threads"] = args.threads
     require(not args.check_reports or not (args.adb_serial or args.self_test), "Offline checks cannot run adb")
     for case in cases:
         require(
@@ -105,6 +109,7 @@ def run(cases, args):
         "reference_source": sources[0] if len(sources) == 1 else sources,
         "pack_sha256": {case.name: case.pack_sha256 for case in cases},
         "binary_sha256": None,
+        "runtime": runtime,
     }
     if not args.check_reports:
         artifacts.mkdir(parents=True, exist_ok=True)
@@ -112,7 +117,8 @@ def run(cases, args):
         if args.adb_serial:
             target /= "aarch64-linux-android"
         binary = args.replay or target / "release/bci_replay_rs"
-        runner = Runner(binary, args.backend, val_only=args.val_only, adb=args.adb, serial=args.adb_serial)
+        runner = Runner(binary, args.backend, val_only=args.val_only, adb=args.adb,
+                        serial=args.adb_serial, runtime=runtime)
         summary["binary_sha256"] = runner.binary_sha256
         session = runner.session()
     else:
@@ -160,7 +166,8 @@ def run(cases, args):
                     case.pipeline == "studio" and not case.synthetic and len(case.corpus["clips"]) == 771
                 )
                 row["metrics"] = check_reports(
-                    case, directory, args.backend, timing=args.with_timing, full=full, rescore=bool(args.studio_qwen35)
+                    case, directory, args.backend, timing=args.with_timing, full=full,
+                    rescore=bool(args.studio_qwen35), runtime=runtime
                 )
                 row["passed"] = True
                 print(f"PASS {case.name}", flush=True)
@@ -203,6 +210,9 @@ def parser():
     p.add_argument("--adapter", type=Path)
     p.add_argument("--kv-cache", choices=KV_MODES)
     p.add_argument("--backend", choices=("cpu", "vulkan"), default="cpu")
+    p.add_argument("--threads", type=int, choices=range(1, 5))
+    for field, option in FEATURE_FLAGS.items():
+        p.add_argument(option, dest=field, action="store_true")
     execution = p.add_mutually_exclusive_group()
     execution.add_argument(
         "--replay",

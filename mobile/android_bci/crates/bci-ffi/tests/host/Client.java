@@ -34,7 +34,7 @@ public final class Client {
         }
     }
 
-    private static void fails(String prefix, Runnable action) {
+    private static NativeFailure fails(String prefix, Runnable action) {
         try {
             action.run();
             throw new AssertionError("expected NativeFailure " + prefix);
@@ -48,6 +48,7 @@ public final class Client {
                     throw new AssertionError(missing);
                 }
             }
+            return e;
         }
     }
 
@@ -88,6 +89,11 @@ public final class Client {
         b.studioSetTurnRescore(h, lm, null, null, true);
         b.studioSetIncrementalQwen(h, true);
         b.studioSetLiveQwenRescore(h, true, .6, .15, true);
+        b.studioSetLiveQwenRescoreWithMargin(h, true, .6, .15, true, 1.5);
+        for (double margin : new double[]{-1, Double.NaN, Double.POSITIVE_INFINITY}) {
+            fails("studioSetLiveQwenRescoreWithMargin",
+                () -> b.studioSetLiveQwenRescoreWithMargin(h, true, .6, .15, true, margin));
+        }
         fails("studioSetLiveQwenRescore", () -> b.studioSetLiveQwenRescore(h, true, Double.NaN, .15, false));
         String cached = new String(b.studioRunBenchmarkJson(h, live + "/corpus.json", false, "turn_rescore"), UTF_8);
         assert cached.contains("\"incremental_qwen\":true") && cached.contains("\"cache_hit_tokens\"");
@@ -114,6 +120,12 @@ public final class Client {
         // A zero offset is explicit, even when the day changes. Inferring
         // an outgoing mask would leave just one observation and no wake.
         assert step(b, h, x, 0, out).contains("\"woke\":true");
+        // The controller consumed the quantum before discovering the short
+        // destination. Do not accept a retry until the caller resets it.
+        NativeFailure overflow = fails("studioStepJson", () -> step(b, h, x, 0, ByteBuffer.allocateDirect(1)));
+        assert overflow.getMessage().contains("Prediction exceeds session buffer") : overflow;
+        NativeFailure retry = fails("studioStepJson", () -> step(b, h, x, 0, out));
+        assert retry.getMessage().contains("Reset before retrying") : retry;
         b.studioReset(h, 3);
         assert step(b, h, x, 15, out).contains("\"awake\":false");
         String report = new String(b.studioRunBenchmarkJson(h, live + "/corpus.json", false, "greedy"), UTF_8);
@@ -180,6 +192,6 @@ public final class Client {
         fails("handle", () -> b.fettuccineClose(o));
         b.fettuccineClose(0);
         b.studioClose(0);
-        System.out.println("JNI client passed all 15 methods, mixed-day and detached FD checks");
+        System.out.println("JNI client passed 15 original methods, the live margin extension, mixed-day and detached FD checks");
     }
 }

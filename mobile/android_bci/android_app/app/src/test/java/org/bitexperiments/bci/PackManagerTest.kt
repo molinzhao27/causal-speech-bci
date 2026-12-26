@@ -56,6 +56,37 @@ class PackManagerTest {
         assertEquals(listOf(file.canonicalFile), catalog.corpora)
     }
 
+    @Test fun removablePacksUseDetachedDescriptorsEvenInNestedDirectories() {
+        val internal = temp.newFolder("private")
+        val sd = temp.newFolder("card")
+        val stable = modelFolder(internal)
+        val model = modelFolder(File(sd, "models"), PackKind.QWEN)
+        val library = recordings(sd)
+        val opened = mutableListOf<File>()
+        val closed = mutableListOf<Int>()
+        val card = object : LocalDescriptors {
+            override fun detach(file: File): Int {
+                opened += file
+                return 100 + opened.lastIndex
+            }
+            override fun close(fd: Int) { closed += fd }
+        }
+        val catalog = PackManager(listOf(internal, sd), descriptorsForRoot = {
+            if (it == sd) card else null
+        }).discover()
+        assertTrue(opened.isEmpty())
+        assertEquals(library.canonicalFile, catalog.recordings.single())
+        NativeSource.open(catalog.packs.first()).use { assertEquals(stable.absolutePath, it.path) }
+        val pack = catalog.models(PackKind.QWEN).single()
+        NativeSource.open(pack).use {
+            assertNull(it.path)
+            assertEquals(pack.members, it.names!!.toList())
+            assertEquals(pack.members.map { name -> model.member(name) }, opened)
+            assertArrayEquals(intArrayOf(100, 101, 102), it.fds)
+        }
+        assertEquals(listOf(100, 101, 102), closed)
+    }
+
     @Test fun aRevokedTreeRemainsAvailableToUnlinkAndDoesNotHideOtherPacks() {
         val unavailable = Tree(temp.newFolder())
         val working = Tree(modelFolder(temp.newFolder()))

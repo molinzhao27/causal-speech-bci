@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.database.Cursor
 import android.net.Uri
+import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.system.Os
 import android.system.OsConstants
@@ -80,6 +81,13 @@ internal class TreeFiles(
     override fun closeDetached(fd: Int) = ParcelFileDescriptor.adoptFd(fd).close()
 }
 
+private object RemovableDescriptors : LocalDescriptors {
+    override fun detach(file: File) =
+        ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { it.detachFd() }
+
+    override fun close(fd: Int) = ParcelFileDescriptor.adoptFd(fd).close()
+}
+
 class AndroidStorage(private val context: Context) {
     private companion object {
         private var startupCleanupDone = false
@@ -101,7 +109,12 @@ class AndroidStorage(private val context: Context) {
             cleanOnce(internal)
             val roots = listOf(internal) + context.getExternalFilesDirs(null).filterNotNull()
             val inaccessible = linkedMapOf<String, String>()
-            val catalog = PackManager(roots) {
+            val catalog = PackManager(roots, descriptorsForRoot = { root ->
+                // An ejected card can disappear between listing and lookup.
+                if (root != internal && runCatching { Environment.isExternalStorageRemovable(root) }.getOrDefault(true)) {
+                    RemovableDescriptors
+                } else null
+            }) {
                 linkedUris().sorted().mapNotNull { id ->
                     val uri = id.toUri()
                     runCatching { TreeFiles(context, uri) }.onFailure {

@@ -115,6 +115,26 @@ def make_model(
     return model, fett.synthetic_tokens(eos, [eos + 1, wait + 1], wait)
 
 
+@torch.inference_mode()
+def _checkpoint_sinks(model, cache):
+    """Build the prefix KV from the original incremental model before LoRA folding."""
+    state = model.init_incremental_state(max_neural_bins=model.chunk_bins)
+    count = model.prefix_sink_bins
+    seeds = {}
+    for key in ("k", "v"):
+        source = getattr(state, f"enc_{key}_cache")[:, :, :count]
+        projected = []
+        for layer in model.whisper.model.decoder.layers:
+            attn = layer.encoder_attn
+            values = getattr(attn, key + "_proj")(state.sink_hidden)
+            projected.append(values.view(count, attn.num_heads, attn.head_dim).transpose(0, 1))
+        # Sink sidecars round to FP16 before any selected cache compression.
+        compact = cache in ("q8_0", "q8_source", "q11_0")
+        seeds[f"enc_{key}_cache"] = ref.cache_values(source.half().float(), compact, cache)
+        seeds[f"cross_{key}_cache"] = ref.cache_values(torch.stack(projected).half().float(), cache != "fp16", cache)
+    return seeds
+
+
 def prepare(model, manifest, *, val_only, pack=None, provenance=None, kv_cache=None):
     if not val_only:
         raise ValueError("Expected --val-only")
@@ -137,7 +157,14 @@ def prepare(model, manifest, *, val_only, pack=None, provenance=None, kv_cache=N
                 "kv_cache": cache,
             },
         )
-    return ref.prepare(model, manifest["quant"], cache, spec.get("quant_overrides"), fp32_preprocess=fp32)
+    # Folding before initializing the prefix can move an FP16 tie and then
+    # change an entire quantized cross-attention block. Recompute the seeds
+    # from the checkpoint without reading the exported pack as the oracle.
+    seeds = _checkpoint_sinks(model, cache)
+    enc, dec, _, positions = ref.prepare(
+        model, manifest["quant"], cache, spec.get("quant_overrides"), fp32_preprocess=fp32
+    )
+    return enc, dec, seeds, positions
 
 
 def cache_variants(model, manifest, modes, *, val_only):
