@@ -1,0 +1,135 @@
+# Speech BCI Studio for Android
+
+A landscape-first tablet app for local replay of **validation recordings**. Use only exports produced with `--val-only`. Keep BIT-test locked. The app rejects model stubs, mismatched validation fingerprints, and incomplete packs. The APK contains no model or recording data. The app has no network or broad storage permission.
+
+## Build
+
+Run these commands from `mobile/android_bci/android_app`. Use JDK 17, the included Gradle 8.13 wrapper, Android SDK platform 35, build tools 35.0.0, CMake 3.22.1 and NDK 27.2.12479018. Point `ANDROID_HOME` or `local.properties` at the SDK. The standard build includes the CPU backend and builds the Vulkan backend when its CMake target is present. Shader compilation uses host `glslc` from the NDK or Vulkan SDK.
+
+```sh
+./gradlew :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest :app:lintDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+The installable debug APK and unsigned release APK target API 35 and support arm64-v8a devices from API 33. Use the signed release APK for sustained measurements. Sign the unsigned release with your own key and install it on the tablet. Keep credentials outside this repository. For example, point `KEYSTORE` and `KEY_ALIAS` at an existing key and run the following commands. The signing tool prompts for the password.
+
+```sh
+tools="$ANDROID_HOME/build-tools/35.0.0"
+"$tools/apksigner" sign --ks "$KEYSTORE" --ks-key-alias "$KEY_ALIAS" \
+    --out /tmp/bci-release.apk app/build/outputs/apk/release/app-release-unsigned.apk
+"$tools/apksigner" verify /tmp/bci-release.apk
+adb install -r /tmp/bci-release.apk
+```
+
+An update requires the same signing key as the installed app. Preserve imported data and reports before switching signing keys. The wrapper builds release native code with `RelWithDebInfo` and optimizes all native Debug kernels and JNI with `-O2`. A debuggable APK is still useful for profiling and fixture tests. Each benchmark records the actual native `build_type` together with `app_version`, `device_model` and `weight_sha256`.
+
+`-Pbci.vulkan=false` selects a CPU-only build. The NDK and CMake versions can be set with `-Pbci.ndkVersion` and `-Pbci.cmakeVersion`.
+
+### JVM and device tests
+
+The host module compiles the same Kotlin session, data, and scoring code with an injected test engine. The host command requires only JDK 17 and dependency access on the first run. The SDK-only debug build permits Compose checks without a native library and disables release packaging.
+
+```sh
+./gradlew -Pbci.hostTests=true :hostTests:test
+./gradlew -Pbci.skipNative=true :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+./gradlew :app:connectedDebugAndroidTest
+```
+
+For the tablet layout, use a 2960 × 1848 landscape arm64 AVD at 240 dpi. The default instrumented suite exercises the activity, foreground service, power reader, read-only report access, detached descriptors and Compose workflow. The optional native suite needs only synthetic validation fixtures, generated with the repository's verification Python environment. Use an empty local scratch destination.
+
+```sh
+mkdir -p .tmp
+python ../verification/make_android_fixtures.py --val-only --out .tmp/fixtures
+./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+adb install -r -t app/build/outputs/apk/debug/app-debug.apk
+adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb shell run-as org.bitexperiments.bci mkdir -p cache/fixtures
+( cd .tmp/fixtures && COPYFILE_DISABLE=1 tar -cf - studio sirloin/tiny-t15-00-w8 fettuccine/tiny-t15-* ) |
+    adb shell -T run-as org.bitexperiments.bci tar -C cache/fixtures -xf -
+adb shell am instrument -w -e fixtures fixtures \
+    org.bitexperiments.bci.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+Add `-e checkVulkan true` before the runner name to require Vulkan for the paced cohort, the descriptor-based Studio replay and FETTUCCINE. Keep the CPU run as the baseline. For a paired LM check, generate an index-matched synthetic companion before the tar step.
+
+```sh
+PYTHONPATH=../verification python -B - --val-only <<'PY'
+import json, sys
+from pathlib import Path
+from qwen35_fixture import weights, write_pack
+assert sys.argv[1:] == ["--val-only"]
+root = Path(".tmp/fixtures/studio")
+data = json.loads((root / "conversation_pack.json").read_text())
+assert data["split"] == "val" and data["is_architecture_stub"]
+write_pack(root / "qwen", weights(42), "linear", data["val_index_sha256"], val_only=True)
+PY
+```
+
+With the fixtures installed, this optional long check repeats a paced native trial through the real session owner and foreground service. Use wireless ADB, disconnect external power, and allow at least five minutes. The check requires Android's battery reading, a continuous unplugged window and a complete report. Its scratch reports are deleted after the assertions. For a retained measurement, run the benchmark from the app instead.
+
+```sh
+adb shell am instrument -w -e fixtures fixtures -e checkSoak true \
+    -e class org.bitexperiments.bci.NativeIntegrationTest#pacedCohortPublishesNativeTimesAndTheRequestedBackend \
+    org.bitexperiments.bci.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+The fixture harness accepts synthetic model manifests only, inside the debuggable app's cache. Real models belong in the normal pack directories. A software Vulkan device can exercise the shader and JNI paths. Emulated battery state checks the monitoring logic only. Throughput, battery life, thermal behavior and physical microSD handling need verification on the intended hardware.
+
+## Load recordings and weights
+
+1. Place each pack in its own directory under `files/packs` or the app's external files directories, including removable volumes. Rescan after changing cards. The scanner visits up to three subdirectory levels and reads metadata on the session worker.
+2. In **Settings & packs**, choose **Link folder** to keep a model in a document tree. Select the folder containing its manifest. Android persists read permission. The app passes named detached file descriptors to native code and closes them on every failure path. **Unlink** releases the permission.
+3. For providers that do not support random access, select **Import copy**. The foreground service protects the import. Each folder is listed once and unnamed entries are skipped. The app verifies the staged copy before publication and removes abandoned `.incoming-*` directories at startup. Recording and validation folders are always staged locally. Allow free space for a complete copy.
+4. Select a model and recording library with matching `val_index_sha256` and channel count. All manifests and corpora require `split` set to `val`. See the [daily adapter export instructions](../verification/README.md#fitted-daily-adapters). The optional daily adapter must match the FETTUCCINE checkpoint, validation index, channels, and recording day. For older exports without `adapter_day`, explicitly choose the fitted file.
+
+| Folder | Required files |
+| --- | --- |
+| SIRLOIN | `bundle_manifest.json`, `metal_weights.bin`, `day_affines.bin`, `sink_states.npz`, `tokenizer_meta.json` |
+| FETTUCCINE | `fettuccine_manifest.json`, `fettuccine_weights.bin`, `fettuccine_sidecars.npz`, `tokenizer_meta.json`, plus `day_affines.bin` when declared |
+| Qwen3.5 | `qwen35_manifest.json`, `qwen35_weights.bin`, `qwen35_tokenizer.json` in schema 2 linear layout |
+| Studio | `conversation_pack.json`, `conversation_pack.bin` with T15 512-channel binary16 recordings |
+| Validation corpus | A JSON object with `trials` and its referenced recording files. Each trial carries an ID, day, bin count and `spikes` or `spikes_file`. Little-endian float16/float32 raw files, C-order NumPy matrices and inline arrays are supported. |
+
+## Replay and compare
+
+**Studio** starts with Greedy, ConfLA-3, a fixed 0.35 gate, long pause hold and LM scoring off. Pick a trial by ID or recording date without seeing its attempted words. Use **Solo**, **+** or **Dice** to build a take. Select a block to edit or split it. Replay advances 16 recorded 20 ms bins per arrival, including the final partial packet. The raster displays only observed TX samples. Repeated pauses use recorded rest. Ending the recording leaves any draft unreleased. **+10 s rest & replay** retries with additional recorded samples when a same-day rest donor exists.
+
+Turn-end scoring uses a matching Qwen3.5-0.8B or 2B Base pack. Toggling it off releases the extra model. The transcript shows the original words alongside a revision. Live WER includes the original draft, displayed WER includes revisions and any remaining draft, and released WER counts autonomous releases only. Partner messages are excluded. A GPU context loss restores the last released turn and rebuilds decoder history from the observed prefix. Recovery checks the release text and endpoint and keeps the original revisions without re-running the LM. A second loss switches both paths to CPU.
+
+**Settings & packs** offers a fixed 0.35 wake threshold, a checkpoint-specific calibrated value when available, and a custom threshold in (0, 1]. Vulkan cooperative matrices are off by default. Enable them to request the optimized path on supporting devices. The playback deadline is 320 ms at normal speed and about 213 ms at 1.5×.
+
+**FETTUCCINE** runs a full trial from the selected recording day. Compare zero-shot against physical and shuffled block rotations, shift/scale, full rotation, affine, block-affine, low-rank and latent arms. Changing the input adapter reuses the base model. Latent and combined arms open the full fitted pack. Changing the trial clears the comparison. A corpus can set `max_tokens` for both offline and streaming validation. The defaults are 96 for FETTUCCINE and 48 for SIRLOIN.
+
+**Benchmark** runs one synchronous native request per validation trial. Every recording day must have a map in a day-conditioned pack. Greedy is selected by default. Pass-2 requires positive `pass2_max_bins`. Selecting multiple searches measures their combined chunk latency. Use one search per run for independent latency and deadline measurements. The 320 ms clock is local to each trial. Stop takes effect after the current native call. The report contains per-trial output, pooled chunk percentiles, deadline misses, shared-encoder-aware GPU time, per-mode word edits and a power trace. It is atomically checkpointed in private `files/reports` every 30 seconds at trial boundaries and on completion or stop. Interrupted runs are marked incomplete. **Share JSON** opens Android's chooser only on request. Reports may include sensitive trial IDs, decoded text, references and device measurements.
+
+**Battery soak** requires wireless ADB with USB and all other external power disconnected. Choose 5 or 30 minutes. Paced replay repeats short cohorts as needed and stops at the first trial boundary after the target. `cohort_completed` records whether a full pass finished. A valid timed run may cover only part of a long cohort. The report includes time-weighted `unplugged_run_average_mw` and `unplugged_5min_average_mw`.
+
+The signed `current_raw` value is stored alongside `current_unit` (`uA`, `mA` or `invalid`) and normalized `current_ua`. While unplugged with the screen on, a nonzero magnitude below 20,000 is treated as milliamps. When available, a charge-counter change of at least 500 µAh over at least a minute provides an independent unit check. Power in mW is the magnitude of current in µA times voltage in mV divided by 1,000,000. Zero current, a failed counter check, external power, missing readings or a gap above 30 seconds invalidate a soak. The app checks charging state and cannot identify the ADB transport.
+
+## Runtime boundaries
+
+The activity observes immutable state. One executor owns all native model handles. The foreground service holds a renewable, time-limited partial wake lock during playback, benchmark runs, offline decoding and folder imports. A single **Step 320 ms** uses no service. The notification requests a stop and the owner closes handles after in-flight JNI work drains. Idle handles are released when the activity stops outside a configuration change. Grant the notification permission in settings to make the Stop action visible.
+
+The JNI bridge reuses direct buffers on each arrival. The frozen C ABI returns an allocated JSON string, which the bridge frees with `bci_free_string`. Returning and parsing JSON still incurs allocations. With the mixed-day extension the bridge passes original spikes and the incoming day offset on every arrival, including offset zero. With the frozen header alone it uses the legacy idle mask and outgoing open-turn day. Use the current C extensions (version 2 or newer) for separate Vulkan caches. Under `codeCacheDir` the app uses `bci_vk_sirloin.cache`, `bci_vk_fettuccine.cache` and `bci_vk_qwen35.cache`.
+
+## Project files
+
+Paths are relative to this Gradle project.
+
+| Directory | Files |
+| --- | --- |
+| `.` | `.gitignore`, `README.md`, `build.gradle.kts`, `gradle.properties`, `gradlew`, `gradlew.bat`, `settings.gradle.kts` |
+| `app` | `build.gradle.kts` |
+| `app/src/androidTest/java/org/bitexperiments/bci` | `ActivityTest.kt`, `NativeIntegrationTest.kt`, `StudioComposeTest.kt` |
+| `app/src/main` | `AndroidManifest.xml` |
+| `app/src/main/cpp` | `CMakeLists.txt`, `jni_bridge.cpp` |
+| `app/src/main/java/org/bitexperiments/bci` | `MainActivity.kt`, `NativeBridge.kt`, `SessionService.kt`, `StreamingSession.kt`, `StudioViewModel.kt` |
+| `app/src/main/java/org/bitexperiments/bci/data` | `AndroidPower.kt`, `AndroidStorage.kt`, `Benchmark.kt`, `Conversation.kt`, `Offline.kt`, `PackManager.kt`, `PowerMonitor.kt`, `RasterRing.kt`, `Transcript.kt`, `ValidationCorpus.kt` |
+| `app/src/main/java/org/bitexperiments/bci/ui` | `BenchmarkScreen.kt`, `ComposerPane.kt`, `DiagnosticsHUD.kt`, `FettuccineScreen.kt`, `NeuralRasterCanvas.kt`, `SettingsSheet.kt`, `StudioApp.kt`, `StudioScreen.kt`, `TranscriptPane.kt` |
+| `app/src/main/res/drawable` | `ic_studio.xml` |
+| `app/src/main/res/values` | `strings.xml` |
+| `app/src/main/res/xml` | `data_extraction_rules.xml`, `report_paths.xml` |
+| `app/src/sharedTest/java/org/bitexperiments/bci` | `FakeEngine.kt`, `SyntheticData.kt` |
+| `app/src/test/java/org/bitexperiments/bci` | `BenchmarkTest.kt`, `ConversationTest.kt`, `FettuccineTest.kt`, `PackManagerTest.kt`, `PowerMonitorTest.kt`, `StudioViewModelTest.kt` |
+| `gradle/wrapper` | `gradle-wrapper.jar`, `gradle-wrapper.properties` |
+| `hostTests` | `build.gradle.kts` |

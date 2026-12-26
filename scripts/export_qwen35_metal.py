@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export the text decoder from a cached Qwen3.5 Base snapshot for Metal 3.
+"""Export the text decoder from a cached Qwen3.5 Base snapshot for Metal or Android.
 
 Only the 320 language_model tensors are read. No calibration text, network,
 vision model, chat template or second copy of the vocabulary is needed.
@@ -24,6 +24,10 @@ PAGE = 16384
 VOCAB = 248320
 LAYERS = (["linear_attention"] * 3 + ["full_attention"]) * 6
 PREFIX = "model.language_model."
+# The text model itself sees no neural data. Bind Android packs to the same
+# validation index as results/paper1/gate1_alignments/t15_past33_gru_align.json.
+T15_VAL_INDEX_SHA256 = "bc7c6edc8f21d94bc0191062d2f3bcfe5c10c4f7b05fab462b8f3aa3b2dc10f4"
+LAYOUTS = ("metal_simd", "linear")
 
 
 def validate_config(model, cfg):
@@ -133,8 +137,53 @@ def pack_matrix(w, bits, refine=2):
     return np.concatenate((lo, np.bitwise_or.reduce(hi, axis=-1).reshape(-1, 64), meta), axis=1)
 
 
+def linear_manifest(manifest, val_index_sha256=T15_VAL_INDEX_SHA256):
+    """Describe the two contiguous planes of each schema-2 matrix."""
+    if (not isinstance(val_index_sha256, str) or len(val_index_sha256) != 64
+            or any(c not in "0123456789abcdef" for c in val_index_sha256)):
+        raise ValueError("Expected a validation index SHA-256")
+    return dict(manifest, schema=2, layout="linear", split="val",
+                val_index_sha256=val_index_sha256, linearLayout={
+                    "alignment": 256, "endianness": "little", "groupSize": 32,
+                    "order": "All codes [rows, cols] first, then all parameters [rows, cols/32]. "
+                             "Each plane is row-major with no internal padding or trailing bias.",
+                    "0": "Raw FP32 coefficients, no parameters",
+                    "16": "FP16 weights, no parameters",
+                    "8": "Signed int8 codes, each group followed in the parameter plane by FP16 scale",
+                    "4/6": "Unsigned contiguous codes, least significant bits first. "
+                           "Each group has FP16 scale then FP16 offset in the parameter plane.",
+                })
+
+
+def linear_planes(q, params, bits):
+    """Serialize quantize() groups without changing any code or parameter."""
+    if bits == 16:
+        return np.ascontiguousarray(q, dtype="<f2").view(np.uint8), b""
+    if bits == 8:
+        codes = q.view(np.uint8)
+    elif bits == 4:
+        codes = q[:, ::2] | (q[:, 1::2] << 4)
+    elif bits == 6:
+        a, b, c, d = (q[:, i::4] for i in range(4))
+        codes = np.stack((a | (b << 6), (b >> 2) | (c << 4), (c >> 4) | (d << 2)), -1)
+    else:
+        raise ValueError("Unsupported linear precision")
+    return np.ascontiguousarray(codes), np.ascontiguousarray(params, dtype="<f2").view(np.uint8)
+
+
+def pack_linear(w, bits, refine=2):
+    """One complete row-major matrix, for small fixtures and individual shards."""
+    if w.ndim != 2 or not all(w.shape) or w.shape[1] % 32 or bits not in BITS:
+        raise ValueError("Unsupported matrix dimensions or precision")
+    codes, meta = linear_planes(*quantize(w, bits, refine), bits)
+    return np.frombuffer(bytes(codes) + bytes(meta), np.uint8)
+
+
 class Writer:
-    def __init__(self, file):
+    def __init__(self, file, layout="metal_simd"):
+        if layout not in LAYOUTS:
+            raise ValueError("Unknown Qwen3.5 layout")
+        self.layout = layout
         self.file, self.sha, self.tensors = file, hashlib.sha256(), {}
 
     def write(self, data):
@@ -144,10 +193,26 @@ class Writer:
     def align(self, align):
         self.write(bytes(-self.file.tell() % align))
 
+    def linear_blocks(self, blocks, bits):
+        # Parameter rows of the tied vocabulary can exceed 60 MiB. Spool only
+        # this plane and stream it behind the codes, even for multi-GB packs.
+        with tempfile.SpooledTemporaryFile(max_size=1 << 20) as meta:
+            for q, params in blocks:
+                codes, scales = linear_planes(q, params, bits)
+                self.write(codes)
+                meta.write(scales)
+            meta.seek(0)
+            for chunk in iter(lambda: meta.read(1 << 20), b""):
+                self.write(chunk)
+
     def tensor(self, name, x, bits=0, refine=2):
         self.align(256)
         start = self.file.tell()
-        if bits:
+        if bits and self.layout == "linear":
+            if x.ndim != 2 or not all(x.shape) or x.shape[1] % 32 or bits not in BITS:
+                raise ValueError("Unsupported matrix dimensions or precision")
+            self.linear_blocks((quantize(block, bits, refine) for block in x.split(2048)), bits)
+        elif bits:
             # Bound peak host memory even for the 508M-element tied matrix.
             for block in x.split(2048):
                 self.write(pack_matrix(block, bits, refine))
@@ -161,6 +226,8 @@ class Writer:
 
 
 def export(args):
+    if not getattr(args, "val_only", False):
+        raise ValueError("Expected --val-only")
     from huggingface_hub import snapshot_download
 
     snapshot = Path(snapshot_download(args.model, local_files_only=True))
@@ -178,7 +245,8 @@ def export(args):
         root = Path(temp)
         (root / "qwen35_tokenizer.json").write_bytes(tok_bytes)
         with (root / "qwen35_weights.bin").open("wb") as file:
-            writer = Writer(file)
+            layout = getattr(args, "layout", "metal_simd")
+            writer = Writer(file, layout)
 
             def get(name, *shape):
                 key = PREFIX + name
@@ -233,6 +301,8 @@ def export(args):
                             intermediate=ff, vocabulary=VOCAB, groupSize=32, layerTypes=LAYERS,
                             tensors=writer.tensors, weightBytes=file.tell(), weightSHA256=writer.sha.hexdigest(),
                             tokenizerSHA256=hashlib.sha256(tok_bytes).hexdigest(), refine=args.refine)
+            if layout == "linear":
+                manifest = linear_manifest(manifest, getattr(args, "val_index_sha256", T15_VAL_INDEX_SHA256))
         (root / "qwen35_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
         os.rename(root, args.out)
     print(f"{args.model}  {manifest['weightBytes']:,} bytes  {manifest['weightSHA256']}")
@@ -241,6 +311,9 @@ def export(args):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--val-only", action="store_true", required=True)
+    ap.add_argument("--layout", choices=LAYOUTS, default="metal_simd")
+    ap.add_argument("--val-index-sha256", default=T15_VAL_INDEX_SHA256,
+                    help="Bind a linear pack to this validation corpus (default T15)")
     ap.add_argument("--model", choices=MODELS, default=next(iter(MODELS)))
     ap.add_argument("--bits", type=int, choices=BITS, default=8)
     ap.add_argument("--embedding-bits", type=int, choices=BITS)

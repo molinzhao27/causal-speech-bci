@@ -1,0 +1,20 @@
+.gradle/
+.kotlin/
+.idea/
+.cxx/
+.externalNativeBuild/
+build/
+local.properties
+*.iml
+*.apk
+*.aab
+*.bin
+*.npz
+*.keystore
+*.jks
+.tmp/
+
+# The repository ignores dataset directories named data. This one is a Kotlin package.
+!/app/src/main/java/org/bitexperiments/bci/data/
+/app/src/main/java/org/bitexperiments/bci/data/*
+!/app/src/main/java/org/bitexperiments/bci/data/*.kt
