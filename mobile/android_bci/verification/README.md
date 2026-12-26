@@ -8,14 +8,16 @@ Run from the repository root with the project Python environment. Keep `--val-on
 verify=mobile/android_bci/verification
 python "$verify/make_android_fixtures.py" --val-only --out /tmp/bci-fixtures
 python "$verify/verify_android_parity.py" --val-only --fixtures /tmp/bci-fixtures \
-    --replay mobile/android_bci/build-mac/bci_replay --backend cpu --self-test --out /tmp/bci-cpu
+    --backend cpu --self-test --out /tmp/bci-cpu
 python "$verify/verify_android_parity.py" --val-only --fixtures /tmp/bci-fixtures \
     --check-reports /tmp/bci-cpu --backend cpu --out /tmp/bci-recheck.json
 ```
 
+The [workspace release build](../README.md#build-and-test) produces the default host executable, `target/release/bci_replay_rs`. Pass `--replay PATH` to override it.
+
 The default suite includes 44 cases. SIRLOIN checks Greedy, Beam-3, Beam-8, ConfLA-3 and Pass-2 when available. The CPU fast-int8 runs cover both speech pipelines. Studio includes a CPU closed-gate replay, a paired trace and per-arrival comparisons of holds, stability, wake events, window rollovers, refreshes and CTC score bits. Qwen comparisons check packed PyTorch and BF16 scores for tokens and whole candidates across trie and flat decoding. Use `--with-timing` for additional unpaced and paced runs. Those runs disable future perturbations and ILME probes. Dedicated parity runs retain the probes.
 
-Set `BCI_REPLAY` to test a specific local executable with `python -m pytest tests/test_android_bci_exporters.py`. Without it the test searches `build-mac` and `build-integrated` under `mobile/android_bci` and skips the native run if neither binary exists.
+Set `BCI_REPLAY` to test a specific local executable with `python -m pytest tests/test_android_bci_exporters.py`. Without it the test looks for `bci_replay_rs` in `target/release` and then `target/debug` under `mobile/android_bci`. It skips the native run if neither binary exists.
 
 ## Fitted daily adapters
 
@@ -47,4 +49,4 @@ Add `--require-full-validation` to require these complete cohorts. Synthetic, un
 
 Each summary includes the full-validation flag, reference source, replay executable SHA-256 and pack manifest SHA-256. Each manifest binds the checked weight and sidecar files. Keep the per-case `provenance.json` files with their reports for offline verification.
 
-For a tablet run, use `bash "$verify/run_on_tablet.sh" --val-only --replay "$ARM64_BINARY" --fixtures /tmp/bci-fixtures --backend vulkan --serial "$SERIAL" --out "$REPORTS"`. The wrapper wakes the screen, restores the original timeout on exit and filters serial fields from the captured device properties. Its self-test and timed runs use a private staging directory. Use the Android app for unplugged 5- or 30-minute power measurements.
+For a tablet run, [build the arm64 CLI](../README.md#android-arm64) and use `bash "$verify/run_on_tablet.sh" --val-only --fixtures /tmp/bci-fixtures --backend vulkan --serial "$SERIAL" --out "$REPORTS"`. The wrapper and verifier with `--adb-serial` default to `target/aarch64-linux-android/release/bci_replay_rs`. Pass `--replay PATH` for a different Android executable. The wrapper wakes the screen, restores the original timeout on exit and filters serial fields from the captured device properties. Its self-test and timed runs use a private staging directory. Use the Android app for unplugged 5- or 30-minute power measurements.

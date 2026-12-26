@@ -1284,10 +1284,10 @@ def test_native_replay_against_synthetic_pytorch(generated, tmp_path):
     if explicit:
         binary = Path(explicit).expanduser().resolve(strict=True)
     else:
-        paths = [VERIFY.parent / name / "bci_replay" for name in ("build-mac", "build-integrated")]
+        paths = [VERIFY.parent / "target" / profile / "bci_replay_rs" for profile in ("release", "debug")]
         binary = next((p for p in paths if p.is_file() and os.access(p, os.X_OK)), None)
         if not binary:
-            pytest.skip("Build bci_replay or set BCI_REPLAY to run native validation")
+            pytest.skip("Build bci_replay_rs or set BCI_REPLAY to run native validation")
     output = tmp_path / "native"
     subprocess.run(
         [

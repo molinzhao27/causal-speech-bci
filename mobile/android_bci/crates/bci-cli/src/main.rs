@@ -1,0 +1,162 @@
+//! Validation-only native replay for desktop and Android.
+#![forbid(unsafe_code)]
+
+mod args;
+mod checks;
+
+use args::{Command, Job};
+use bci_core::{replay, FettuccineSession, ReportWriter};
+use bci_types::{BackendKind, BciError, PackSource, Qwen35Backend, Result, WakeMode};
+use serde_json::{json, Value};
+use std::{env, process::ExitCode};
+
+fn replay_command(command: &Command) -> Result<Value> {
+    let cfg = &command.runtime;
+    let opts = &command.options;
+    match &command.job {
+        Job::SelfTest => checks::run(cfg),
+        Job::Offline { pack, corpus } => {
+            let source = PackSource::from_dir(pack);
+            let model = match cfg.backend {
+                BackendKind::Cpu => bci_cpu::open_fettuccine(&source, cfg)?,
+                BackendKind::Vulkan => bci_vulkan::open_fettuccine(&source, cfg)?,
+            };
+            let mut report = replay::offline(corpus, opts, &mut FettuccineSession::new(model))?;
+            // Whole-trial inference has no wake gate. The C++ report uses
+            // "open" for that case, whereas Vulkan's raw DecodeOutput leaves
+            // this streaming-only field at its Rust default (false).
+            if let Some(trials) = report["trials"].as_array_mut() {
+                for trial in trials {
+                    for mode in opts.modes.split(',') {
+                        trial[mode]["gate_open"] = Value::Bool(true);
+                    }
+                }
+            }
+            Ok(report)
+        }
+        Job::Qwen { pack, corpus } => {
+            // Capture native edge scores before the next batch replaces them.
+            let source = PackSource::from_dir(pack);
+            match cfg.backend {
+                BackendKind::Cpu => {
+                    let mut lm = bci_cpu::CpuQwen35Backend::new(&source, cfg)?;
+                    replay::qwen_with_token_scores(
+                        corpus,
+                        opts,
+                        &mut lm,
+                        bci_cpu::CpuQwen35Backend::token_scores,
+                    )
+                }
+                BackendKind::Vulkan => {
+                    let mut lm = bci_vulkan::VulkanQwen35Backend::open(&source, cfg)?;
+                    replay::qwen_with_token_scores(
+                        corpus,
+                        opts,
+                        &mut lm,
+                        bci_vulkan::VulkanQwen35Backend::token_scores,
+                    )
+                }
+            }
+        }
+        Job::Live {
+            pack,
+            corpus,
+            studio,
+            qwen,
+            turn_beam,
+            mbr_temperature,
+        } => {
+            let mut options = opts.clone();
+            let mut lm = None;
+            if let Some(path) = qwen {
+                let source = PackSource::from_dir(path);
+                let model = match cfg.backend {
+                    BackendKind::Cpu => bci_cpu::open_qwen35(&source, cfg)?,
+                    BackendKind::Vulkan => bci_vulkan::open_qwen35(&source, cfg)?,
+                };
+                let mut turn = replay::default_turn_config(model.as_ref());
+                turn.mbr_temperature = *mbr_temperature;
+                if let Some(beam) = turn_beam {
+                    turn.beam = *beam;
+                }
+                if let Some(live) = &mut options.live_qwen {
+                    live.format = turn.format;
+                }
+                options.turn_config = Some(turn);
+                lm = Some(model);
+            }
+            // Share the safe Android adapter so gated preroll, wake-up and
+            // live day calibration have exactly one implementation.
+            let mut live = cfg.clone();
+            if !studio && cfg.wake_mode != WakeMode::Gated {
+                // Always-on and shadow replays never run a closed encoder.
+                // Avoid requiring a second device just to report its setting.
+                live.closed_gate_backend = cfg.backend;
+            }
+            let mut engine = bci_ffi::open_streaming_session(&PackSource::from_dir(pack), live)?;
+            let model = lm.as_mut().map(|v| &mut **v as &mut dyn Qwen35Backend);
+            if *studio {
+                let path = if corpus.is_dir() {
+                    corpus.join("conversation_pack.json")
+                } else {
+                    corpus.clone()
+                };
+                replay::studio(&path, &options, &mut engine, model)
+            } else {
+                let mut report = replay::speech(corpus, &options, &mut engine, model)?;
+                report["closed_gate_backend"] =
+                    json!(replay::backend_name(cfg.closed_gate_backend));
+                Ok(report)
+            }
+        }
+    }
+}
+
+fn run() -> Result<()> {
+    let args: Vec<_> = env::args_os()
+        .skip(1)
+        .map(|v| {
+            v.into_string()
+                .map_err(|_| BciError::InvalidArgument("expected UTF-8 arguments".into()))
+        })
+        .collect::<Result<_>>()?;
+    if args == ["--help"] {
+        print!("{}", args::USAGE);
+        return Ok(());
+    }
+    let command = Command::parse(&args)?;
+    // Hold the open file through validation and inference. ReportWriter only
+    // truncates the previous report after a successful run.
+    let writer = ReportWriter::open(&command.out).map_err(|e| {
+        BciError::InvalidArgument(format!("cannot open --out {} ({e})", command.out.display()))
+    })?;
+    bci_cpu::configure_threads(command.threads as usize)?;
+    let mut report = replay_command(&command)?;
+    // Count validation diagnostics after all engines and queues are dropped.
+    let (errors, warnings) = bci_vulkan::validation_counts();
+    if errors != 0 {
+        return Err(BciError::Backend(format!(
+            "Vulkan validation reported {errors} errors"
+        )));
+    }
+    if args::enabled("BCI_VULKAN_VALIDATION")
+        && (command.runtime.backend == BackendKind::Vulkan || warnings > 0)
+    {
+        report["vulkan_validation_errors"] = json!(errors);
+        report["vulkan_validation_warnings"] = json!(warnings);
+    }
+    if command.runtime.force_split_lane {
+        report["force_split_lane"] = json!(true);
+    }
+    writer.write_with_runtime(report, &command.runtime, command.threads)
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("bci_replay_rs: {e}\nRun bci_replay_rs --help for usage.");
+            ExitCode::FAILURE
+        }
+    }
+}

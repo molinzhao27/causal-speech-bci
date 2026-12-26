@@ -5,7 +5,6 @@ pluginManagement {
         gradlePluginPortal()
     }
     plugins {
-        id("com.android.application") version "8.11.1"
         kotlin("android") version "2.1.21"
         kotlin("jvm") version "2.1.21"
         id("org.jetbrains.kotlin.plugin.compose") version "2.1.21"
@@ -17,8 +16,9 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "SpeechBCIStudio"
-if (providers.gradleProperty("bci.hostTests").orNull == "true") {
-    include(":hostTests")
-} else {
-    include(":app")
-}
+// A direct host test invocation must not configure AGP or discover an SDK.
+val requested = gradle.startParameter.taskNames.map { it.removePrefix(":") }
+val hostTests = providers.gradleProperty("bci.hostTests").orNull == "true" ||
+    requested.any { it.startsWith("hostTests:") }
+if (hostTests) include(":hostTests")
+if (!hostTests || requested.any { it.startsWith("app:") }) include(":app")

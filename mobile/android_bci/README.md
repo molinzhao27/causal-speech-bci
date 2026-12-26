@@ -1,67 +1,109 @@
-# Android / Samsung Galaxy Tab BCI Port (`mobile/android_bci/`)
+# Speech BCI Studio for Samsung Galaxy Tab
 
-Portable **C++20 + Vulkan 1.3 Compute + Kotlin/Jetpack Compose** port of all three neural speech BCI pipelines targeting the **Samsung Galaxy Tab S12+ / S12 Ultra** (MediaTek Dimensity 9500 `MT6993`, Arm Mali-G1 Ultra MC12, 12–16 GB LPDDR5X @ 85.3 GB/s, Android 17 / One UI 9) with automatic runtime compatibility across Galaxy Tab S11, S10, and Snapdragon Tab S9 (`minSdk = 33`, `arm64-v8a`).
+The [Jetpack Compose app](android_app/README.md) and the `bci_replay_rs` command-line tool use a single six-crate Rust workspace. The CPU backend supports Arm NEON. The Vulkan 1.3 backend compiles [GLSL 4.60 shaders](shaders/SHADER_CONTRACT.md) to SPIR-V at build time and loads Vulkan at runtime. Gradle packages Rust's `libbci_jni.so` directly. C++ v1 and the last dual-stack milestone are archived at `fb7eef8`.
 
-## Included Pipelines
+- **SIRLOIN and Studio** process 16-bin (320 ms) arrivals, with a wake gate, pause holds, window rollover and optional bidirectional Pass-2 revision.
+- **FETTUCCINE** decodes whole validation trials with optional daily input adapters or a fitted latent model.
+- **Qwen3.5 and ILME** rescore turn candidates. Incremental KV and DeltaNet prefix caching and live Beam-3 scoring are opt-in.
 
-1. **Always-On Causal SIRLOIN + Same-Weights Bidirectional Pass-2** — 16-bin (320 ms) strictly causal streaming (`0.000 ms` lookahead), `frame_ln_stationary` & `frame_ln` U-Nets, `single_gelu` & `double_gelu`, 128/256/512 channels (T15 & T12), `center_tau` EMA centering, physical Utah-array `day_affines.bin` + runtime `set_day_affine_override`, all 7 `KvCacheMode` formats (`fp16`, `q8_0`, `q8_decoder`, `q8_source`, `q8_cross`, `q8_cross_blocks`, `q11_0`), Greedy / Beam-3 / Beam-8, ConfLA-3 / LA-3 / unconstrained, Speech BCI Studio wake/hold/rollover controller, and same-weights Pass-2 (`--revision-reuse`, `--revision-draft`).
-2. **Offline FETTUCCINE Reproduction** — Whole-sentence Whisper Base/Small neural decoder with hot-swappable daily `pre_adapter` (block-diagonal `4×128`/`2×128` and dense `[C, C]`), optional `day_input`, acausal 13-tap Gaussian smoothing (`SD=1.25`), exact `capacity = 1500` zero-padding / integer-window `adaptive_avg_pool1d`, odd-length `1500 → 750 → 375 → 187 → 93` acausal `NeuralAdapter` U-Net with full-sequence FP32 `GroupNorm`, optional `LatentRecalibration`, `double_gelu` Whisper encoder, and English greedy decoding (`max_tokens = 96`).
-3. **Optional Turn-End LM Rescoring** — Off by default. Whisper Beam-8/16 dual-normalizer N-best + exact `day = min(dayIds)` 64-bin silence-conditioned ILME prefix-tree teacher pass + Qwen3.5-0.8B / 2B Gated DeltaNet & GQA trie rescorer (`schema=2` linear row-major + streaming `schema=1` support) + MAP / word-edit MBR combination.
+**BIT-test stays locked.** Use `--val-only` for every export and replay, including self-tests. Keep model files immutable while mapped. Keep weights, recordings, probes and reports outside the source tree. Host replay measures agreement on prepared inputs. Tablet latency, battery use and clinical performance require separate evaluation.
 
-## Directory Layout
+## Build and test
 
-- [core/include/bci/](core/include/bci/) — C++20 runtime interfaces, the stable [C ABI](core/include/bci/c_api.h) and [optional C extensions](core/include/bci/c_api_extensions.h).
-- [backend_cpu/](backend_cpu/) — FP32/FP16 reference kernels, Arm NEON and optional `dotprod` / `i8mm` acceleration.
-- [backend_vulkan/](backend_vulkan/README.md) — Vulkan 1.3 Compute engine (`volk`, 44 AOT SPIR-V modules, shared-memory virtual-32-lane warp primitive for Mali-G1 16-wide / Adreno 64-wide warps, `FORCE_VIRTUAL_SUBGROUP_16=1`, `vkCmdDispatchIndirect` single-submission search, sharded vocab SSBOs, persistent `VkPipelineCache`, optional `VK_KHR_cooperative_matrix`).
-- [cli/](cli/README.md) — Headless `--val-only` `bci_replay` CLI, `self_test`, and NDK `AThermal_getThermalHeadroom()` telemetry.
-- [android_app/](android_app/README.md) — 14.6" tablet-first Kotlin + Jetpack Compose Speech BCI Studio + Offline FETTUCCINE + SAF/microSD `PackManager` + Benchmark & unplugged battery-soak HUD + thin `jni_bridge.cpp`.
-- [verification/](verification/) — `export_fettuccine_pack.py`, `convert_qwen35_linear.py`, `make_android_fixtures.py`, `verify_android_parity.py`, and `run_on_tablet.sh`.
+Run from the repository root in Bash. Use stable Rust, a populated Cargo cache for [Cargo.lock](Cargo.lock), and a Vulkan 1.3-capable `glslc` on `PATH` or in `GLSLC`. Even CPU-only replay builds the embedded shaders. The [build script](crates/bci-vulkan/build.rs) reads `../../shaders` relative to the crate and writes its modules only to Cargo's output directory.
 
-## Runtime behavior
-
-- Debug builds of the core and utf8proc retain debug information and use `-O2` with Clang or GCC. The CPU code disables implicit FP contraction. Vulkan defaults to four steps per submission and cooperative matrices disabled. Use `--coopmat` to opt in on supported devices.
-- Studio keeps up to 144 bins of idle context. On CPU, a sliding window is processed as one causal batch. The gate stops at the CTC tap, skipping decoder cross-attention projections and, for an adapter tap, the Whisper encoder. On wake the CPU finishes the deferred work. A different live backend replays the original quanta. Live CPU decoding and ConfLA-3 tail scoring share the expanded cross-attention cache.
-- Reference arithmetic is the default on Arm64. Enable `--fast-int8`, set `SirloinRuntimeConfig::fast_int8`, or call `bci_studio_set_fast_int8` to try approximate activation quantization for supported single-vector W4/W8 Whisper decoder and vocabulary products. It uses `dotprod` or `i8mm` when available and falls back to FP32 otherwise. The encoder, CTC gate and Qwen scoring keep their reference arithmetic. Check parity on the intended pack and device before using this option.
-- Android Arm64 workers share one affinity mask for up to four of the fastest allowed cores. Call `bci_cpu_refresh_affinity` from the foreground thread on resume to recheck the allowed set. The scheduler can move work among these cores.
-- CPU speech weights and linear Qwen schema-2 weights use private read-only mappings when supported. Keep the files unchanged for the lifetime of the handle. Non-mappable seekable sources use positional reads. Qwen schema 1 streams legacy panels into linear storage. Switching LMs releases the old model first. A failed replacement leaves turn scoring disabled.
-
-See [native replay and embedding](cli/README.md) for timing fields, validation checks, reset behavior and cancellation.
-
-## Quickstart (macOS / Linux / Android Tablet)
-
-### 1. Build Unified C++20 + Vulkan 1.3 Engine on macOS
 ```bash
-cmake -S mobile/android_bci -B mobile/android_bci/build-integrated -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release -DBCI_ENABLE_VULKAN=ON
-cmake --build mobile/android_bci/build-integrated
-VK_LAYER_PATH=/opt/homebrew/opt/vulkan-validationlayers/share/vulkan/explicit_layer.d \
-  ctest --test-dir mobile/android_bci/build-integrated --output-on-failure
+export PATH="$HOME/.cargo/bin:$PATH"
+android=mobile/android_bci
+manifest="$android/Cargo.toml"
+replay="$android/target/release/bci_replay_rs"
+cargo build --manifest-path "$manifest" --release --offline --locked
+cargo clippy --manifest-path "$manifest" --workspace --all-targets --offline --locked -- -D warnings
+"$replay" --val-only --self-test
 ```
 
-### 2. Run Synthetic Cross-Backend Parity (CPU + Vulkan + Forced Subgroup-16)
+For Vulkan tests, install a Vulkan 1.3 driver and the Khronos validation layer. On Apple Silicon with Homebrew's MoltenVK and validation layers, use the following settings.
+
 ```bash
-python -m pytest -q tests/test_android_bci_exporters.py tests/test_qwen35_metal.py
-work="$(mktemp -d)"
-python mobile/android_bci/verification/make_android_fixtures.py --val-only --out "$work/fixtures"
-python mobile/android_bci/verification/verify_android_parity.py --val-only \
-  --bci-replay mobile/android_bci/build-integrated/bci_replay \
-  --fixtures "$work/fixtures" --backend cpu --out "$work/cpu"
-python mobile/android_bci/verification/verify_android_parity.py --val-only \
-  --bci-replay mobile/android_bci/build-integrated/bci_replay \
-  --fixtures "$work/fixtures" --backend vulkan --out "$work/vk"
-export BCI_REPLAY="$PWD/mobile/android_bci/build-integrated/bci_replay"
-cat > "$work/replay-16" <<'SH'
-#!/bin/sh
-if [ "$3" = vulkan ]; then
-  exec "$BCI_REPLAY" --force-virtual-subgroup16 "$@"
+if [[ "$(uname -s)" == Darwin ]]; then
+  export VK_LAYER_PATH="$(brew --prefix vulkan-validationlayers)/share/vulkan/explicit_layer.d"
+  export VK_ICD_FILENAMES="$(brew --prefix molten-vk)/etc/vulkan/icd.d/MoltenVK_icd.json"
+  export DYLD_FALLBACK_LIBRARY_PATH="$(brew --prefix)/lib${DYLD_FALLBACK_LIBRARY_PATH:+:$DYLD_FALLBACK_LIBRARY_PATH}"
 fi
-exec "$BCI_REPLAY" "$@"
-SH
-chmod +x "$work/replay-16"
-python mobile/android_bci/verification/verify_android_parity.py \
-  --val-only --bci-replay "$work/replay-16" --self-test \
-  --fixtures "$work/fixtures" --backend vulkan --out "$work/vk16"
+BCI_VULKAN_VALIDATION=1 cargo test --manifest-path "$manifest" --workspace --release --offline --locked
+bash "$android/android_bridge/verify_host.sh"
+(cd "$android/android_app" && ./gradlew :hostTests:test)
 ```
 
-### 3. Build Android Tablet APK & Run on Physical Galaxy Tab
-See [android_app/README.md](android_app/README.md) for Gradle/NDK APK build commands and run [verification/run_on_tablet.sh](verification/run_on_tablet.sh) once the Galaxy Tab is connected over USB or wireless `adb` (unplugged for battery-soak measurements). Always pass `--val-only` (`BIT-test` remains strictly locked).
+The [host bridge tests](android_bridge/README.md) need a C11 compiler, Python 3, `nm` and a JDK. The Kotlin host suite uses JDK 17 and runs without an Android SDK or NDK. The first Gradle invocation needs access to its dependencies.
+
+## Reproduce synthetic parity
+
+Activate a Python environment with PyTorch, Transformers, NumPy and the project dependencies. Use fresh output directories. The [verification guide](verification/README.md) covers fitted adapters, independent references, full validation cohorts and tablet capture.
+
+```bash
+verify="$android/verification"
+work="$(mktemp -d)"
+python "$verify/make_android_fixtures.py" --val-only --out "$work/fixtures"
+parity=(python "$verify/verify_android_parity.py" --val-only --fixtures "$work/fixtures"
+        --replay "$replay" --self-test)
+"${parity[@]}" --backend cpu --out "$work/cpu"
+BCI_VULKAN_VALIDATION=1 "${parity[@]}" --backend vulkan --out "$work/vk"
+BCI_VULKAN_VALIDATION=1 BCI_VULKAN_FORCE_SPLIT_LANE=1 \
+  "${parity[@]}" --backend vulkan --out "$work/split"
+BCI_VULKAN_VALIDATION=1 BCI_VULKAN_FORCE_VIRTUAL_SUBGROUP_16=1 \
+  "${parity[@]}" --backend vulkan --out "$work/virtual16"
+python -m pytest -q tests/test_android_bci_exporters.py
+```
+
+The suite checks 7 SIRLOIN cache configurations, 30 FETTUCCINE participant and adapter combinations, 6 Qwen layout and prompt combinations, and 1 Studio library. Vulkan runs also include CPU fast-int8 controls. Check `vulkan_validation_errors` and `vulkan_validation_warnings` separately. Homebrew's layer can warn about the spelling of `VK_KHR_portability_subset` on MoltenVK.
+
+To exercise the optional exported-pack tests, point `BCI_CORE_FIXTURES`, `BCI_FFI_FIXTURES` and `BCI_VULKAN_FIXTURES` at the **absolute** path to the generated fixtures directory and rerun the workspace suite. Use `BCI_FFI_TEST_VULKAN=1` to require both backends in the ABI suite.
+
+[Historical M4 results](verification/M4_VALIDATION.md) describe C++ v1. The optional [comparison script](crates/bci-cli/tests/compare_with_cpp.py) accepts archived captures from that revision and a Rust capture from the same device and inputs. Run `python "$android/crates/bci-cli/tests/compare_with_cpp.py" --val-only "$ARCHIVED_CPU" "$work/cpu"` to compare decoded values and binary probes. Building the archived runtime is unnecessary for normal verification.
+
+## Android arm64
+
+The [app build](android_app/README.md#build) targets arm64-v8a, Android 13 (API 33) or newer. Set `ANDROID_HOME` to the SDK, install the Rust target and make the locked Cargo dependencies available. The [bridge helper](android_bridge/README.md) can also supply an already built JNI library with `-PbciPrebuiltJniDir=...`.
+
+```bash
+rustup target add aarch64-linux-android
+cargo check --manifest-path "$manifest" --workspace --target aarch64-linux-android --offline --locked
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+(cd "$android/android_app" && ./gradlew :app:assembleDebug)
+```
+
+The tablet runner uses a separate executable. Build it with the API 33 NDK linker. Its default path is `mobile/android_bci/target/aarch64-linux-android/release/bci_replay_rs`. To override the executable, pass `--replay PATH`.
+
+```bash
+host=linux-x86_64
+if [[ "$(uname -s)" == Darwin ]]; then host=darwin-x86_64; fi
+ndk_bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$host/bin"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ndk_bin/aarch64-linux-android33-clang"
+CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" \
+  cargo build --manifest-path "$manifest" -p bci-cli --release --offline --locked --target aarch64-linux-android
+PYTHON="$(command -v python)" bash "$verify/run_on_tablet.sh" --val-only --usb \
+  --fixtures "$work/fixtures" --backend vulkan --out "$work/tablet"
+```
+
+## Replay options
+
+- For streaming, pass `--sirloin PACK --corpus JSON`. Select `--modes greedy,beam3,beam8,beam16,pass2` or one width with `--beam 1|3|8|16`. Pass 2 needs a dual-mode pack. `--reuse-frontend` aliases `--revision-reuse`. `--revision-draft` supplies a draft for revision.
+- For whole-trial decoding use `--fettuccine PACK --corpus JSON`. For independent candidate scoring use `--qwen35 PACK --corpus JSON`. To rescore speech turns, add `--qwen35 PACK` and include `turn_rescore` in `--modes`. Use `--incremental-qwen` for prefix caching or `--live-qwen` for live Studio Beam-3. The default is MAP. `--mbr-temperature T` enables word-edit MBR.
+- Studio uses `--sirloin PACK --studio-pack JSON` or the directory containing `conversation_pack.json`. It defaults to ConfLA3. `--paired-arrivals` checks the live trace with and without turn scoring. Use references produced with the same turn-end LM when adding one. The stock Studio fixture assumes no LM. `--closed-gate-backend cpu` can keep the main decoder on Vulkan.
+- `--allow-unseen-days` opts into replay on a day absent from the calibration table. Split, index and fitted-adapter day checks still apply. `--fast-int8` opts into supported CPU decoder kernels. `--steps-per-submission N` groups up to four Vulkan search steps. `--enable-coopmat` aliases `--coopmat` on compatible devices. `--pipeline-cache PATH` uses per-engine filename suffixes.
+- `--paced` schedules 16-bin arrivals at 320 ms intervals and disables future and silence-background probes unless `--probes` or `--probe-out DIR` requests them. `--no-probes` conflicts with both. `--with-timing` belongs to the Python verifier and runs both timed variants separately.
+- `--out REPORT.json` preflights and holds a regular file before loading models. A rejected replay preserves the previous report. Omit it or use `--out -` for JSON on stdout. Failures print to stderr and exit with status 1.
+
+## Architecture and safety boundaries
+
+| Rust component | Role and safety boundary |
+| --- | --- |
+| [bci-types](crates/bci-types/src/lib.rs) | Shared model manifests, runtime settings, errors and backend traits. Forbids unsafe Rust. |
+| [bci-core](crates/bci-core/src/lib.rs) | Validates packs, controls search, streaming, Studio, FETTUCCINE sessions and turn rescoring, and writes replay reports. Unsafe code is denied at the crate root and allowed only in the private [mmap module](crates/bci-core/src/mmap.rs) for mappings, descriptor ownership and platform telemetry. |
+| [bci-cpu](crates/bci-cpu/src/lib.rs) | CPU models and a pool of up to four workers. Unsafe operations cover Arm kernels, platform math and feature discovery, worker lifetime and affinity, and mapped files and descriptors. |
+| [bci-vulkan](crates/bci-vulkan/src/lib.rs) | Rust host for the [Vulkan compute shaders](shaders/). Unsafe operations are concentrated in the `ash` device, command, buffer and pipeline cache wrappers and descriptor handling. |
+| [bci-ffi](crates/bci-ffi/src/lib.rs) | [C ABI](include/bci/) and [JNI](crates/bci-ffi/src/jni_bridge.rs) entry points isolate raw pointers and handles. The [streaming adapter](crates/bci-ffi/src/streaming.rs) and session runtime forbid unsafe Rust. The CLI calls the adapter through its safe Rust API. |
+| [bci-cli](crates/bci-cli/src/main.rs) | Forbids unsafe Rust. Selects the CPU or Vulkan implementation, dispatches to [core replay](crates/bci-core/src/replay.rs), and writes JSON for the [Python verifier](verification/verify_android_parity.py). |
+
+Use a directory or borrowed file descriptors for the shared streaming adapter. For interfaces that take ownership, transfer detached descriptors once, including on failure. Join users of a native handle before closing it. The CPU, Vulkan and FFI crates deny unsafe operations inside unsafe functions unless the operations are in explicit unsafe blocks.

@@ -1,0 +1,17 @@
+[package]
+name = "bci-ffi"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[dependencies]
+bci-types.workspace = true
+bci-core.workspace = true
+bci-cpu.workspace = true
+bci-vulkan.workspace = true
+jni.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true

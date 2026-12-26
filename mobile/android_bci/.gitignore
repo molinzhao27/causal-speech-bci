@@ -1,4 +1,6 @@
-# Build outputs & compiled shaders
+# Cargo, native build outputs and compiled shaders
+/target/
+/target-*/
 build/
 build-*/
 *.spv
@@ -11,6 +13,8 @@ build-*/
 android_app/.gradle/
 android_app/build/
 android_app/app/build/
+android_app/app/src/main/jniLibs/
+android_app/hostTests/build/
 android_app/local.properties
 *.apk
 *.aab

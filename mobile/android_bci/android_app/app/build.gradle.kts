@@ -4,13 +4,16 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val skipNative = providers.gradleProperty("bci.skipNative").orNull == "true"
-val vulkan = providers.gradleProperty("bci.vulkan").orNull != "false"
+val workspace = rootProject.projectDir.parentFile
+val ndkRevision = providers.gradleProperty("bci.ndkVersion").getOrElse("27.2.12479018")
+val prebuiltJniDir = providers.gradleProperty("bciPrebuiltJniDir").orNull?.let { rootProject.file(it) }
+val rustJniLibs = layout.buildDirectory.dir("generated/rustJniLibs")
+val jniPath = "arm64-v8a/libbci_jni.so"
 
 android {
     namespace = "org.bitexperiments.bci"
     compileSdk = 35
-    ndkVersion = providers.gradleProperty("bci.ndkVersion").getOrElse("27.2.12479018")
+    if (prebuiltJniDir == null) ndkVersion = ndkRevision
     defaultConfig {
         applicationId = "org.bitexperiments.bci"
         minSdk = 33
@@ -19,21 +22,6 @@ android {
         versionName = "1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += "arm64-v8a" }
-        if (!skipNative) {
-            externalNativeBuild.cmake {
-                arguments += listOf(
-                    "-DBCI_ENABLE_VULKAN=" + if (vulkan) "ON" else "OFF",
-                    "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
-                )
-                targets += "bci_jni"
-            }
-        }
-    }
-    if (!skipNative) {
-        externalNativeBuild.cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-            version = providers.gradleProperty("bci.cmakeVersion").getOrElse("3.22.1")
-        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -43,16 +31,49 @@ android {
         compose = true
         buildConfig = true
     }
+    // Ignore any obsolete hand-staged libraries under src/main/jniLibs.
+    sourceSets["main"].jniLibs.setSrcDirs(listOf(rustJniLibs))
     sourceSets["test"].java.srcDir("src/sharedTest/java")
     sourceSets["androidTest"].java.srcDir("src/sharedTest/java")
-    packaging { resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}") }
+    packaging {
+        resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}")
+        if (prebuiltJniDir != null) jniLibs.keepDebugSymbols += "**/libbci_jni.so"
+    }
 }
 
-// Never ship a package from a Kotlin-only compilation check.
-if (skipNative) {
-    tasks.matching { it.name.startsWith("package") && it.name.endsWith("Release") }
-        .configureEach { doFirst { error("Remove -Pbci.skipNative for release packaging") } }
+val prepareJni = if (prebuiltJniDir == null) {
+    val ndkHome = providers.environmentVariable("ANDROID_NDK_HOME").orElse(
+        androidComponents.sdkComponents.sdkDirectory.map { it.dir("ndk/$ndkRevision").asFile.absolutePath }
+    )
+    tasks.register<Exec>("buildRustJni") {
+        workingDir(workspace)
+        commandLine("bash", "android_bridge/build_android_rs.sh", rustJniLibs.get().asFile)
+        doFirst { environment("ANDROID_NDK_HOME", ndkHome.get()) }
+        outputs.file(rustJniLibs.map { it.file(jniPath) })
+        // Let Cargo track Rust, GLSL, toolchain and environment changes.
+        outputs.upToDateWhen { false }
+    }
+} else {
+    val library = prebuiltJniDir.resolve(jniPath)
+    val destination = rustJniLibs.get().file(jniPath).asFile
+    tasks.register("stagePrebuiltJni") {
+        inputs.file(library)
+        outputs.file(destination)
+        doLast {
+            val header = library.inputStream().use { it.readNBytes(20) }
+            // Little-endian ELF64, ET_DYN, EM_AARCH64.
+            require(header.size == 20 &&
+                header.copyOfRange(0, 6).contentEquals(byteArrayOf(0x7f, 69, 76, 70, 2, 1)) &&
+                header.copyOfRange(16, 20).contentEquals(byteArrayOf(3, 0, 0xb7.toByte(), 0))) {
+                "Expected an arm64 Android shared library at $library"
+            }
+            if (library.canonicalFile != destination.canonicalFile) {
+                library.copyTo(destination, overwrite = true)
+            }
+        }
+    }
 }
+tasks.named("preBuild") { dependsOn(prepareJni) }
 
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2025.04.01")

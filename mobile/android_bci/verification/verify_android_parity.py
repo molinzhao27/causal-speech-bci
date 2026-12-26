@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Compare native bci_replay outputs with validation-only PyTorch references.
+"""Compare bci_replay_rs outputs with validation-only PyTorch references.
 
-    python verify_android_parity.py --val-only --backend cpu --replay /tmp/bci_replay \
+    python verify_android_parity.py --val-only --backend cpu \
         --fixtures /tmp/bci-fixtures --out /tmp/bci-cpu
-    python verify_android_parity.py --val-only --backend vulkan --replay /tmp/bci_replay \
+    python verify_android_parity.py --val-only --backend vulkan --replay /tmp/bci_replay_rs \
         --sirloin PACK --checkpoint-dir RUN --corpus CORPUS.json --out REPORT_DIR
 
 Use --golden instead of --checkpoint-dir for a previously generated reference.
@@ -108,7 +108,11 @@ def run(cases, args):
     }
     if not args.check_reports:
         artifacts.mkdir(parents=True, exist_ok=True)
-        runner = Runner(args.replay, args.backend, val_only=args.val_only, adb=args.adb, serial=args.adb_serial)
+        target = Path(__file__).resolve().parents[1] / "target"
+        if args.adb_serial:
+            target /= "aarch64-linux-android"
+        binary = args.replay or target / "release/bci_replay_rs"
+        runner = Runner(binary, args.backend, val_only=args.val_only, adb=args.adb, serial=args.adb_serial)
         summary["binary_sha256"] = runner.binary_sha256
         session = runner.session()
     else:
@@ -205,7 +209,7 @@ def parser():
         "--binary",
         "--bci-replay",
         type=Path,
-        default=Path(__file__).resolve().parents[1] / "build-mac/bci_replay",
+        help="Override the release bci_replay_rs binary (Android arm64 with --adb-serial)",
     )
     execution.add_argument("--check-reports", type=Path, help="Recheck previously collected reports and probes")
     p.add_argument("--self-test", action="store_true")

@@ -1,0 +1,575 @@
+#![forbid(unsafe_code)]
+
+pub mod incremental;
+pub use incremental::{
+    LiveBeamCandidate, LiveRescoreConfig, Qwen35IncrementalRun, Qwen35IncrementalSession,
+};
+
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+pub type Result<T> = std::result::Result<T, BciError>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum BciError {
+    #[error("invalid argument: {0}")]
+    InvalidArgument(String),
+    #[error("pack validation error: {0}")]
+    PackValidation(String),
+    #[error("io error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("vulkan device lost: {0}")]
+    DeviceLost(String),
+    #[error("backend error: {0}")]
+    Backend(String),
+    #[error("language model error: {0}")]
+    LanguageModel(String),
+    #[error("session poisoned and requires reset: {0}")]
+    SessionPoisoned(String),
+    #[error("operation cancelled")]
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[repr(u32)]
+pub enum BackendKind {
+    Cpu = 0,
+    Vulkan = 1,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[repr(u32)]
+pub enum KvCacheMode {
+    Fp16 = 0,
+    Q8_0 = 1,
+    Q8Decoder = 2,
+    Q8Source = 3,
+    Q8Cross = 4,
+    Q8CrossBlocks = 5,
+    Q11_0 = 6,
+}
+
+impl KvCacheMode {
+    pub fn from_str_name(s: &str) -> Result<Self> {
+        match s {
+            "fp16" => Ok(Self::Fp16),
+            "q8_0" => Ok(Self::Q8_0),
+            "q8_decoder" => Ok(Self::Q8Decoder),
+            "q8_source" => Ok(Self::Q8Source),
+            "q8_cross" => Ok(Self::Q8Cross),
+            "q8_cross_blocks" => Ok(Self::Q8CrossBlocks),
+            "q11_0" => Ok(Self::Q11_0),
+            _ => Err(BciError::PackValidation(format!(
+                "unsupported kv_cache mode: {s}"
+            ))),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Fp16 => "fp16",
+            Self::Q8_0 => "q8_0",
+            Self::Q8Decoder => "q8_decoder",
+            Self::Q8Source => "q8_source",
+            Self::Q8Cross => "q8_cross",
+            Self::Q8CrossBlocks => "q8_cross_blocks",
+            Self::Q11_0 => "q11_0",
+        }
+    }
+
+    pub fn packs_cross(self) -> bool {
+        !matches!(self, Self::Fp16)
+    }
+
+    pub fn packs_encoder(self) -> bool {
+        matches!(self, Self::Q8_0 | Self::Q8Source | Self::Q11_0)
+    }
+
+    pub fn packs_decoder(self) -> bool {
+        matches!(self, Self::Q8_0 | Self::Q8Decoder | Self::Q11_0)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[repr(u32)]
+pub enum QuantMode {
+    Fp16 = 16,
+    W8 = 8,
+    W6 = 6,
+    W4 = 4,
+    MixedW4W6 = 46,
+}
+
+impl QuantMode {
+    pub fn from_str_name(s: &str) -> Result<Self> {
+        match s {
+            "fp16" => Ok(Self::Fp16),
+            "w8" => Ok(Self::W8),
+            "w6" => Ok(Self::W6),
+            "w4" => Ok(Self::W4),
+            "mixed_w4_w6" => Ok(Self::MixedW4W6),
+            _ => Err(BciError::PackValidation(format!(
+                "unsupported quant mode: {s}"
+            ))),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[repr(u32)]
+pub enum UnetCausalMode {
+    FrameLnStationary = 0,
+    FrameLn = 1,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[repr(u32)]
+pub enum NeuralEntryMode {
+    DoubleGelu = 0,
+    SingleGelu = 1,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[repr(u32)]
+pub enum CtcTapMode {
+    Encoder = 0,
+    Adapter = 1,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[repr(u32)]
+pub enum DecodePolicy {
+    Unconstrained = 0,
+    La3 = 1,
+    ConfLa3 = 2,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[repr(u32)]
+pub enum WakeMode {
+    Always = 0,
+    Gated = 1,
+    Shadow = 2,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[repr(u32)]
+pub enum StopReason {
+    None = 0,
+    Wait = 1,
+    Eos = 2,
+    Budget = 3,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[repr(u32)]
+pub enum Qwen35Format {
+    RawLower = 0,
+    SentPeriod = 1,
+    SpokenPrompt = 2,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[repr(u32)]
+pub enum FettuccinePreAdapterKind {
+    None = 0,
+    BlockDiagonal128 = 1,
+    Dense = 2,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TensorEntry {
+    pub offset: u64,
+    pub bytes: u64,
+    pub rows: u32,
+    pub cols: u32,
+    pub bits: u32,  // 4, 6, 8, 16, or 32
+    pub group: u32, // 0 for raw/fp16, stride for w8, 32 for w4/w6
+    pub raw: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DayAffinesSpec {
+    pub day_ids: Vec<i32>,
+    pub channel_order: Vec<u32>,
+    pub fp32: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SirloinManifest {
+    pub schema_version: u32,
+    pub metal_version: u32,
+    pub split: String,
+    pub checkpoint_sha256: String,
+    pub val_index_sha256: String,
+    pub is_architecture_stub: bool,
+
+    pub d_model: u32,
+    pub n_enc_layers: u32,
+    pub n_dec_layers: u32,
+    pub n_heads: u32,
+    pub enc_ffn_dim: u32,
+    pub dec_ffn_dim: u32,
+    pub in_channels: u32,
+    pub chunk_bins: u32,
+    pub prefix_sink_bins: u32,
+    pub max_source_positions: u32,
+    pub neural_capacity: u32,
+    pub pass2_max_bins: u32,
+    pub prefill_len: u32,
+    pub cache_size: u32,
+    pub vocab_size: u32,
+
+    pub quant_mode: QuantMode,
+    pub kv_cache: KvCacheMode,
+    pub unet_causal_mode: UnetCausalMode,
+    pub neural_entry_mode: NeuralEntryMode,
+    pub ctc_tap: CtcTapMode,
+    pub ctc_classes: u32,
+    pub blank_id: u32,
+    pub center_tau: f32,
+    pub lookahead_bins: u32,
+    pub widths: Vec<u32>,
+    pub fp32_preprocess: bool,
+
+    pub day_affines: DayAffinesSpec,
+    pub quant_overrides: HashMap<String, u32>,
+    pub tensors: HashMap<String, TensorEntry>,
+    pub weight_bytes: u64,
+    pub weight_sha256: String,
+    pub sidecar_sha256: HashMap<String, String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FettuccineManifest {
+    pub schema_version: u32,
+    pub split: String,
+    pub checkpoint_sha256: String,
+    pub val_index_sha256: String,
+    pub condition: String,
+    pub is_architecture_stub: bool,
+    pub adapter_day: Option<i32>,
+
+    pub d_model: u32,
+    pub n_enc_layers: u32,
+    pub n_dec_layers: u32,
+    pub n_heads: u32,
+    pub enc_ffn_dim: u32,
+    pub dec_ffn_dim: u32,
+    pub in_channels: u32,
+    pub capacity_bins: u32,
+    pub max_target_positions: u32,
+    pub vocab_size: u32,
+    pub eval_smooth_sd: f32,
+    pub smooth_taps: u32,
+    pub group_norm_eps: f32,
+    pub widths: Vec<u32>,
+    pub quant_mode: QuantMode,
+    pub has_day_input: bool,
+    pub has_latent_adapter: bool,
+    pub pre_adapter_kind: FettuccinePreAdapterKind,
+    pub channel_order: Vec<u32>,
+    pub day_affines: DayAffinesSpec,
+
+    pub tensors: HashMap<String, TensorEntry>,
+    pub weight_bytes: u64,
+    pub weight_sha256: String,
+    pub sidecar_sha256: HashMap<String, String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Qwen35Manifest {
+    pub schema: u32, // 1 = Apple SIMD-swizzled, 2 = linear row-major
+    pub model_name: String,
+    pub revision: String,
+    pub hidden: u32,
+    pub intermediate: u32,
+    pub vocabulary: u32,
+    pub group_size: u32,
+    pub num_layers: u32,
+    pub layer_types: Vec<String>,
+    pub tensors: HashMap<String, TensorEntry>,
+    pub weight_bytes: u64,
+    pub weight_sha256: String,
+    pub tokenizer_sha256: String,
+    pub val_index_sha256: Option<String>,
+    pub refine: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuntimeConfig {
+    pub backend: BackendKind,
+    pub closed_gate_backend: BackendKind,
+    pub kv_cache_override: Option<KvCacheMode>,
+    pub wake_mode: WakeMode,
+    pub ctc_threshold: f32,
+    pub ctc_min_frames: u32,
+    pub steps_per_submission: u32,
+    pub beam_draft: bool,
+    pub reuse_frontend: bool,
+    pub revision_draft: bool,
+    pub enable_coopmat: bool,
+    pub fast_int8: bool,
+    pub force_virtual_subgroup16: bool,
+    pub force_split_lane: bool,
+    pub pipeline_cache_path: Option<PathBuf>,
+}
+
+impl Default for RuntimeConfig {
+    fn default() -> Self {
+        Self {
+            backend: BackendKind::Vulkan,
+            closed_gate_backend: BackendKind::Vulkan,
+            kv_cache_override: None,
+            wake_mode: WakeMode::Always,
+            ctc_threshold: 0.35,
+            ctc_min_frames: 2,
+            steps_per_submission: 4,
+            beam_draft: true,
+            reuse_frontend: false,
+            revision_draft: false,
+            enable_coopmat: false,
+            fast_int8: false,
+            force_virtual_subgroup16: false,
+            force_split_lane: false,
+            pipeline_cache_path: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BackendCapabilities {
+    pub kind: Option<BackendKind>,
+    pub device_name: String,
+    pub subgroup_size: u32,
+    pub min_storage_offset_alignment: u32,
+    pub max_storage_buffer_range: u64,
+    pub has_fp16: bool,
+    pub has_int8: bool,
+    pub has_coopmat: bool,
+    pub has_rounding_rte: bool,
+    pub has_neon: bool,
+    pub has_i8mm: bool,
+    pub has_sme2: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct EncoderChunkResult {
+    pub ctc_blank_prob_fp16: Vec<f32>,
+    pub ctc_nonblank_prob_fp32: Vec<f32>,
+    pub encode_ms: f64,
+    pub gpu_ms: f64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DecodeOutput {
+    pub token_ids: Vec<i32>,
+    pub token_logprobs: Vec<f32>,
+    pub text: String,
+    pub stop: Option<StopReason>,
+    pub mean_logprob: f32,
+    pub encode_ms: f64,
+    pub decode_ms: f64,
+    pub gpu_ms: f64,
+    pub gate_open: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ForcedLogitsResult {
+    pub logits: Vec<f32>,
+    pub encoder_hidden: Vec<f32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TurnCandidate {
+    pub tokens: Vec<i32>,
+    pub raw_logprob: f64,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TurnRescoreConfig {
+    pub format: Qwen35Format,
+    pub beam: u32,
+    pub gamma: f64,
+    pub lambda: f64,
+    pub beta: f64,
+    pub mbr_temperature: Option<f64>,
+}
+
+impl TurnRescoreConfig {
+    pub fn qwen08b() -> Self {
+        Self {
+            format: Qwen35Format::SpokenPrompt,
+            beam: 8,
+            gamma: 0.15,
+            lambda: 0.60,
+            beta: 3.0,
+            mbr_temperature: None,
+        }
+    }
+
+    pub fn qwen2b() -> Self {
+        Self {
+            format: Qwen35Format::SentPeriod,
+            beam: 16,
+            gamma: 0.22,
+            lambda: 0.60,
+            beta: -1.0,
+            mbr_temperature: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TurnRescoreResult {
+    pub live_text: String,
+    pub whisper_top1: String,
+    pub winning_text: String,
+    pub candidate_count: u32,
+    pub nbest_ms: f64,
+    pub ilme_ms: f64,
+    pub lm_ms: f64,
+    pub total_ms: f64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PackSource {
+    pub directory_path: Option<PathBuf>,
+    pub file_fds: HashMap<String, i32>,
+    pub owns_fds: bool,
+}
+
+impl PackSource {
+    pub fn from_dir(path: impl Into<PathBuf>) -> Self {
+        Self {
+            directory_path: Some(path.into()),
+            file_fds: HashMap::new(),
+            owns_fds: false,
+        }
+    }
+}
+
+/// Abstract backend trait for SIRLOIN causal streaming, same-weights Pass-2, and TurnSearch/ILME.
+pub trait SirloinBackend: Send {
+    fn capabilities(&self) -> BackendCapabilities;
+    fn manifest(&self) -> &SirloinManifest;
+
+    fn reset(&mut self, day: i32) -> Result<()>;
+    fn set_day_affine_override(
+        &mut self,
+        blocks_physical: &[f32],
+        bias_native: &[f32],
+    ) -> Result<()>;
+
+    fn encode_chunk(
+        &mut self,
+        spikes: &[f32],
+        count: u32,
+        is_flush: bool,
+    ) -> Result<EncoderChunkResult>;
+
+    /// Gate-only encode for closed-gate idle packets (skips cross-KV projection, and skips
+    /// encoder on adapter-tap packs when implemented). Default falls back to `encode_chunk`.
+    fn encode_chunk_gate_only(
+        &mut self,
+        spikes: &[f32],
+        count: u32,
+        is_flush: bool,
+    ) -> Result<EncoderChunkResult> {
+        self.encode_chunk(spikes, count, is_flush)
+    }
+
+    fn decode_live(
+        &mut self,
+        prompt_prefix: &[i32],
+        beam: u32,
+        max_new_tokens: u32,
+        final_arrival: bool,
+    ) -> Result<DecodeOutput>;
+
+    fn score_forced_tail(&mut self, prompt_prefix: &[i32], tail_tokens: &[i32]) -> Result<f32>;
+
+    fn revise_turn(
+        &mut self,
+        full_spikes: &[f32],
+        arrived_bins: u32,
+        day: i32,
+        beam: u32,
+        max_new_tokens: u32,
+        live_draft: &[i32],
+    ) -> Result<DecodeOutput>;
+
+    fn discard_turn(&mut self) -> Result<()>;
+
+    fn prepare_ilme_background(&mut self) -> Result<()>;
+    fn turn_nbest(&mut self, beam: u32, max_new_tokens: u32) -> Result<Vec<TurnCandidate>>;
+    fn ilme_background_logprobs(&mut self, paths: &[Vec<i32>]) -> Result<Vec<f64>>;
+
+    fn probe_forced(
+        &mut self,
+        prompt_prefix: &[i32],
+        bidirectional_revision: bool,
+    ) -> Result<ForcedLogitsResult>;
+
+    /// Opt in to capturing all live Beam-3 candidates on subsequent `decode_live` calls.
+    fn set_capture_live_nbest(&mut self, _enabled: bool) {}
+
+    /// Live Beam-3 candidates from the most recent `decode_live` call when capture is enabled.
+    fn last_live_candidates(&self) -> Vec<LiveBeamCandidate> {
+        Vec::new()
+    }
+}
+
+/// Abstract backend trait for offline whole-sentence FETTUCCINE Whisper decoding.
+pub trait FettuccineBackend: Send {
+    fn capabilities(&self) -> BackendCapabilities;
+    fn manifest(&self) -> &FettuccineManifest;
+
+    fn set_pre_adapter(
+        &mut self,
+        kind: FettuccinePreAdapterKind,
+        weights: &[f32],
+        bias: &[f32],
+        gain: &[f32],
+    ) -> Result<()>;
+
+    fn clear_pre_adapter(&mut self) -> Result<()>;
+
+    fn decode_trial(
+        &mut self,
+        spikes: &[f32],
+        num_bins: u32,
+        day_id: i32,
+        max_new_tokens: u32,
+        beam: u32,
+    ) -> Result<DecodeOutput>;
+
+    fn probe_trial(
+        &mut self,
+        spikes: &[f32],
+        num_bins: u32,
+        day_id: i32,
+        decoder_input_ids: &[i32],
+    ) -> Result<ForcedLogitsResult>;
+}
+
+/// Abstract backend trait for Qwen3.5-0.8B / 2B Base turn-end trie rescoring.
+pub trait Qwen35Backend: Send {
+    fn capabilities(&self) -> BackendCapabilities;
+    fn manifest(&self) -> &Qwen35Manifest;
+    fn weight_bytes(&self) -> u64;
+
+    fn score_candidates(
+        &mut self,
+        candidates: &[String],
+        format: Qwen35Format,
+        force_flat_control: bool,
+    ) -> Result<Vec<f64>>;
+
+    /// Creates a per-turn stateful prefix-cached Qwen3.5 session if supported.
+    fn create_incremental_session(&mut self) -> Result<Option<Box<dyn Qwen35IncrementalSession>>> {
+        Ok(None)
+    }
+}

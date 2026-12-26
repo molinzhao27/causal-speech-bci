@@ -1,4 +1,4 @@
-"""Launch bci_replay locally or on a selected USB / wireless adb device."""
+"""Launch bci_replay_rs locally or on a selected USB / wireless adb device."""
 
 from __future__ import annotations
 
@@ -53,6 +53,7 @@ class Runner:
         self.backend = backend
         self.adb = [adb, "-s", serial] if serial else None
         self.remote = REMOTE / ("run-" + secrets.token_hex(8)) if serial else None
+        self.executable = self.remote / "bci_replay_rs" if self.remote else self.replay
         self.packs = {}
 
     def _adb(self, *args):
@@ -69,8 +70,8 @@ class Runner:
         self._shell("mkdir", "-p", REMOTE)
         self._shell("mkdir", self.remote)
         try:
-            self._adb("push", self.replay, self.remote / "bci_replay")
-            self._shell("chmod", "700", self.remote / "bci_replay")
+            self._adb("push", self.replay, self.executable)
+            self._shell("chmod", "700", self.executable)
             yield
         finally:
             # This directory was created exclusively for this run. Never
@@ -100,8 +101,7 @@ class Runner:
         require(not out.exists() and (probes is None or not probes.exists()), f"Output already exists at {out}")
         directory = self.remote / out.parent.name if self.remote else out.parent
         report = directory / out.name
-        executable = self.remote / "bci_replay" if self.remote else self.replay
-        argv = [executable, "--val-only", "--backend", backend, *args, "--out", report]
+        argv = [self.executable, "--val-only", "--backend", backend, *args, "--out", report]
         if probes is not None:
             argv += ["--probe-out", directory / probes.name]
         if self.remote:

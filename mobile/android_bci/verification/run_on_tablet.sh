@@ -2,7 +2,7 @@
 # Stage only validated inputs. The host compares native JSON and probes with PyTorch.
 set -euo pipefail
 usage() {
-  echo "Usage: $0 --val-only --replay BINARY --fixtures DIR --out REPORT_DIR [--serial SERIAL | --usb | --connect HOST:PORT] [--backend vulkan|cpu] [--only sirloin ...] [--case NAME]" >&2
+  echo "Usage: $0 --val-only [--replay BINARY] --fixtures DIR --out REPORT_DIR [--serial SERIAL | --usb | --connect HOST:PORT] [--backend vulkan|cpu] [--only sirloin ...] [--case NAME]" >&2
   echo "       Direct --sirloin / --fettuccine / --qwen35 and --corpus options also pass through to verify_android_parity.py." >&2
   exit 2
 }
@@ -54,7 +54,9 @@ while (($#)); do
   esac
   shift
 done
-[[ $val_only == 1 && -f $replay && -n $out && ${#args[@]} -gt 0 ]] || usage
+[[ $val_only == 1 && -n $out && ${#args[@]} -gt 0 ]] || usage
+replay=${replay:-"$script_dir/../target/aarch64-linux-android/release/bci_replay_rs"}
+[[ -f $replay ]] || { echo "Missing Android replay binary at $replay. Build bci-cli for aarch64-linux-android or pass --replay." >&2; exit 2; }
 [[ $backend == cpu || $backend == vulkan ]] || usage
 [[ $out != *.json ]] || usage
 if [[ -n $wireless ]]; then

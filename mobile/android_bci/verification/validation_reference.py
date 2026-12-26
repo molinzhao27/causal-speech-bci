@@ -26,7 +26,7 @@ from replay_cases import check_day, load_pack, recording
 
 
 def _canonical_trial(source, i, corpus, manifest, tokens, folder, *, streaming):
-    """Normalize either an iPhone Spikes/ entry or a bci_replay trial."""
+    """Normalize either an iPhone Spikes/ entry or a bci_replay_rs trial."""
     row = dict(corpus["trials"][i])
     require(
         row.get("split", "val") == "val"

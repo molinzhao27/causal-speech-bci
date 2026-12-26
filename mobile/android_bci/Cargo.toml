@@ -1,0 +1,44 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/bci-types",
+    "crates/bci-core",
+    "crates/bci-cpu",
+    "crates/bci-vulkan",
+    "crates/bci-ffi",
+    "crates/bci-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+[workspace.dependencies]
+bci-types = { path = "crates/bci-types" }
+bci-core = { path = "crates/bci-core" }
+bci-cpu = { path = "crates/bci-cpu" }
+bci-vulkan = { path = "crates/bci-vulkan" }
+bci-ffi = { path = "crates/bci-ffi" }
+
+ash = "0.38"
+base64 = "0.22"
+flate2 = "1.0"
+half = { version = "2.4", features = ["bytemuck"] }
+jni = "0.21"
+libc = "0.2"
+memmap2 = "0.9"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+thiserror = "2.0"
+unicode-general-category = "1.0"
+unicode-normalization = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+
+[profile.dev]
+# Keep debug builds usable for native/Android testing (lesson from Opus 5.6 Review 1 H1).
+opt-level = 2

@@ -1,14 +1,26 @@
 # Speech BCI Studio for Android
 
-A landscape-first tablet app for local replay of **validation recordings**. Use only exports produced with `--val-only`. Keep BIT-test locked. The app rejects model stubs, mismatched validation fingerprints, and incomplete packs. The APK contains no model or recording data. The app has no network or broad storage permission.
+The Jetpack Compose tablet app replays **validation recordings** through the [Rust workspace](../README.md). Its CPU and Vulkan 1.3 backends share the same Rust JNI bridge. The Vulkan backend embeds GLSL 4.60 compute shaders compiled to SPIR-V. C++ v1 is archived at `fb7eef8`. Use only exports produced with `--val-only`. Keep BIT-test locked. The app rejects model stubs, mismatched validation fingerprints, and incomplete packs. The APK contains no model or recording data. The app has no network or broad storage permission.
 
 ## Build
 
-Run these commands from `mobile/android_bci/android_app`. Use JDK 17, the included Gradle 8.13 wrapper, Android SDK platform 35, build tools 35.0.0, CMake 3.22.1 and NDK 27.2.12479018. Point `ANDROID_HOME` or `local.properties` at the SDK. The standard build includes the CPU backend and builds the Vulkan backend when its CMake target is present. Shader compilation uses host `glslc` from the NDK or Vulkan SDK.
+Run from `mobile/android_bci/android_app` with JDK 17, the Gradle 8.13 wrapper, SDK platform 35 and build tools 35.0.0. Set `ANDROID_HOME` or `sdk.dir` in `local.properties`. For a source build, install NDK 27.2.12479018, Rust, Python 3 and `glslc` (on `PATH`, via `GLSLC`, or in the NDK). Use `ANDROID_NDK_HOME` for a standalone NDK or `-Pbci.ndkVersion=...` for a different SDK-managed revision.
 
 ```sh
+export PATH="$HOME/.cargo/bin:$PATH"
+rustup target add aarch64-linux-android
+# Populate the Cargo cache once when dependencies are available.
+cargo fetch --manifest-path ../Cargo.toml --locked --target aarch64-linux-android
 ./gradlew :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest :app:lintDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+Gradle's `buildRustJni` task runs the [bridge helper](../android_bridge/build_android_rs.sh) before packaging. Cargo builds `bci-ffi` in release mode with `--offline --locked`. The helper checks the C and JNI exports, ELF library name and 16 KiB alignment, then stages `app/build/generated/rustJniLibs/arm64-v8a/libbci_jni.so`. [NativeBridge.kt](app/src/main/java/org/bitexperiments/bci/NativeBridge.kt) loads it with `System.loadLibrary("bci_jni")`. No CMake step or C++ runtime is required.
+
+For offline CI with cached Gradle dependencies, point `bciPrebuiltJniDir` at a directory containing `arm64-v8a/libbci_jni.so`. A relative directory resolves from `android_app/`. The prebuilt task checks the ELF type and architecture and stages only this file. Use a trusted [bridge build](../android_bridge/README.md) with the matching ABI. This path needs the SDK and skips Cargo and the NDK.
+
+```sh
+./gradlew --offline -PbciPrebuiltJniDir="$PWD/../target/jniLibs" :app:assembleDebug
 ```
 
 The installable debug APK and unsigned release APK target API 35 and support arm64-v8a devices from API 33. Use the signed release APK for sustained measurements. Sign the unsigned release with your own key and install it on the tablet. Keep credentials outside this repository. For example, point `KEYSTORE` and `KEY_ALIAS` at an existing key and run the following commands. The signing tool prompts for the password.
@@ -21,17 +33,15 @@ tools="$ANDROID_HOME/build-tools/35.0.0"
 adb install -r /tmp/bci-release.apk
 ```
 
-An update requires the same signing key as the installed app. Preserve imported data and reports before switching signing keys. The wrapper builds release native code with `RelWithDebInfo` and optimizes all native Debug kernels and JNI with `-O2`. A debuggable APK is still useful for profiling and fixture tests. Each benchmark records the actual native `build_type` together with `app_version`, `device_model` and `weight_sha256`.
-
-`-Pbci.vulkan=false` selects a CPU-only build. The NDK and CMake versions can be set with `-Pbci.ndkVersion` and `-Pbci.cmakeVersion`.
+An update requires the same signing key as the installed app. Preserve imported data and reports before switching signing keys. Both APK variants use the release Rust profile by default. A debuggable APK is still useful for profiling and fixture tests. Each benchmark records the actual native `build_type` together with `app_version`, `device_model` and `weight_sha256`.
 
 ### JVM and device tests
 
-The host module compiles the same Kotlin session, data, and scoring code with an injected test engine. The host command requires only JDK 17 and dependency access on the first run. The SDK-only debug build permits Compose checks without a native library and disables release packaging.
+The host module compiles the same Kotlin session, data, and scoring code with an injected test engine. The first command needs only JDK 17 and dependency access on its first run. It bypasses the Android plugin, SDK, NDK and Cargo. The remaining commands use the app build described above.
 
 ```sh
-./gradlew -Pbci.hostTests=true :hostTests:test
-./gradlew -Pbci.skipNative=true :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+./gradlew :hostTests:test
+./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
 ./gradlew :app:connectedDebugAndroidTest
 ```
 
@@ -98,7 +108,7 @@ The fixture harness accepts synthetic model manifests only, inside the debuggabl
 
 Turn-end scoring uses a matching Qwen3.5-0.8B or 2B Base pack. Toggling it off releases the extra model and clears both Qwen options. The transcript shows the original words alongside a revision. Live WER includes the original draft, displayed WER includes revisions and any remaining draft, and released WER counts autonomous releases only. Partner messages are excluded.
 
-When **Turn-End LM Rescore** is on, two independent options appear in **Settings & packs**. Both start off and require version 3 of the C extensions.
+When **Turn-End LM Rescore** is on, two independent options appear in **Settings & packs**. Both start off. The corresponding C entry points are part of the v3 extensions.
 
 - **Incremental Qwen Prefix Cache** reuses committed words at release. With live scoring off, the decoder warms the cache once near the end of a hold. A failed warmup leaves the regular cold scoring path available.
 - **Live Incremental Qwen (Beam-3)** lets Qwen influence the draft before release. Switching to Greedy or Beam-8 disables live scoring. The default rewrite threshold is 0.15. Higher thresholds can reduce flicker and delay corrections. **Score at word boundaries only** skips calls when just the unfinished final word changes. Diagnostics show time, cached tokens and memo reuse for the latest live call. Both scoring options share one cache when enabled together.
@@ -119,7 +129,7 @@ The signed `current_raw` value is stored alongside `current_unit` (`uA`, `mA` or
 
 The activity observes immutable state. One executor owns all native model handles. The foreground service holds a renewable, time-limited partial wake lock during playback, benchmark runs, offline decoding and folder imports. A single **Step 320 ms** uses no service. The notification requests a stop and the owner closes handles after in-flight JNI work drains. Idle handles are released when the activity stops outside a configuration change. Grant the notification permission in settings to make the Stop action visible.
 
-The JNI bridge reuses direct buffers on each arrival. The frozen C ABI returns an allocated JSON string, which the bridge frees with `bci_free_string`. Returning and parsing JSON still incurs allocations. With the mixed-day extension the bridge passes original spikes and the incoming day offset on every arrival, including offset zero. With the frozen header alone it uses the legacy idle mask and outgoing open-turn day. Use the current C extensions (version 2 or newer) for separate Vulkan caches. Under `codeCacheDir` the app uses `bci_vk_sirloin.cache`, `bci_vk_fettuccine.cache` and `bci_vk_qwen35.cache`.
+The [Rust JNI bridge](../crates/bci-ffi/src/jni_bridge.rs) checks the input shape and direct buffer bounds, passes the original spikes and day offset to the session, then copies the UTF-8 JSON prediction into the reused output buffer. JSON serialization and parsing still allocate. The [public C ABI](../include/bci/) is available to separate clients. Under `codeCacheDir` the app uses `bci_vk_sirloin.cache`, `bci_vk_fettuccine.cache` and `bci_vk_qwen35.cache`.
 
 ## Project files
 
@@ -131,7 +141,6 @@ Paths are relative to this Gradle project.
 | `app` | `build.gradle.kts` |
 | `app/src/androidTest/java/org/bitexperiments/bci` | `ActivityTest.kt`, `NativeIntegrationTest.kt`, `StudioComposeTest.kt` |
 | `app/src/main` | `AndroidManifest.xml` |
-| `app/src/main/cpp` | `CMakeLists.txt`, `jni_bridge.cpp` |
 | `app/src/main/java/org/bitexperiments/bci` | `MainActivity.kt`, `NativeBridge.kt`, `SessionService.kt`, `StreamingSession.kt`, `StudioViewModel.kt` |
 | `app/src/main/java/org/bitexperiments/bci/data` | `AndroidPower.kt`, `AndroidStorage.kt`, `Benchmark.kt`, `Conversation.kt`, `Offline.kt`, `PackManager.kt`, `PowerMonitor.kt`, `RasterRing.kt`, `Transcript.kt`, `ValidationCorpus.kt` |
 | `app/src/main/java/org/bitexperiments/bci/ui` | `BenchmarkScreen.kt`, `ComposerPane.kt`, `DiagnosticsHUD.kt`, `FettuccineScreen.kt`, `NeuralRasterCanvas.kt`, `SettingsSheet.kt`, `StudioApp.kt`, `StudioScreen.kt`, `TranscriptPane.kt` |
