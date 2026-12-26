@@ -65,6 +65,8 @@ write_pack(root / "qwen", weights(42), "linear", data["val_index_sha256"], val_o
 PY
 ```
 
+The companion exercises Beam-3 rescoring, cache telemetry, word-boundary throttling and toggling on a single handle. Its random weights can change the released sentence. The test compares cached releases with stateless Qwen on the same pack. The default Studio golden file covers acoustic releases only.
+
 With the fixtures installed, this optional long check repeats a paced native trial through the real session owner and foreground service. Use wireless ADB, disconnect external power, and allow at least five minutes. The check requires Android's battery reading, a continuous unplugged window and a complete report. Its scratch reports are deleted after the assertions. For a retained measurement, run the benchmark from the app instead.
 
 ```sh
@@ -94,7 +96,14 @@ The fixture harness accepts synthetic model manifests only, inside the debuggabl
 
 **Studio** starts with Greedy, ConfLA-3, a fixed 0.35 gate, long pause hold and LM scoring off. Pick a trial by ID or recording date without seeing its attempted words. Use **Solo**, **+** or **Dice** to build a take. Select a block to edit or split it. Replay advances 16 recorded 20 ms bins per arrival, including the final partial packet. The raster displays only observed TX samples. Repeated pauses use recorded rest. Ending the recording leaves any draft unreleased. **+10 s rest & replay** retries with additional recorded samples when a same-day rest donor exists.
 
-Turn-end scoring uses a matching Qwen3.5-0.8B or 2B Base pack. Toggling it off releases the extra model. The transcript shows the original words alongside a revision. Live WER includes the original draft, displayed WER includes revisions and any remaining draft, and released WER counts autonomous releases only. Partner messages are excluded. A GPU context loss restores the last released turn and rebuilds decoder history from the observed prefix. Recovery checks the release text and endpoint and keeps the original revisions without re-running the LM. A second loss switches both paths to CPU.
+Turn-end scoring uses a matching Qwen3.5-0.8B or 2B Base pack. Toggling it off releases the extra model and clears both Qwen options. The transcript shows the original words alongside a revision. Live WER includes the original draft, displayed WER includes revisions and any remaining draft, and released WER counts autonomous releases only. Partner messages are excluded.
+
+When **Turn-End LM Rescore** is on, two independent options appear in **Settings & packs**. Both start off and require version 3 of the C extensions.
+
+- **Incremental Qwen Prefix Cache** reuses committed words at release. With live scoring off, the decoder warms the cache once near the end of a hold. A failed warmup leaves the regular cold scoring path available.
+- **Live Incremental Qwen (Beam-3)** lets Qwen influence the draft before release. Switching to Greedy or Beam-8 disables live scoring. The default rewrite threshold is 0.15. Higher thresholds can reduce flicker and delay corrections. **Score at word boundaries only** skips calls when just the unfinished final word changes. Diagnostics show time, cached tokens and memo reuse for the latest live call. Both scoring options share one cache when enabled together.
+
+A GPU context loss restores the last released turn and rebuilds decoder history from the observed prefix. Recovery verifies release text and endpoints and keeps the original revisions. It reruns Qwen during recovery only if live scoring participates in decoding. A second loss switches both paths to CPU.
 
 **Settings & packs** offers a fixed 0.35 wake threshold, a checkpoint-specific calibrated value when available, and a custom threshold in (0, 1]. Vulkan cooperative matrices are off by default. Enable them to request the optimized path on supporting devices. The playback deadline is 320 ms at normal speed and about 213 ms at 1.5×.
 

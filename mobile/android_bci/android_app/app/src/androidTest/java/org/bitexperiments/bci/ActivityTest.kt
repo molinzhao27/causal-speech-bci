@@ -128,12 +128,14 @@ class ActivityTest {
                 when {
                     fields.size == 1 -> addRow(arrayOf("Validation"))
                     DocumentsContract.getDocumentId(source) == "root" -> {
-                        addRow(arrayOf(null, "bad-id", "text/plain", 0))
-                        addRow(arrayOf(" ", "blank-id", "text/plain", 0))
-                        addRow(arrayOf("Spikes", "nested", Document.MIME_TYPE_DIR, null))
-                        addRow(arrayOf("corpus.json", "json", "application/json", 1024L))
+                        addRow(arrayOf<Any?>(null, "bad-id", "text/plain", 0))
+                        addRow(arrayOf<Any?>(" ", "blank-id", "text/plain", 0))
+                        addRow(arrayOf<Any?>("Spikes", "nested", Document.MIME_TYPE_DIR, null))
+                        addRow(arrayOf<Any?>("corpus.json", "json", "application/json", 1024L))
                     }
-                    else -> repeat(713) { addRow(arrayOf("trial_$it.bin", "file-$it", "application/octet-stream", 32L)) }
+                    else -> repeat(713) {
+                        addRow(arrayOf<Any?>("trial_$it.bin", "file-$it", "application/octet-stream", 32L))
+                    }
                 }
             }
         }

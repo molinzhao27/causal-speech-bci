@@ -131,6 +131,63 @@ class StudioComposeTest {
         assertTrue(vm.state.value.settings.enableCoopmat)
     }
 
+    @Test fun liveQwenControlsRequireBeam3AndTheLanguageModel() {
+        node("Settings & packs").performClick()
+        val lm = compose.onNodeWithContentDescription("Enable turn-end language model rescoring")
+        val cache = compose.onNodeWithContentDescription("Incremental Qwen Prefix Cache")
+        val live = compose.onNodeWithContentDescription("Live Incremental Qwen (Beam-3)")
+        val throttle = compose.onNodeWithContentDescription("Score at word boundaries only")
+        cache.assertDoesNotExist()
+        lm.performScrollTo().performClick()
+        idle()
+        live.performScrollTo().assertIsOff().assertIsNotEnabled()
+        cache.performScrollTo().assertIsOff().performClick()
+        idle()
+        node("Beam-3").performScrollTo().performClick()
+        idle()
+        live.performScrollTo().assertIsEnabled().performClick()
+        idle()
+        live.assertIsOn()
+        // Scroll the sheet past the horizontal row of threshold chips.
+        throttle.performScrollTo().assertIsOff()
+        node("1.5").assertIsDisplayed().performClick()
+        idle()
+        assertEquals(1.5, vm.state.value.qwen.hysteresis, 0.0)
+        throttle.performScrollTo().assertIsOff().performClick()
+        idle()
+        assertEquals(QwenSettings(incremental = true, live = true, hysteresis = 1.5, wordBoundaryOnly = true),
+            engine.liveOptions.last())
+        node("Greedy").performScrollTo().performClick()
+        idle()
+        live.performScrollTo().assertIsOff().assertIsNotEnabled()
+        throttle.assertDoesNotExist()
+        cache.assertIsOn()
+        lm.performScrollTo().performClick()
+        idle()
+        live.assertDoesNotExist()
+        cache.assertDoesNotExist()
+    }
+
+    @Test fun diagnosticsShowTheLatestLiveScoreAcrossAnUnscoredArrival() {
+        vm.changeSettings(Settings(beam = 3))
+        idle()
+        vm.setLm(true)
+        idle()
+        vm.setQwen(QwenSettings(live = true, wordBoundaryOnly = true))
+        idle()
+        engine.onStep = { i ->
+            Prediction("hello", awake = true, liveQwen = if (i == 1) QwenTelemetry(7, 1, false, true, .9) else null)
+        }
+        node("Last live Qwen").assertDoesNotExist()
+        repeat(2) {
+            node("Step 320 ms").performClick()
+            idle()
+            node("Last live Qwen").performScrollTo().assertIsDisplayed()
+            node("Cached tokens").assertExists()
+            node("Hit").assertExists()
+        }
+    }
+
     @Test fun switchDailyAdapterAndShowBothComparisons() {
         node("FETTUCCINE").performClick()
         node("Decode on Vulkan").performScrollTo().performClick()

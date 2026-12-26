@@ -32,6 +32,7 @@ data class StudioState(
     val speech: ModelPack? = null,
     val lm: ModelPack? = null,
     val lmEnabled: Boolean = false,
+    val qwen: QwenSettings = QwenSettings(),
     val settings: Settings = Settings(),
     val phase: Phase = Phase.EDITING,
     val work: Work? = null,
@@ -84,8 +85,8 @@ class StudioViewModel(
     private var pendingPower: MutableList<PowerSnapshot>? = null
     val power = readings.asStateFlow()
     val raster = RasterRing()
-    private val session = StreamingSession(engine, raster) { message ->
-        mutableState.update { it.copy(lmEnabled = false, notice = message) }
+    private val session = StreamingSession(engine, raster) { message, enabled, options ->
+        mutableState.update { it.copy(lmEnabled = enabled, qwen = options, notice = message) }
     }
     private val offline = OfflineSession(engine)
     private val stopped = AtomicBoolean(false)
@@ -153,10 +154,11 @@ class StudioViewModel(
                 if (failure !is Exception && failure !is LinkageError) throw failure
                 cleanup(::releaseIdle)
                 mutableState.update {
+                    val keepLm = it.lmEnabled && !(failure is NativeFailure && failure.code == "RESCORE")
                     it.copy(
                         phase = if (it.phase == Phase.PLAYING) Phase.PAUSED else it.phase,
                         error = failure.message ?: failure.javaClass.simpleName,
-                        lmEnabled = if (failure is NativeFailure && failure.code == "RESCORE") false else it.lmEnabled,
+                        lmEnabled = keepLm, qwen = it.qwen.compatible(it.settings.beam, keepLm),
                     )
                 }
             } finally {
@@ -261,7 +263,8 @@ class StudioViewModel(
             s.copy(library = library, blocks = listOf(Block(library.speech.first())), take = Take(),
                 speech = model, settings = if (model?.checkpoint == s.speech?.checkpoint) s.settings
                     else s.settings.copy(wakeThreshold = Settings.FIXED_GATE),
-                lmEnabled = false, lm = s.catalog.models(PackKind.QWEN).find { it.index == model?.index },
+                lmEnabled = false, qwen = QwenSettings(),
+                lm = s.catalog.models(PackKind.QWEN).find { it.index == model?.index },
                 phase = Phase.EDITING, corpus = corpus, trial = corpus?.trials?.firstOrNull(), results = emptyList())
         }
     }
@@ -297,7 +300,7 @@ class StudioViewModel(
                 s.copy(settings = if (s.speech?.checkpoint == model?.checkpoint) settings
                     else settings.copy(wakeThreshold = Settings.FIXED_GATE), speech = model, results = emptyList(),
                     lm = if (same) s.lm else s.catalog.models(PackKind.QWEN).find { it.index == model?.index },
-                    lmEnabled = same && s.lmEnabled)
+                    lmEnabled = same && s.lmEnabled, qwen = s.qwen.compatible(settings.beam, same && s.lmEnabled))
             }
         }
     }
@@ -309,12 +312,24 @@ class StudioViewModel(
                 offline.close()
                 val s = state.value
                 val lm = requireNotNull(choice) { "Select a compatible Qwen3.5 pack" }
-                session.prepare(requireNotNull(s.speech), s.settings, lm)
+                session.prepare(requireNotNull(s.speech), s.settings, lm, s.qwen)
             } else {
-                mutableState.update { it.copy(lmEnabled = false) }
+                mutableState.update { it.copy(lmEnabled = false, qwen = QwenSettings()) }
                 session.turnOff()
             }
-            mutableState.update { it.copy(lm = choice, lmEnabled = enabled && session.hasLm) }
+            mutableState.update { it.copy(lm = choice, lmEnabled = enabled && session.hasLm, qwen = session.qwen) }
+        }
+    }
+
+    fun setQwen(options: QwenSettings) {
+        val current = state.value
+        if (!current.editing || current.activeLm == null) return
+        val requested = options.compatible(current.settings.beam, true)
+        if (requested == current.qwen) return
+        submit(Work.LOAD) {
+            offline.close()
+            session.prepare(requireNotNull(current.speech), current.settings, current.activeLm, requested)
+            mutableState.update { it.copy(lmEnabled = session.hasLm, qwen = session.qwen) }
         }
     }
 
@@ -333,19 +348,22 @@ class StudioViewModel(
         var next = 0L
         while (!stopped.get()) {
             try {
-                // Restore causal state without replaying historical LM requests.
-                session.prepare(model, settings, if (needsRestore) null else state.value.activeLm)
+                // A live joint decision affects later commits and endpoints,
+                // so restore it on the replacement backend as well.
+                val current = state.value
+                val lm = current.activeLm.takeUnless { needsRestore && !current.qwen.live }
+                session.prepare(model, settings, lm, current.qwen)
                 if (fresh) {
                     session.begin(library, blocks, model)
                     fresh = false
                 } else if (needsRestore) {
                     session.restore(stopped::get)
-                    if (!stopped.get()) session.prepare(model, settings, state.value.activeLm)
+                    if (!stopped.get()) session.prepare(model, settings, state.value.activeLm, state.value.qwen)
                     needsRestore = false
                 }
                 if (stopped.get()) break
                 mutableState.update { it.copy(blocks = blocks, phase = Phase.PLAYING, work = Work.PLAY,
-                    settings = settings, take = session.take, lmEnabled = session.hasLm) }
+                    settings = settings, take = session.take, lmEnabled = session.hasLm, qwen = session.qwen) }
                 if (next == 0L) next = System.nanoTime()
                 while (!stopped.get() && !session.finished) {
                     val speed = state.value.speed
@@ -369,6 +387,7 @@ class StudioViewModel(
                 mutableState.update {
                     it.copy(work = Work.RECOVER, take = session.take, settings = settings,
                         lmEnabled = !lmFailed && it.lmEnabled,
+                        qwen = it.qwen.compatible(settings.beam, !lmFailed && it.lmEnabled),
                         notice = if (lmFailed) "Turn-end scoring failed. Replaying live words without the LM."
                         else "GPU context lost. Restoring the last release on " + settings.backend.title + ".")
                 }
@@ -418,7 +437,8 @@ class StudioViewModel(
         corpus.match(model)
         offline.close()
         session.releaseModel()
-        val handle = session.prepare(model, s.settings, if (BenchMode.LM in options.modes) s.activeLm else null)
+        val handle = session.prepare(model, s.settings, if (BenchMode.LM in options.modes) s.activeLm else null,
+            s.qwen.copy(live = false))
         require(BenchMode.LM !in options.modes || session.hasLm) { "Enable turn-end scoring before an LM benchmark" }
         samplePower(reset = true)
         val runner = BenchmarkRunner(engine, reports, scratch)

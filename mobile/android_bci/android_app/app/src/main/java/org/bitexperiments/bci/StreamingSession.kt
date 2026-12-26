@@ -12,17 +12,20 @@ data class Take(
     val timing: Timing = Timing(),
     val lastMs: Double? = null,
     val recoveries: Int = 0,
+    val lastLiveQwen: QwenTelemetry? = null,
 )
 
 internal class StreamingSession(
     private val engine: Engine,
     val raster: RasterRing,
-    private val warning: (String) -> Unit,
+    private val warning: (String, Boolean, QwenSettings) -> Unit,
 ) : Closeable {
     private var handle = 0L
     private var opened: ModelPack? = null
     private var options: Settings? = null
     private var activeLm: ModelPack? = null
+    var qwen = QwenSettings()
+        private set
     private var stream: FrameReader? = null
     private var checkpoint = Take()
     private var timings = Timings()
@@ -31,7 +34,7 @@ internal class StreamingSession(
     val hasLm get() = activeLm != null
     val finished get() = stream?.total == take.position
 
-    fun prepare(model: ModelPack, settings: Settings, lm: ModelPack?): Long {
+    fun prepare(model: ModelPack, settings: Settings, lm: ModelPack?, requested: QwenSettings = QwenSettings()): Long {
         if (opened !== model || options != settings || handle == 0L) {
             releaseModel()
             handle = engine.open(model, settings)
@@ -46,23 +49,45 @@ internal class StreamingSession(
             try {
                 engine.rescore(handle, lm)
                 activeLm = lm
+                qwen = QwenSettings()
             } catch (failure: Exception) {
                 if (failure is NativeFailure && failure.deviceLost) throw failure
                 disableLm("Turn-end scoring unavailable. " + failure.message)
             }
         }
+        if (hasLm) configureQwen(requested.compatible(settings.beam, true))
         return handle
+    }
+
+    private fun configureQwen(requested: QwenSettings) {
+        if (requested == qwen) return
+        try {
+            if (qwen.incremental != requested.incremental) {
+                engine.setIncrementalQwen(handle, requested.incremental)
+                qwen = qwen.copy(incremental = requested.incremental)
+            }
+            if (qwen.live != requested.live || (requested.live && qwen != requested)) {
+                engine.setLiveQwenRescore(handle, requested)
+            }
+            qwen = requested
+        } catch (failure: Exception) {
+            if (failure is NativeFailure && failure.deviceLost) throw failure
+            // Leave standard turn-end scoring and any previously accepted
+            // options available on older runtimes and unsupported backends.
+            warning("Qwen option unavailable. " + failure.message, hasLm, qwen)
+        }
     }
 
     private fun disableLm(message: String) {
         activeLm = null
+        qwen = QwenSettings()
         try {
             if (handle != 0L) engine.rescore(handle, null)
         } catch (failure: Exception) {
             releaseModel()
             throw failure
         } finally {
-            warning(message)
+            warning(message, false, qwen)
         }
     }
 
@@ -71,6 +96,7 @@ internal class StreamingSession(
             try {
                 engine.rescore(handle, null)
                 activeLm = null
+                qwen = QwenSettings()
             } catch (failure: Exception) {
                 releaseModel()
                 throw failure
@@ -90,7 +116,10 @@ internal class StreamingSession(
      * drain or a device loss. No callback, cue, WER, or release is replayed to UI. */
     fun restore(stopped: () -> Boolean) {
         val reader = stream ?: return
-        check(!hasLm) { "Restore requires live decoding without turn-end scoring" }
+        // Only joint live selection participates in the causal history.
+        // For ordinary turn-end scoring, retain the original release without
+        // running any historical LM requests.
+        if (!qwen.live) turnOff()
         val releases = take.transcript.messages.filter { it.endpoint != null }.associateBy { it.bin }
         val startDay = reader.blocks.first().clip.day
         engine.reset(handle, startDay)
@@ -109,9 +138,7 @@ internal class StreamingSession(
             day = if (suffix > 0) reader.day else reader.decoderDay(awake, day)
             position += reader.count
             val step = engine.step(handle, reader.samples, reader.count, day, position == reader.total, suffix)
-            if (step.rescoreError != null) {
-                warning("Turn-end scoring disabled during recovery. " + step.rescoreError)
-            }
+            handleScoringErrors(step, restoring = true)
             val expected = releases[position]
             val released = step.endpoint != null && step.text.isNotBlank()
             check(if (expected != null) {
@@ -140,10 +167,25 @@ internal class StreamingSession(
         val transcript = take.transcript.observe(result, reader.events, end)
         raster.commit(reader.count)
         timings.add(elapsed, result.gpuMs, speed)
-        take = Take(end, reader.count, day, transcript, result, timings.summary(), elapsed, take.recoveries)
+        // Throttled arrivals have no timing. Keep the latest measurement
+        // visible until the next window or turn starts.
+        val lastLive = result.liveQwen ?: take.lastLiveQwen.takeUnless {
+            result.rolled || result.refreshed || result.woke || take.result.endpoint != null
+        }
+        take = Take(end, reader.count, day, transcript, result, timings.summary(), elapsed, take.recoveries, lastLive)
         if (result.endpoint != null && result.text.isNotBlank()) checkpoint = take
-        if (result.rescoreError != null && hasLm) {
-            disableLm("Live words retained. Turn-end scoring disabled. " + result.rescoreError)
+        handleScoringErrors(result, restoring = false)
+    }
+
+    private fun handleScoringErrors(result: Prediction, restoring: Boolean) {
+        if (result.rescoreError != null && (hasLm || restoring)) {
+            val message = if (restoring) "Turn-end scoring disabled during recovery. "
+                else "Live words retained. Turn-end scoring disabled. "
+            disableLm(message + result.rescoreError)
+        } else if (result.liveQwenError != null && qwen.live) {
+            // The controller already disarmed capture and cleared its cache.
+            qwen = qwen.copy(live = false)
+            warning("Live Qwen disabled. " + result.liveQwenError, hasLm, qwen)
         }
     }
 
@@ -154,7 +196,7 @@ internal class StreamingSession(
         raster.clear()
         // Timings after recovery describe the replacement backend only.
         timings = Timings()
-        take = take.copy(timing = Timing(), lastMs = null)
+        take = take.copy(timing = Timing(), lastMs = null, lastLiveQwen = null)
     }
 
     val loaded get() = handle != 0L
@@ -163,6 +205,7 @@ internal class StreamingSession(
         val old = handle
         handle = 0L
         activeLm = null
+        qwen = QwenSettings()
         opened = null
         options = null
         if (old != 0L) engine.close(old)

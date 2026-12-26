@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.bitexperiments.bci.data.*
+import org.json.JSONObject
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.rules.TemporaryFolder
@@ -110,6 +111,194 @@ class StudioViewModelTest {
         assertEquals(WordError(1, 1), transcript.liveWer)
         assertEquals(WordError(0, 1), transcript.releasedWer)
         assertEquals(1, engine.opened.size)
+    }
+
+    private fun beam3WithLm() {
+        vm.changeSettings(Settings(beam = 3))
+        assertEquals(3, idle().settings.beam)
+        vm.setLm(true)
+        assertTrue(idle().lmEnabled)
+    }
+
+    @Test fun qwenDefaultsOffAndRequiresAnEnabledLanguageModel() {
+        val defaults = QwenSettings()
+        assertFalse(defaults.live || defaults.incremental || defaults.wordBoundaryOnly)
+        assertEquals(.60, defaults.lambda, 0.0)
+        assertEquals(.15, defaults.hysteresis, 0.0)
+        assertEquals(defaults, idle().qwen)
+        vm.setQwen(QwenSettings(incremental = true, live = true))
+        assertEquals(defaults, idle().qwen)
+        assertTrue(engine.opened.isEmpty())
+        beam3WithLm()
+        assertEquals(defaults, step().qwen)
+        assertTrue(engine.calls.none { it.startsWith("incremental-") || it.startsWith("live-") })
+    }
+
+    @Test fun qwenTuningAndIndependentTogglesReuseOneLoadedModel() {
+        beam3WithLm()
+        val prefix = QwenSettings(incremental = true)
+        vm.setQwen(prefix)
+        assertEquals(prefix, idle().qwen)
+        val live = prefix.copy(live = true)
+        vm.setQwen(live)
+        assertEquals(live, idle().qwen)
+        val quiet = live.copy(lambda = .45, hysteresis = 1.5, wordBoundaryOnly = true)
+        vm.setQwen(quiet)
+        assertEquals(quiet, idle().qwen)
+        vm.setQwen(quiet.copy(incremental = false))
+        assertTrue(idle().qwen.live)
+        assertEquals("incremental-off", engine.calls.last())
+        vm.setQwen(QwenSettings())
+        assertEquals(QwenSettings(), idle().qwen)
+        assertEquals(listOf(live, quiet, QwenSettings()), engine.liveOptions)
+        assertEquals(1, engine.opened.size)
+        assertEquals(1, engine.calls.count { it == "lm-on" })
+        assertEquals(1, engine.calls.count { it == "incremental-on" })
+        assertTrue(idle().lmEnabled)
+    }
+
+    @Test fun greedyAndBeam8DisarmLiveButKeepTheEndpointPrefixCache() {
+        beam3WithLm()
+        val both = QwenSettings(incremental = true, live = true)
+        for (width in listOf(1, 8)) {
+            vm.setQwen(both)
+            assertEquals(both, idle().qwen)
+            vm.changeSettings(Settings(beam = width))
+            assertEquals(both.copy(live = false), idle().qwen)
+            assertTrue(idle().lmEnabled)
+            vm.setQwen(both)
+            assertFalse(idle().qwen.live)
+            vm.changeSettings(Settings(beam = 3))
+            assertFalse(idle().qwen.live)
+        }
+        assertTrue(step().qwen.incremental)
+        assertEquals(2, engine.calls.count { it == "live-on" })
+    }
+
+    @Test fun switchingOffQwenClearsBothOptionsAndNoSettingChangesDuringAnOpenTake() {
+        beam3WithLm()
+        val both = QwenSettings(incremental = true, live = true, wordBoundaryOnly = true)
+        vm.setQwen(both)
+        assertEquals(both, idle().qwen)
+        step()
+        vm.setLm(false)
+        vm.setQwen(QwenSettings())
+        vm.changeSettings(Settings(beam = 1))
+        assertEquals(both, idle().qwen)
+        assertTrue(idle().lmEnabled)
+        vm.edit()
+        idle()
+        vm.setLm(false)
+        assertEquals(QwenSettings(), idle().qwen)
+        assertEquals("lm-off", engine.calls.last())
+        vm.setLm(true)
+        assertEquals(QwenSettings(), idle().qwen)
+        assertEquals(1, engine.liveOptions.size)
+    }
+
+    @Test fun unavailableOptionsKeepTheAcceptedConfigurationAndTurnEndModel() {
+        beam3WithLm()
+        engine.onIncrementalQwen = { throw NativeFailure("studioSetIncrementalQwen: unavailable") }
+        vm.setQwen(QwenSettings(incremental = true))
+        assertEquals(QwenSettings(), idle().qwen)
+        assertTrue(idle().notice.orEmpty().contains("unavailable"))
+        engine.onIncrementalQwen = {}
+        engine.onLiveQwen = { throw NativeFailure("studioSetLiveQwenRescore: unsupported") }
+        vm.setQwen(QwenSettings(incremental = true, live = true))
+        assertEquals(QwenSettings(incremental = true), idle().qwen)
+        assertTrue(idle().notice.orEmpty().contains("unsupported"))
+        assertTrue(step().lmEnabled)
+        assertFalse("lm-off" in engine.calls)
+        assertEquals(1, engine.calls.count { it == "live-on" })
+    }
+
+    @Test fun liveErrorFallsBackOnceAndKeepsEndpointScoring() {
+        beam3WithLm()
+        vm.setQwen(QwenSettings(incremental = true, live = true))
+        idle()
+        engine.onStep = { n ->
+            if (n == 1) Prediction("hallo", awake = true, liveQwenError = "cache failed")
+            else Prediction("hallo", endpoint = "quiet", revision = Revision("hello", 5.0))
+        }
+        val fault = step()
+        assertTrue(fault.lmEnabled)
+        assertEquals(QwenSettings(incremental = true), fault.qwen)
+        assertTrue(fault.notice.orEmpty().contains("cache failed"))
+        val result = step()
+        assertEquals("hello", result.take.transcript.messages.single().text)
+        assertEquals(1, engine.calls.count { it == "live-on" })
+        assertFalse("lm-off" in engine.calls)
+    }
+
+    @Test fun liveConfigurationIsRestoredBeforeReplayingOriginalDecisionsAfterDeviceLoss() {
+        beam3WithLm()
+        val both = QwenSettings(incremental = true, live = true, wordBoundaryOnly = true)
+        vm.setQwen(both)
+        idle()
+        engine.onStep = { n ->
+            when (n) {
+                1 -> Prediction("hallo", endpoint = "eos", revision = Revision("hello", 2.0))
+                2 -> throw NativeFailure("studioStepJson: [BCI_ERROR_DEVICE_LOST] lost")
+                3 -> {
+                    check(engine.liveOptions == listOf(both, both))
+                    Prediction("hallo", endpoint = "eos", revision = Revision("ignored", 4.0))
+                }
+                else -> Prediction("next")
+            }
+        }
+        step()
+        val result = step()
+        assertEquals(1, result.take.recoveries)
+        assertEquals("hello", result.take.transcript.messages.single().text)
+        assertEquals(both, result.qwen)
+        assertEquals(2, engine.calls.count { it == "incremental-on" })
+    }
+
+    @Test fun deviceLossWhileEnablingLiveIsNotTreatedAsAnUnsupportedOption() {
+        beam3WithLm()
+        engine.onLiveQwen = { throw NativeFailure("studioSetLiveQwenRescore: [BCI_ERROR_DEVICE_LOST] lost") }
+        vm.setQwen(QwenSettings(live = true))
+        val failed = idle()
+        assertTrue(failed.error.orEmpty().contains("DEVICE_LOST"))
+        assertFalse(failed.qwen.live)
+        assertEquals("close", engine.calls.last())
+        assertTrue(step().lmEnabled)
+    }
+
+    @Test fun lastLiveMeasurementSurvivesSkippedPacketsAndClearsAtNextTurn() {
+        beam3WithLm()
+        vm.setQwen(QwenSettings(live = true, wordBoundaryOnly = true))
+        idle()
+        val metric = QwenTelemetry(8, 3, false, true, 1.25)
+        engine.onStep = { n ->
+            when (n) {
+                1 -> Prediction("hello", awake = true, liveQwen = metric)
+                3 -> Prediction("hello", endpoint = "quiet")
+                else -> Prediction("hello", awake = true)
+            }
+        }
+        repeat(3) { assertEquals(metric, step().take.lastLiveQwen) }
+        assertNull(step().take.lastLiveQwen)
+    }
+
+    @Test fun telemetryIsOptionalAndKeepsLiveAndTurnEndScoresSeparate() {
+        assertNull(Prediction.parse(JSONObject()).liveQwen)
+        val json = JSONObject("""{
+            "cache_hit_tokens": 14, "advanced_tokens": 2, "rolled_back": true,
+            "memo_hit": false, "live_qwen_ms": 8.75, "endpoint": "eos",
+            "rescore": {"live_text":"hi", "winning_text":"hello", "cache_hit_tokens": 6,
+                "advanced_tokens": 0, "memo_hit": true, "total_ms": 20}
+        }""")
+        val prediction = Prediction.parse(json)
+        assertEquals(QwenTelemetry(14, 2, true, false, 8.75), prediction.liveQwen)
+        assertEquals(QwenTelemetry(6, 0, false, true, null), prediction.revision?.qwen)
+        val failed = Prediction.parse(JSONObject().put("live_qwen_error", "out of memory"))
+        assertEquals("out of memory", failed.liveQwenError)
+        assertNull(failed.rescoreError)
+        for (bad in listOf(-.1, Double.NaN, Double.POSITIVE_INFINITY)) {
+            assertThrows(IllegalArgumentException::class.java) { QwenSettings(lambda = bad) }
+            assertThrows(IllegalArgumentException::class.java) { QwenSettings(hysteresis = bad) }
+        }
     }
 
     @Test fun lmEnableErrorFreesBuffersAndAllowsLiveReplay() {

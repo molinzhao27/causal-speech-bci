@@ -109,6 +109,53 @@ class NativeIntegrationTest {
         }
     }
 
+    @Test fun beam3IncrementalAndThrottledQwenUseOneHandleAcrossResets() {
+        val dir = root.member("studio")
+        val qwen = dir.member("qwen")
+        assumeTrue("Generate the optional Studio Qwen fixture first", qwen.isDirectory)
+        val model = synthetic(dir.member("pack"), PackKind.SIRLOIN, true)
+        val lm = synthetic(qwen, PackKind.QWEN, true)
+        val library = ConversationLibrary.load(dir)
+        val settings = if (checkVulkan) Settings(beam = 3) else cpu.copy(beam = 3)
+        val handle = engine.open(model, settings, lm)
+        try {
+            fun replay(options: QwenSettings): List<Prediction> {
+                engine.setIncrementalQwen(handle, options.incremental)
+                engine.setLiveQwenRescore(handle, options)
+                val rows = mutableListOf<Prediction>()
+                for (clip in library.speech) {
+                    engine.reset(handle, clip.day)
+                    FrameReader(library, listOf(Block(clip))).use { reader ->
+                        var pos = 0
+                        while (pos < reader.total) {
+                            reader.read(pos)
+                            pos += reader.count
+                            val row = engine.step(handle, reader.samples, reader.count, clip.day, pos == reader.total)
+                            assertNull(row.liveQwenError)
+                            assertNull(row.rescoreError)
+                            if (row.endpoint != null)
+                                assertEquals(options.incremental, requireNotNull(row.revision).qwen != null)
+                            rows += row
+                        }
+                    }
+                }
+                return rows
+            }
+            fun decisions(rows: List<Prediction>) = rows.map {
+                it.copy(gpuMs = null, revision = it.revision?.copy(totalMs = null, qwen = null))
+            }
+            val baseline = replay(QwenSettings())
+            assertTrue(baseline.any { it.revision != null })
+            val cached = QwenSettings(incremental = true)
+            assertEquals(decisions(baseline), decisions(replay(cached)))
+            val live = cached.copy(live = true)
+            val calls = replay(live).count { it.liveQwen != null }
+            val throttled = replay(live.copy(wordBoundaryOnly = true)).count { it.liveQwen != null }
+            assertTrue(throttled in 1 until calls)
+            assertEquals(decisions(baseline), decisions(replay(QwenSettings())))
+        } finally { engine.close(handle) }
+    }
+
     @Test fun offlineFittedAndLatentAdaptersMatchExportedTrials() {
         val folder = root.member("fettuccine/tiny-t15-zero_shot")
         val base = synthetic(folder.member("pack"), PackKind.FETTUCCINE, true)

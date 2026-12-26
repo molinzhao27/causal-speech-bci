@@ -124,7 +124,8 @@ internal fun SettingsSheet(
             } else Picker("Language model", s.lmPacks, s.lm,
                 { it.title + " · " + it.sizeLabel + if (it.model.contains("0.8B")) " · Beam-8" else " · Beam-16" },
                 enabled) { vm.setLm(s.lmEnabled, it) }
-            Caption("Only an autonomous release can revise live words. A revision can introduce errors. Turning this off frees the extra buffers.")
+            Caption("Qwen can revise a released turn. Revisions can introduce errors. Turning this off frees the extra buffers.")
+            if (s.lmEnabled) QwenControls(s.qwen, options.beam, enabled, vm::setQwen)
             if (s.catalog.linkedFolders.isNotEmpty()) {
                 SectionTitle("Linked folders")
                 s.catalog.linkedFolders.forEach { (id, label) ->
@@ -142,5 +143,41 @@ internal fun SettingsSheet(
             if (details) Text(s.capabilities.ifBlank { "Unavailable" }, fontFamily = Mono,
                 style = MaterialTheme.typography.bodySmall)
         }
+    }
+}
+
+@Composable
+private fun QwenControls(qwen: QwenSettings, beam: Int, enabled: Boolean, change: (QwenSettings) -> Unit) {
+    QwenSwitch("Incremental Qwen Prefix Cache", qwen.incremental, enabled) {
+        change(qwen.copy(incremental = it))
+    }
+    Caption("Reuse committed words for turn-end scoring. With live scoring off, the cache warms just before release.")
+    QwenSwitch("Live Incremental Qwen (Beam-3)", qwen.live, enabled && beam == 3) {
+        change(qwen.copy(live = it))
+    }
+    if (beam != 3) {
+        Caption("Select Beam-3 to enable live rescoring.")
+    } else {
+        Caption("Qwen can revise the draft during replay. Live and turn-end scoring can share the same cache.")
+    }
+    if (qwen.live) {
+        Caption("Rewrite threshold · Higher values reduce flicker but may delay corrections.")
+        Choices(listOf(.15, .5, 1.0, 1.5), qwen.hysteresis, enabled,
+            { if (it == .15) "0.15 · Default" else it.toString() }) {
+            change(qwen.copy(hysteresis = it))
+        }
+        QwenSwitch("Score at word boundaries only", qwen.wordBoundaryOnly, enabled) {
+            change(qwen.copy(wordBoundaryOnly = it))
+        }
+        Caption("Skip repeated Qwen calls while the last word is still forming.")
+    }
+}
+
+@Composable
+private fun QwenSwitch(title: String, checked: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = change, enabled = enabled,
+            modifier = Modifier.semantics { contentDescription = title })
     }
 }

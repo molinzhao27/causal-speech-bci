@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.bitexperiments.bci.data.PowerMonitor
 import org.bitexperiments.bci.data.PowerSnapshot
+import org.bitexperiments.bci.data.QwenTelemetry
 import org.bitexperiments.bci.data.Timing
 
 internal fun Double?.ms() = this?.let { "%.1f ms".format(it) } ?: "—"
@@ -28,7 +29,9 @@ internal fun Metric(label: String, value: String, color: Color = Primary) {
 }
 
 @Composable
-internal fun DiagnosticsHUD(timing: Timing, power: PowerSnapshot?, compact: Boolean = false) {
+internal fun DiagnosticsHUD(
+    timing: Timing, power: PowerSnapshot?, compact: Boolean = false, liveQwen: QwenTelemetry? = null,
+) {
     val reading = power?.reading
     val hwm = reading?.vmHwmKiB?.let { "%.0f MiB".format(it / 1024.0) } ?: "—"
     val watts = reading?.milliwatts?.let { "%.0f mW".format(it) } ?: "—"
@@ -40,6 +43,11 @@ internal fun DiagnosticsHUD(timing: Timing, power: PowerSnapshot?, compact: Bool
         Metric("p99", timing.p99.ms())
         Metric("Missed deadlines", timing.deadlineMisses.toString(), if (timing.deadlineMisses > 0) Amber else Primary)
         Metric("GPU active", timing.gpuMs.ms())
+        if (liveQwen != null) {
+            Metric("Last live Qwen", liveQwen.liveQwenMs.ms())
+            Metric("Cached tokens", liveQwen.cacheHitTokens.toString())
+            Metric("Memo", if (liveQwen.memoHit) "Hit" else "Miss", if (liveQwen.memoHit) Mint else Primary)
+        }
         if (compact) {
             Metric("VmHWM", hwm)
             Metric("Thermal", reading?.thermalLabel ?: "—", color)

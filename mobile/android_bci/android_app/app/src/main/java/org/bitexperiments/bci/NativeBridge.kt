@@ -9,6 +9,27 @@ enum class Backend(val title: String, val code: Int) { VULKAN("Vulkan", 1), CPU(
 enum class Policy(val title: String, val code: Int) {
     CONF_LA3("ConfLA-3", 2), LA3("LA-3", 1), FREE("Unconstrained", 0)
 }
+// These settings can change on an open model between takes. They never
+// require reopening the speech pack or loading a second copy of Qwen.
+data class QwenSettings(
+    val incremental: Boolean = false,
+    val live: Boolean = false,
+    val lambda: Double = .60,
+    val hysteresis: Double = .15,
+    val wordBoundaryOnly: Boolean = false,
+) {
+    init {
+        require(lambda.isFinite() && lambda >= 0)
+        require(hysteresis.isFinite() && hysteresis >= 0)
+    }
+
+    fun compatible(beam: Int, lmEnabled: Boolean) = when {
+        !lmEnabled -> QwenSettings()
+        beam != 3 && live -> copy(live = false)
+        else -> this
+    }
+}
+
 data class Settings(
     val backend: Backend = Backend.VULKAN,
     val closedGate: Backend = Backend.VULKAN,
@@ -48,6 +69,8 @@ interface Engine {
     fun open(pack: ModelPack, options: Settings, lm: ModelPack? = null): Long
     fun close(handle: Long)
     fun rescore(handle: Long, lm: ModelPack?)
+    fun setIncrementalQwen(handle: Long, enabled: Boolean)
+    fun setLiveQwenRescore(handle: Long, options: QwenSettings)
     fun reset(handle: Long, day: Int)
     val mixedDays: Boolean get() = false
     fun step(handle: Long, spikes: ByteBuffer, bins: Int, day: Int, eof: Boolean, dayStart: Int = 0): Prediction
@@ -71,6 +94,10 @@ internal object NativeBridge {
     ): Long
     external fun studioClose(handle: Long)
     external fun studioSetTurnRescore(handle: Long, path: String?, fds: IntArray?, names: Array<String>?, enabled: Boolean)
+    external fun studioSetIncrementalQwen(handle: Long, enabled: Boolean)
+    external fun studioSetLiveQwenRescore(
+        handle: Long, enabled: Boolean, lambda: Double, hysteresis: Double, wordBoundaryOnly: Boolean,
+    )
     external fun studioReset(handle: Long, day: Int)
     external fun studioMixedDaySupported(): Boolean
     external fun studioStepJson(
@@ -128,6 +155,14 @@ class JniEngine(codeCacheDir: File, appVersion: String, deviceModel: String) : E
             bridge.studioSetTurnRescore(handle, it?.path, it?.transfer(), it?.names, lm != null)
         }
     }
+
+    override fun setIncrementalQwen(handle: Long, enabled: Boolean) =
+        NativeBridge.studioSetIncrementalQwen(handle, enabled)
+
+    override fun setLiveQwenRescore(handle: Long, options: QwenSettings) =
+        NativeBridge.studioSetLiveQwenRescore(
+            handle, options.live, options.lambda, options.hysteresis, options.wordBoundaryOnly,
+        )
 
     override val mixedDays by lazy { NativeBridge.studioMixedDaySupported() }
 

@@ -38,6 +38,9 @@ internal class FakeEngine : Engine {
     var allowGpu = true
     var onStep: (Int) -> Prediction = { Prediction() }
     var onRescore: (Boolean) -> Unit = {}
+    var onIncrementalQwen: (Boolean) -> Unit = {}
+    var onLiveQwen: (QwenSettings) -> Unit = {}
+    val liveOptions = mutableListOf<QwenSettings>()
     var onClose: () -> Unit = {}
     var onOpen: (Settings) -> Unit = {}
     var onDecode: () -> Unit = {}
@@ -69,6 +72,15 @@ internal class FakeEngine : Engine {
     override fun rescore(handle: Long, lm: ModelPack?) {
         called(if (lm != null) "lm-on" else "lm-off")
         onRescore(lm != null)
+    }
+    override fun setIncrementalQwen(handle: Long, enabled: Boolean) {
+        called(if (enabled) "incremental-on" else "incremental-off")
+        onIncrementalQwen(enabled)
+    }
+    override fun setLiveQwenRescore(handle: Long, options: QwenSettings) {
+        called(if (options.live) "live-on" else "live-off")
+        onLiveQwen(options)
+        liveOptions += options
     }
     override fun reset(handle: Long, day: Int) { called("reset") }
     override var mixedDays = false

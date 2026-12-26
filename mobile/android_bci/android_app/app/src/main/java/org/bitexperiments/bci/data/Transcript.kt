@@ -66,7 +66,26 @@ class TranscriptDistance private constructor(
 
 fun JSONObject.finite(key: String) = optDouble(key, Double.NaN).takeIf { it.isFinite() && it >= 0 }
 
-data class Revision(val winner: String, val totalMs: Double?)
+data class QwenTelemetry(
+    val cacheHitTokens: Int,
+    val advancedTokens: Int,
+    val rolledBack: Boolean,
+    val memoHit: Boolean,
+    val liveQwenMs: Double?,
+) {
+    companion object {
+        fun parse(json: JSONObject): QwenTelemetry? {
+            if (json.isNull("cache_hit_tokens")) return null
+            return QwenTelemetry(
+                json.optInt("cache_hit_tokens").coerceAtLeast(0),
+                json.optInt("advanced_tokens").coerceAtLeast(0),
+                json.optBoolean("rolled_back"), json.optBoolean("memo_hit"), json.finite("live_qwen_ms"),
+            )
+        }
+    }
+}
+
+data class Revision(val winner: String, val totalMs: Double?, val qwen: QwenTelemetry? = null)
 data class Prediction(
     val text: String = "",
     val stable: Int = 0,
@@ -81,6 +100,8 @@ data class Prediction(
     val woke: Boolean = false,
     val rolled: Boolean = false,
     val refreshed: Boolean = false,
+    val liveQwen: QwenTelemetry? = null,
+    val liveQwenError: String? = null,
 ) {
     companion object {
         fun parse(json: JSONObject): Prediction {
@@ -99,11 +120,13 @@ data class Prediction(
             return Prediction(
                 text = live, stable = json.optInt("stable"), awake = json.optBoolean("awake"),
                 score = json.finite("score") ?: 0.0, endpoint = reason,
-                revision = if (winner != null && error == null) Revision(winner, lm.finite("total_ms")) else null,
+                revision = if (winner != null && error == null)
+                    Revision(winner, lm.finite("total_ms"), QwenTelemetry.parse(lm)) else null,
                 rescoreError = error, gpuMs = json.finite("gpu_ms") ?: json.optJSONObject("timing")?.finite("gpu_ms"),
                 hold = json.optInt("hold"), holdGoal = json.optInt("hold_goal"),
                 woke = json.optBoolean("woke"), rolled = json.optBoolean("rolled"),
                 refreshed = json.optBoolean("refreshed"),
+                liveQwen = QwenTelemetry.parse(json), liveQwenError = json.optionalText("live_qwen_error"),
             )
         }
     }
