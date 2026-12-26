@@ -96,7 +96,8 @@ kernel void q35Norm(device float4 *x [[buffer(0)]], device const float4 *w [[buf
     float sum = 0;
     for (uint j = tid; j < size; j += 128) {
         float4 a = x[r * size + j];
-        if (args.z) {
+        // The extra boundary row holds a previously folded prefix residual.
+        if (args.z && r < args.w) {
             for (uint z = 0; z < args.z; ++z) a += partial[(z * args.w + r) * size + j];
             x[r * size + j] = a;
         }
@@ -108,6 +109,30 @@ kernel void q35Norm(device float4 *x [[buffer(0)]], device const float4 *w [[buf
     float inv = rsqrt((sums[0] + sums[1] + sums[2] + sums[3]) / args.x + 1e-6f);
     for (uint j = tid; j < size; j += 128)
         qstore(y, t, j * 4, args.x, half4(x[r * size + j] * inv * w[j]));
+}
+
+// args = (hidden, destination row, 0, 0).
+kernel void q35CopyResidual(device const float4 *src [[buffer(0)]],
+                            device float4 *dst [[buffer(1)]],
+                            constant uint4 &args [[buffer(2)]],
+                            uint tid [[thread_index_in_threadgroup]]) {
+    uint size = args.x / 4;
+    for (uint j = tid; j < size; j += 128) dst[args.y * size + j] = src[j];
+}
+
+// args = (hidden, source row, pending partials, projected row count).
+// Leave the projected row untouched for a subsequent q35Norm gather.
+kernel void q35FoldResidual(device const float4 *residual [[buffer(0)]],
+                            device const float4 *partial [[buffer(1)]],
+                            device float4 *dst [[buffer(2)]],
+                            constant uint4 &args [[buffer(3)]],
+                            uint tid [[thread_index_in_threadgroup]]) {
+    uint size = args.x / 4;
+    for (uint j = tid; j < size; j += 128) {
+        float4 a = residual[args.y * size + j];
+        for (uint z = 0; z < args.z; ++z) a += partial[(z * args.w + args.y) * size + j];
+        dst[j] = a;
+    }
 }
 
 // 0: QKV (and Z or gate), 1: partial residual, 2: fused adjacent gate/up,
@@ -217,23 +242,32 @@ kernel void q35Finish(device const float2 *partial [[buffer(0)]], device const u
 
 // Each parent's projected QKV remains addressable for its children. A
 // four-element convolution window therefore needs no per-branch state copy.
-kernel void q35DeltaPrep(device const float4 *mixed [[buffer(0)]],
-                         device const QNode *nodes [[buffer(1)]],
-                         device const float4 *conv [[buffer(2)]],
-                         device const half4 *x [[buffer(3)]],
-                         device const float4 *ab [[buffer(4)]],
-                         device const float *gate [[buffer(5)]],
-                         device float4 *qkv [[buffer(6)]],
-                         device float2 *params [[buffer(7)]], constant uint &dim [[buffer(8)]],
-                         uint2 pos [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]]) {
+inline void qdeltaPrep(device const float4 *mixed, device const QNode *nodes,
+                       device const float4 *conv, device const half4 *x,
+                       device const float4 *ab, device const float *gate,
+                       device float4 *qkv, device float2 *params, uint dim,
+                       device const float4 *deltaConv, uint layer, uint prefixLen,
+                       uint2 pos, uint lane) {
     uint h = pos.x, t = pos.y, j = h * 32 + lane, row = t;
     float4 q = 0, k = 0, v = 0;
-    for (uint tap = 0; tap < 4 && row != ROOT; ++tap) {
+    uint tailSteps = 0;
+    for (; tailSteps < 4 && row != ROOT; ++tailSteps) {
+        uint tap = tailSteps;
         uint src = row * 2048 + j, w = (3 - tap) * 1536 + j;
         q = fma(mixed[src], conv[w], q);
         k = fma(mixed[src + 512], conv[w + 512], k);
         v = fma(mixed[src + 1024], conv[w + 1024], v);
         row = nodes[row].parent;
+    }
+    // Cache slots are oldest first. Skip absent taps, including at a cold start.
+    for (uint tap = tailSteps; tap < 4; ++tap) {
+        uint back = tap - tailSteps;
+        if (back < min(prefixLen, 3u)) {
+            uint src = (layer * 3u + 2u - back) * 1536u + j, w = (3u - tap) * 1536u + j;
+            q = fma(deltaConv[src], conv[w], q);
+            k = fma(deltaConv[src + 512], conv[w + 512], k);
+            v = fma(deltaConv[src + 1024], conv[w + 1024], v);
+        }
     }
     q = qsilu(q);
     k = qsilu(k);
@@ -258,17 +292,46 @@ kernel void q35DeltaPrep(device const float4 *mixed [[buffer(0)]],
     }
 }
 
+kernel void q35DeltaPrep(device const float4 *mixed [[buffer(0)]],
+                         device const QNode *nodes [[buffer(1)]],
+                         device const float4 *conv [[buffer(2)]],
+                         device const half4 *x [[buffer(3)]],
+                         device const float4 *ab [[buffer(4)]],
+                         device const float *gate [[buffer(5)]],
+                         device float4 *qkv [[buffer(6)]],
+                         device float2 *params [[buffer(7)]], constant uint &dim [[buffer(8)]],
+                         uint2 pos [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]]) {
+    qdeltaPrep(mixed, nodes, conv, x, ab, gate, qkv, params, dim, nullptr, 0, 0, pos, lane);
+}
+
+// args = (hidden, delta layer, prefix length, 0).
+kernel void q35DeltaPrepCached(device const float4 *mixed [[buffer(0)]],
+                               device const QNode *nodes [[buffer(1)]],
+                               device const float4 *conv [[buffer(2)]],
+                               device const half4 *x [[buffer(3)]],
+                               device const float4 *ab [[buffer(4)]],
+                               device const float *gate [[buffer(5)]],
+                               device float4 *qkv [[buffer(6)]],
+                               device float2 *params [[buffer(7)]],
+                               device const float4 *deltaConv [[buffer(8)]],
+                               constant uint4 &args [[buffer(9)]],
+                               uint2 pos [[threadgroup_position_in_grid]],
+                               uint lane [[thread_index_in_simdgroup]]) {
+    qdeltaPrep(mixed, nodes, conv, x, ab, gate, qkv, params, args.x, deltaConv, args.y, args.z, pos, lane);
+}
+
 // Exact factored recurrent checkpoint for a short branching prefill.
 // S_i = decay_i (I - beta_i k_i k_i^T) S_parent + beta_i k_i v_i^T.
 // To read q^T S_i, accumulate c v_i with c = beta_i q^T k_i, then
 // replace q by decay_i (q - c k_i) and follow the parent. This keeps the
 // live state in two float4 registers per lane, shares each ancestor's
-// factors across branches and starts from S_root = 0. No triangular solve
-// or copies of the 128x128 matrix are necessary.
-kernel void q35Delta(device const float4 *qkv [[buffer(0)]], device const float2 *params [[buffer(1)]],
-                     device const QNode *nodes [[buffer(2)]], device const float4 *mixed [[buffer(3)]],
-                     device const float4 *gate [[buffer(4)]], device half4 *result [[buffer(5)]],
-                     uint2 pos [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]]) {
+// factors across branches and starts from a zero or cached root state.
+// No triangular solve or copies of the 128x128 matrix are necessary.
+inline void qdelta(device const float4 *qkv, device const float2 *params,
+                   device const QNode *nodes, device const float4 *mixed,
+                   device const float4 *gate, device half4 *result,
+                   device const float4 *deltaState, uint layer, uint prefixLen,
+                   uint2 pos, uint lane) {
     uint h = pos.x, t = pos.y;
     float4 q = qkv[(t * 16 + h) * 96 + lane], y = 0;
     for (uint row = t; row != ROOT; row = nodes[row].parent) {
@@ -279,9 +342,119 @@ kernel void q35Delta(device const float4 *qkv [[buffer(0)]], device const float2
         y = fma(c, v, y);
         q = p.x * fma(-c, k, q);
     }
+    // The remaining query reads the shared prefix state once, after all tail factors.
+    if (prefixLen > 0) {
+        device const float4 *S = deltaState + (layer * 16u + h) * 128u * 32u;
+        for (uint s = 0; s < 32; ++s) {
+            float4 q4 = simd_shuffle(q, s);
+            uint base = s * 4u * 32u + lane;
+            y = fma(q4.x, S[base], y);
+            y = fma(q4.y, S[base + 32u], y);
+            y = fma(q4.z, S[base + 64u], y);
+            y = fma(q4.w, S[base + 96u], y);
+        }
+    }
     float inv = rsqrt(simd_sum(dot(y, y)) / 128.f + 1e-6f);
     float4 z = mixed[t * 2048 + 1536 + h * 32 + lane];
     qstore(result, t, h * 128 + lane * 4, 2048, half4(y * inv * gate[8 + lane] * qsilu(z)));
+}
+
+kernel void q35Delta(device const float4 *qkv [[buffer(0)]], device const float2 *params [[buffer(1)]],
+                     device const QNode *nodes [[buffer(2)]], device const float4 *mixed [[buffer(3)]],
+                     device const float4 *gate [[buffer(4)]], device half4 *result [[buffer(5)]],
+                     uint2 pos [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]]) {
+    qdelta(qkv, params, nodes, mixed, gate, result, nullptr, 0, 0, pos, lane);
+}
+
+// args = (delta layer, prefix length, 0, 0).
+kernel void q35DeltaCached(device const float4 *qkv [[buffer(0)]],
+                           device const float2 *params [[buffer(1)]],
+                           device const QNode *nodes [[buffer(2)]],
+                           device const float4 *mixed [[buffer(3)]],
+                           device const float4 *gate [[buffer(4)]],
+                           device half4 *result [[buffer(5)]],
+                           device const float4 *deltaState [[buffer(6)]],
+                           constant uint4 &args [[buffer(7)]],
+                           uint2 pos [[threadgroup_position_in_grid]],
+                           uint lane [[thread_index_in_simdgroup]]) {
+    qdelta(qkv, params, nodes, mixed, gate, result, deltaState, args.x, args.y, pos, lane);
+}
+
+// Advance only the linear chain of committed tokens at the start of the trie.
+// args = (delta layer, prefix length, committed token count, 0).
+kernel void q35DeltaCacheUpdate(device const float4 *qkv [[buffer(0)]],
+                                device const float2 *params [[buffer(1)]],
+                                device const float4 *mixed [[buffer(2)]],
+                                device float4 *deltaState [[buffer(3)]],
+                                device float4 *deltaConv [[buffer(4)]],
+                                constant uint4 &args [[buffer(5)]],
+                                uint h [[threadgroup_position_in_grid]],
+                                uint lane [[thread_index_in_simdgroup]],
+                                uint sg [[simdgroup_index_in_threadgroup]]) {
+    threadgroup float4 partial_ks[8][32];
+    device float4 *S = deltaState + (args.x * 16u + h) * 128u * 32u;
+    uint row0 = sg * 16u, prefixLen = args.y, deltaL = args.z;
+    float4 regS[16];
+    #pragma clang loop unroll(full)
+    for (uint r = 0; r < 16; ++r)
+        regS[r] = prefixLen ? S[(row0 + r) * 32u + lane] : float4(0);
+
+    for (uint u = 0; u < deltaL; ++u) {
+        uint at = (u * 16u + h) * 96u + lane;
+        float4 k = qkv[at + 32u], v = qkv[at + 64u];
+        float2 p = params[u * 16u + h];
+        #pragma clang loop unroll(full)
+        for (uint r = 0; r < 16; ++r) regS[r] *= p.x;
+
+        // Each group owns 16 key rows. Reduce k^T (decay * S) by value column.
+        float4 localKS = 0;
+        #pragma clang loop unroll(full)
+        for (uint g = 0; g < 4; ++g) {
+            float4 k4 = simd_shuffle(k, sg * 4u + g);
+            localKS = fma(k4.x, regS[g * 4], localKS);
+            localKS = fma(k4.y, regS[g * 4 + 1], localKS);
+            localKS = fma(k4.z, regS[g * 4 + 2], localKS);
+            localKS = fma(k4.w, regS[g * 4 + 3], localKS);
+        }
+        partial_ks[sg][lane] = localKS;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        float4 ks = partial_ks[0][lane];
+        #pragma clang loop unroll(full)
+        for (uint i = 1; i < 8; ++i) ks += partial_ks[i][lane];
+        float4 dv = p.y * (v - ks);
+        #pragma clang loop unroll(full)
+        for (uint g = 0; g < 4; ++g) {
+            float4 k4 = simd_shuffle(k, sg * 4u + g);
+            regS[g * 4] = fma(k4.x, dv, regS[g * 4]);
+            regS[g * 4 + 1] = fma(k4.y, dv, regS[g * 4 + 1]);
+            regS[g * 4 + 2] = fma(k4.z, dv, regS[g * 4 + 2]);
+            regS[g * 4 + 3] = fma(k4.w, dv, regS[g * 4 + 3]);
+        }
+        // All groups must finish reading partial_ks before the next token.
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    #pragma clang loop unroll(full)
+    for (uint r = 0; r < 16; ++r) S[(row0 + r) * 32u + lane] = regS[r];
+
+    if (sg == 0) {
+        uint j = h * 32u + lane;
+        for (uint c = 0; c < 1536; c += 512) {
+            device float4 *history = deltaConv + args.x * 3u * 1536u + j + c;
+            float4 o0 = prefixLen ? history[0] : float4(0);
+            float4 o1 = prefixLen ? history[1536] : float4(0);
+            float4 o2 = prefixLen ? history[3072] : float4(0);
+            #pragma clang loop unroll(full)
+            for (uint slot = 0; slot < 3; ++slot) {
+                uint back = 2u - slot;
+                if (back < deltaL) {
+                    history[slot * 1536u] = mixed[(deltaL - 1u - back) * 2048u + j + c];
+                } else {
+                    uint oldSlot = 2u - (back - deltaL);
+                    history[slot * 1536u] = oldSlot == 0 ? o0 : oldSlot == 1 ? o1 : o2;
+                }
+            }
+        }
+    }
 }
 
 // Qwen interleaves each Q head with a 256-dimensional sigmoid gate.
@@ -307,9 +480,19 @@ kernel void q35Rotary(device float4 *mixed [[buffer(0)]], device const QNode *no
     mixed[j + 32] = b;
 }
 
-kernel void q35GQA(device const float4 *mixed [[buffer(0)]], device const QNode *nodes [[buffer(1)]],
-                   device half4 *result [[buffer(2)]], uint2 pos [[threadgroup_position_in_grid]],
-                   uint lane [[thread_index_in_simdgroup]]) {
+inline void qattend(device const float4 *kv, float4 q0, float4 q1,
+                    thread float4 &y0, thread float4 &y1, thread float &total, thread float &peak) {
+    float score = simd_sum(dot(q0, kv[0]) + dot(q1, kv[32])) * 0.0625f;
+    float mx = max(peak, score);
+    float a = fast::exp(peak - mx), b = fast::exp(score - mx);
+    y0 = y0 * a + kv[128] * b;
+    y1 = y1 * a + kv[160] * b;
+    total = total * a + b;
+    peak = mx;
+}
+
+inline void qgqa(device const float4 *mixed, device const QNode *nodes, device half4 *result,
+                 device const float4 *gqaKV, uint4 args, uint2 pos, uint lane) {
     uint h = pos.x, t = pos.y;
     uint at = t * 1280 + h * 128 + lane;
     float4 q0 = mixed[at], q1 = mixed[at + 32];
@@ -317,17 +500,43 @@ kernel void q35GQA(device const float4 *mixed [[buffer(0)]], device const QNode 
     float total = 0, peak = -INFINITY;
     for (uint row = t; row != ROOT; row = nodes[row].parent) {
         uint k = row * 1280 + 1024 + h / 4 * 64 + lane;
-        float score = simd_sum(dot(q0, mixed[k]) + dot(q1, mixed[k + 32])) * 0.0625f;
-        float mx = max(peak, score);
-        float a = fast::exp(peak - mx), b = fast::exp(score - mx);
-        y0 = y0 * a + mixed[k + 128] * b;
-        y1 = y1 * a + mixed[k + 160] * b;
-        total = total * a + b;
-        peak = mx;
+        qattend(mixed + k, q0, q1, y0, y1, total, peak);
+    }
+    // Continue the same reverse-order online softmax across the prefix boundary.
+    for (uint p = args.y; p > 0u; ) {
+        --p;
+        uint k = (p * args.z + args.x) * 256u + (h / 4u) * 64u + lane;
+        qattend(gqaKV + k, q0, q1, y0, y1, total, peak);
     }
     uint out = h * 256 + lane * 4;
     qstore(result, t, out, 2048, half4(y0 / total * qsigmoid(mixed[at + 64])));
     qstore(result, t, out + 128, 2048, half4(y1 / total * qsigmoid(mixed[at + 96])));
+}
+
+kernel void q35GQA(device const float4 *mixed [[buffer(0)]], device const QNode *nodes [[buffer(1)]],
+                   device half4 *result [[buffer(2)]], uint2 pos [[threadgroup_position_in_grid]],
+                   uint lane [[thread_index_in_simdgroup]]) {
+    qgqa(mixed, nodes, result, nullptr, uint4(0), pos, lane);
+}
+
+// args = (full layer, prefix length, full layer count, 0).
+kernel void q35GQACached(device const float4 *mixed [[buffer(0)]],
+                         device const QNode *nodes [[buffer(1)]],
+                         device half4 *result [[buffer(2)]],
+                         device const float4 *gqaKV [[buffer(3)]],
+                         constant uint4 &args [[buffer(4)]],
+                         uint2 pos [[threadgroup_position_in_grid]],
+                         uint lane [[thread_index_in_simdgroup]]) {
+    qgqa(mixed, nodes, result, gqaKV, args, pos, lane);
+}
+
+// Position-major storage keeps both rotated keys and both values together.
+kernel void q35GQACacheWrite(device const float4 *mixed [[buffer(0)]],
+                             device float4 *gqaKV [[buffer(1)]],
+                             constant uint4 &args [[buffer(2)]],
+                             uint u [[threadgroup_position_in_grid]],
+                             uint tid [[thread_index_in_threadgroup]]) {
+    gqaKV[((args.y + u) * args.z + args.x) * 256u + tid] = mixed[u * 1280u + 1024u + tid];
 }
 
 #ifdef QWEN35_VERIFY

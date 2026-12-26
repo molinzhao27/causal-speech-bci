@@ -22,9 +22,20 @@ final class Qwen35Tokenizer {
     let merges: Data
   }
 
+  private struct Patterns {
+    let split, pronoun, special: NSRegularExpression
+
+    init(regex: String, added: [String: Int]) throws {
+      split = try NSRegularExpression(pattern: regex)
+      pronoun = try NSRegularExpression(pattern: #"(?<![\p{L}\p{N}_])i(?![\p{L}\p{N}_])"#)
+      special = try NSRegularExpression(pattern: added.keys.sorted { $0.count > $1.count }
+        .map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|"))
+    }
+  }
+
   private let bytes: [Int]
   private let ranks: [UInt64: UInt64]
-  private let split, pronoun, special: NSRegularExpression
+  private let patterns: () -> Patterns
   private let added: [String: Int]
   private var bookends = [Qwen35Format: (prefix: [Int], suffix: [Int])]()
 
@@ -42,10 +53,8 @@ final class Qwen35Tokenizer {
     else { throw Qwen35Error("Unsupported Qwen tokenizer") }
     bytes = spec.byteIDs
     added = spec.added
-    split = try NSRegularExpression(pattern: spec.regex)
-    pronoun = try NSRegularExpression(pattern: #"(?<![\p{L}\p{N}_])i(?![\p{L}\p{N}_])"#)
-    special = try NSRegularExpression(pattern: spec.added.keys.sorted { $0.count > $1.count }
-      .map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|"))
+    let compiled = try Patterns(regex: spec.regex, added: spec.added)
+    patterns = { compiled }
     var map = [UInt64: UInt64](minimumCapacity: spec.merges.count / 12)
     try spec.merges.withUnsafeBytes { buffer in
       for offset in stride(from: 0, to: buffer.count, by: 12) {
@@ -60,10 +69,31 @@ final class Qwen35Tokenizer {
       }
     }
     ranks = map
+    setBookends(bos: spec.bos, encode: encode)
+  }
+
+  #if QWEN35_VERIFY
+  // With no merges the ASCII bookends map directly to bytes. Defer ICU
+  // startup until a fixture first needs Unicode or special-token matching.
+  private static let syntheticPatterns = try! Patterns(
+    regex: #"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+"#,
+    added: ["<|endoftext|>": 248044])
+
+  init(syntheticByteIDs: [Int], bos: Int = 248044) {
+    precondition(syntheticByteIDs.count == 256)
+    bytes = syntheticByteIDs
+    ranks = [:]
+    added = ["<|endoftext|>": bos]
+    patterns = { Qwen35Tokenizer.syntheticPatterns }
+    setBookends(bos: bos) { text in text.utf8.map { syntheticByteIDs[Int($0)] } }
+  }
+  #endif
+
+  private func setBookends(bos: Int, encode: (String) -> [Int]) {
     for (format, prefix, suffix) in [
       (Qwen35Format.rawLower, "", ""), (.sentPeriod, "\n", "."), (.spokenPrompt, "The person said: \"", ".\"")
     ] {
-      bookends[format] = ([spec.bos] + encode(prefix), encode(suffix))
+      bookends[format] = ([bos] + encode(prefix), encode(suffix))
     }
   }
 
@@ -95,7 +125,7 @@ final class Qwen35Tokenizer {
     let source = nfc as NSString
     // NSString ranges are UTF-16, so an isolated number or punctuation
     // sequence can end inside a Swift extended grapheme cluster.
-    for m in split.matches(in: nfc, range: NSRange(location: 0, length: source.length)) {
+    for m in patterns().split.matches(in: nfc, range: NSRange(location: 0, length: source.length)) {
       merge(source.substring(with: m.range), into: &ids)
     }
   }
@@ -105,7 +135,7 @@ final class Qwen35Tokenizer {
     if text.utf8.contains(60) {
       let source = text as NSString
       var cursor = 0
-      for m in special.matches(in: text, range: NSRange(location: 0, length: source.length)) {
+      for m in patterns().special.matches(in: text, range: NSRange(location: 0, length: source.length)) {
         ordinary(source.substring(with: NSRange(location: cursor, length: m.range.location - cursor)), into: &ids)
         ids.append(added[source.substring(with: m.range)]!)
         cursor = NSMaxRange(m.range)
@@ -172,23 +202,25 @@ final class Qwen35Tokenizer {
     return ids
   }
 
-  func sequence(_ candidate: String, format: Qwen35Format) -> (ids: [Int], start: Int) {
+  func prefixTokens(for format: Qwen35Format) -> [Int] { bookends[format]!.prefix }
+
+  func sequence(_ candidate: String, format: Qwen35Format, includeSuffix: Bool = true) -> (ids: [Int], start: Int) {
     let ends = bookends[format]!
     if let body = normalized(candidate, capitalized: format != .rawLower) {
-      return (ends.prefix + body + ends.suffix, ends.prefix.count)
+      return (ends.prefix + body + (includeSuffix ? ends.suffix : []), ends.prefix.count)
     }
-    return unicodeSequence(candidate, format: format)
+    return unicodeSequence(candidate, format: format, includeSuffix: includeSuffix)
   }
 
-  func unicodeSequence(_ candidate: String, format: Qwen35Format) -> (ids: [Int], start: Int) {
+  func unicodeSequence(_ candidate: String, format: Qwen35Format, includeSuffix: Bool = true) -> (ids: [Int], start: Int) {
     let ends = bookends[format]!
     var text = candidate
     if format != .rawLower, !text.isEmpty {
-      text = pronoun.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: text.utf16.count),
-                                             withTemplate: "I")
+      text = patterns().pronoun.stringByReplacingMatches(
+        in: text, range: NSRange(location: 0, length: text.utf16.count), withTemplate: "I")
       let scalars = text.unicodeScalars
       text = String(scalars.first!).uppercased() + String(scalars.dropFirst())
     }
-    return (ends.prefix + encode(text) + ends.suffix, ends.prefix.count)
+    return (ends.prefix + encode(text) + (includeSuffix ? ends.suffix : []), ends.prefix.count)
   }
 }

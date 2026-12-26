@@ -3,7 +3,7 @@ import Darwin
 import Foundation
 import Metal
 
-private struct QwenManifest: Decodable {
+struct QwenManifest: Decodable {
   struct Tensor: Decodable {
     let offset, bytes, rows, cols, bits: Int
   }
@@ -59,7 +59,7 @@ private struct QwenManifest: Decodable {
   }
 }
 
-private struct QwenWeight {
+struct QwenWeight {
   let buffer: MTLBuffer
   let offset: Int
   let spec: QwenManifest.Tensor
@@ -137,16 +137,33 @@ struct Qwen35Trie {
   let gather, starts, tokens: [UInt32]
   let paths: [[Int]]              // indexes into the flat scored-edge array
 
-  init(_ sequences: [(ids: [Int], start: Int)], sharing: Bool = true) throws {
+  init(_ sequences: [(ids: [Int], start: Int)], sharing: Bool = true,
+       prefixLength: Int = 0, includeLastNode: Bool = false) throws {
     var nodeMap = [UInt64: Int](), edgeMap = [UInt64: Int]()
     var states = [SIMD4<UInt32>](), edges = [[(Int, Int)]](), route = [[Int]]()
     var edgeCount = 0
+    // The last cached residual predicts the first uncached token. Its
+    // virtual row index is known only once all branches have been added.
+    var boundary = [(Int, Int)]()
+    func target(_ id: Int, after parent: UInt32) -> Int {
+      let key = UInt64(parent) << 32 | UInt64(id)
+      if let old = edgeMap[key] { return old }
+      let index = edgeCount
+      edgeCount += 1
+      edgeMap[key] = index
+      if parent == .max { boundary.append((id, index)) }
+      else { edges[Int(parent)].append((id, index)) }
+      return index
+    }
     for (ids, start) in sequences {
       guard start >= 1, start <= ids.count, ids.count <= 257, ids.allSatisfy({ (0..<248320).contains($0) })
       else { throw Qwen35Error("Invalid or overlong Qwen turn") }
       var parent = UInt32.max, path = [Int]()
-      if ids.count > start {
-        for depth in 0..<(ids.count - 1) {
+      if (ids.count > start || includeLastNode) && ids.count > prefixLength {
+        if prefixLength >= start { path.append(target(ids[prefixLength], after: .max)) }
+        // Prefill alone needs a hidden state even for the terminal token.
+        let end = includeLastNode ? ids.count : ids.count - 1
+        for depth in prefixLength..<end {
           let id = UInt32(ids[depth])
           let key = UInt64(parent) << 32 | UInt64(id)
           if sharing, let old = nodeMap[key] {
@@ -158,16 +175,8 @@ struct Qwen35Trie {
             edges.append([])
             parent = UInt32(states.count - 1)
           }
-          if depth + 1 >= start {
-            let next = ids[depth + 1], edge = UInt64(parent) << 32 | UInt64(next)
-            if let old = edgeMap[edge] {
-              path.append(old)
-            } else {
-              edgeMap[edge] = edgeCount
-              edges[Int(parent)].append((next, edgeCount))
-              path.append(edgeCount)
-              edgeCount += 1
-            }
+          if depth + 1 >= start && depth + 1 < ids.count {
+            path.append(target(ids[depth + 1], after: parent))
           }
         }
       }
@@ -175,6 +184,7 @@ struct Qwen35Trie {
     }
     var gather = [UInt32](), starts = [UInt32(0)], targets = [UInt32]()
     var permutation = [Int](repeating: 0, count: edgeCount)
+    if !boundary.isEmpty { edges.append(boundary) }
     for (i, outgoing) in edges.enumerated() where !outgoing.isEmpty {
       gather.append(UInt32(i))
       for (next, edge) in outgoing {
@@ -191,7 +201,7 @@ struct Qwen35Trie {
   }
 }
 
-private struct QwenScratch {
+struct QwenScratch {
   let capacity: Int
   let nodes, gather, starts, tokens, logp: MTLBuffer
   let residual, normalized, work, factors, params, attention: MTLBuffer
@@ -223,6 +233,7 @@ private struct QwenScratch {
 
   func load(_ trie: Qwen35Trie) {
     func copy<T>(_ values: [T], _ dst: MTLBuffer) {
+      guard !values.isEmpty else { return }
       values.withUnsafeBytes { b in dst.contents().copyMemory(from: b.baseAddress!, byteCount: b.count) }
     }
     copy(trie.nodes, nodes)
@@ -250,7 +261,7 @@ private func checkedCompletion(_ command: MTLCommandBuffer) throws {
   _ = try checkedCompletions([command])
 }
 
-private func checkedCompletions(_ commands: [MTLCommandBuffer]) throws -> Double {
+func checkedCompletions(_ commands: [MTLCommandBuffer]) throws -> Double {
   commands.last?.waitUntilCompleted()
   var gpuMs = 0.0
   for command in commands {
@@ -265,7 +276,7 @@ private func checkedCompletions(_ commands: [MTLCommandBuffer]) throws -> Double
 }
 
 // Raw values select the matching Metal epilogue in q35Gemm.
-private enum QwenProjection: Int {
+enum QwenProjection: Int {
   case input, residual, swiglu, vocabulary
 
   init(_ name: String) {
@@ -295,12 +306,12 @@ private enum QwenProjection: Int {
   }
 }
 
-private struct QwenProduct: Hashable {
+struct QwenProduct: Hashable {
   let bits, m: Int
   let op: QwenProjection
 }
 
-private struct QwenPrograms {
+struct QwenPrograms {
   let kernels: [String: MTLComputePipelineState]
   let products: [QwenProduct: MTLComputePipelineState]
 
@@ -322,7 +333,12 @@ private struct QwenPrograms {
       descriptor.computeFunction = try lib.makeFunction(name: name, constantValues: constants)
       descriptor.threadGroupSizeIsMultipleOfThreadExecutionWidth = true
       let p = try device.makeComputePipelineState(descriptor: descriptor, options: [], reflection: nil)
-      let threads = name == "q35Finish" ? 256 : ["q35Norm", "q35Embed", "q35Trace"].contains(name) ? 128 : 32
+      let threads: Int
+      switch name {
+      case "q35Finish", "q35DeltaCacheUpdate", "q35GQACacheWrite": threads = 256
+      case "q35Norm", "q35Embed", "q35Trace", "q35CopyResidual", "q35FoldResidual": threads = 128
+      default: threads = 32
+      }
       guard p.threadExecutionWidth == 32, p.maxTotalThreadsPerThreadgroup >= threads else {
         throw Qwen35Error("Unsupported GPU for " + name)
       }
@@ -344,7 +360,9 @@ private struct QwenPrograms {
       throw Qwen35Error("This GPU uses an incompatible matrix layout")
     }
     var kernels = [String: MTLComputePipelineState]()
-    var names = ["q35Norm", "q35DeltaPrep", "q35Delta", "q35Rotary", "q35GQA", "q35Finish"]
+    var names = ["q35Norm", "q35DeltaPrep", "q35Delta", "q35Rotary", "q35GQA", "q35Finish",
+                 "q35CopyResidual", "q35FoldResidual", "q35DeltaPrepCached", "q35DeltaCached",
+                 "q35DeltaCacheUpdate", "q35GQACached", "q35GQACacheWrite"]
     #if QWEN35_VERIFY
       names += ["q35Trace", "q35Fold"]
     #endif
@@ -380,13 +398,15 @@ public final class Qwen35MetalEngine {
   public let weightBytes: Int
   let tokenizer: Qwen35Tokenizer
   let weightSHA256, revision: String
-  private let lock = NSLock()
-  private let device: MTLDevice
-  private let queue: MTLCommandQueue
-  private let hidden: Int
-  private let weights: [String: QwenWeight]
-  private let vocabulary: [QwenWeight]
-  private let programs: QwenPrograms
+  let lock = NSLock()
+  let device: MTLDevice
+  let queue: MTLCommandQueue
+  let hidden, layerCount: Int
+  var deltaLayerCount: Int { layerCount * 3 / 4 }
+  var fullLayerCount: Int { layerCount / 4 }
+  let weights: [String: QwenWeight]
+  let vocabulary: [QwenWeight]
+  let programs: QwenPrograms
   private var arena: QwenScratch?
 
   public convenience init(directory: URL, device: MTLDevice? = nil) throws {
@@ -414,11 +434,126 @@ public final class Qwen35MetalEngine {
     self.device = gpu
     self.queue = queue
     self.hidden = manifest.hidden
+    self.layerCount = manifest.layerTypes.count
     self.tokenizer = try Qwen35Tokenizer(data: tok)
     (self.weights, self.vocabulary) = try mapQwen(directory.appendingPathComponent("qwen35_weights.bin"),
                                                  manifest, gpu, limitBytes: limitBytes)
     self.programs = try QwenPrograms(gpu, queue, manifest)
   }
+
+  #if QWEN35_VERIFY
+    static func makeSyntheticForVerification(device: MTLDevice, layerCount: Int = 4,
+                                             bits: Int = 8) throws -> Qwen35MetalEngine {
+      guard layerCount >= 4, layerCount.isMultiple(of: 4), bits == 4 || bits == 8 else {
+        throw Qwen35Error("Invalid synthetic Qwen geometry")
+      }
+      return try Qwen35MetalEngine(syntheticDevice: device, layers: layerCount, bits: bits)
+    }
+
+    // This path never deserializes a pack. Exercise the production packed
+    // kernels and all vocabulary shards with a small deterministic fixture.
+    private init(syntheticDevice gpu: MTLDevice, layers: Int, bits: Int) throws {
+      guard let queue = gpu.makeCommandQueue() else { throw Qwen35Error("Unable to start Qwen verification") }
+      let dim = 1024, intermediate = 256, vocab = 248320
+      var tensors = [String: QwenManifest.Tensor](), matrices = [String: QwenWeight]()
+      var bytes = 0, seed: UInt64 = 0xcafe_0123_4567_89ab
+      func randomWord() -> UInt64 {
+        seed ^= seed >> 12
+        seed ^= seed << 25
+        seed ^= seed >> 27
+        return seed &* 2685821657736338717
+      }
+      func allocate(_ key: String, _ rows: Int, _ cols: Int, _ precision: Int) throws -> UnsafeMutableRawPointer {
+        let length = precision == 0 ? rows * cols * 4 : rows / 8 * (cols / 32) * (precision == 8 ? 272 : 160)
+        guard length <= gpu.maxBufferLength,
+          let buffer = gpu.makeBuffer(length: length, options: .storageModeShared)
+        else { throw Qwen35Error("Cannot allocate synthetic Qwen weights") }
+        let spec = QwenManifest.Tensor(offset: 0, bytes: length, rows: rows, cols: cols, bits: precision)
+        tensors[key] = spec
+        matrices[key] = QwenWeight(buffer: buffer, offset: 0, spec: spec)
+        bytes += length
+        return buffer.contents()
+      }
+      func packed(_ key: String, _ rows: Int, _ cols: Int) throws {
+        let base = try allocate(key, rows, cols, bits)
+        let tile = bits == 8 ? 272 : 160
+        let size = rows / 8 * (cols / 32) * tile
+        // Repeating whole packed tiles keeps the tied table in one GPU
+        // allocation. Use a different period for projections so Q, K and V
+        // don't repeat at the 2048-row head boundary.
+        let slab = min(rows, key == "vocab" ? 2048 : 1152) / 8 * (cols / 32) * tile
+        // Bound tied embeddings at 1/64. Scale the synthetic input and
+        // residual branches separately: untrained dense updates otherwise
+        // swamp the embedding and amplify FP16 rounding across layers.
+        let baseScale: Float16 = bits == 8 ? 1.0 / 8192 : 1.0 / 512
+        let scale: Float16
+        switch QwenProjection(key) {
+        case .vocabulary: scale = baseScale
+        case .input, .swiglu: scale = baseScale / 4
+        case .residual: scale = baseScale / 64
+        }
+        for offset in stride(from: 0, to: slab, by: tile) {
+          let panel = base.advanced(by: offset)
+          for j in stride(from: 0, to: bits * 32, by: 8) {
+            panel.storeBytes(of: randomWord(), toByteOffset: j, as: UInt64.self)
+          }
+          if bits == 8 {
+            panel.storeBytes(of: SIMD8<Float16>(repeating: scale), toByteOffset: 256, as: SIMD8<Float16>.self)
+          } else {
+            let bias = -7.5 * scale
+            let pair = SIMD4<Float16>(scale, scale, bias, bias)
+            for j in stride(from: 128, to: 160, by: 8) {
+              panel.storeBytes(of: pair, toByteOffset: j, as: SIMD4<Float16>.self)
+            }
+          }
+        }
+        for offset in stride(from: slab, to: size, by: slab) {
+          base.advanced(by: offset).copyMemory(from: base, byteCount: min(slab, size - offset))
+        }
+      }
+      func floats(_ key: String, _ rows: Int, _ cols: Int, _ value: Float = 1) throws -> UnsafeMutablePointer<Float> {
+        let ptr = try allocate(key, rows, cols, 0).bindMemory(to: Float.self, capacity: rows * cols)
+        ptr.initialize(repeating: value, count: rows * cols)
+        return ptr
+      }
+      try packed("vocab", vocab, dim)
+      _ = try floats("norm", 1, dim)
+      for i in 0..<layers {
+        let p = "\(i).", delta = i % 4 != 3
+        _ = try floats(p + "pre", 1, dim)
+        _ = try floats(p + "post", 1, dim)
+        try packed(p + "in", delta ? 8192 : 5120, dim)
+        try packed(p + "out", dim, 2048)
+        if delta {
+          let ab = try floats(p + "ab", 32, dim)
+          for j in 0..<(32 * dim) { ab[j] = Float(Int8(truncatingIfNeeded: randomWord())) / 8192 }
+          _ = try floats(p + "conv", 4, 6144, 0.25)
+          let gate = try floats(p + "gate", 1, 160)
+          for h in 0..<16 { gate[h] = -1; gate[16 + h] = 0 }
+        } else {
+          _ = try floats(p + "qk", 1, 512)
+        }
+        try packed(p + "ff", 2 * intermediate, dim)
+        try packed(p + "down", dim, intermediate)
+      }
+      let manifest = QwenManifest(
+        modelName: "Synthetic Qwen3.5 W\(bits)", revision: "verification", weightSHA256: "", tokenizerSHA256: "",
+        schema: 1, hidden: dim, intermediate: intermediate, vocabulary: vocab, groupSize: 32, weightBytes: bytes,
+        layerTypes: (0..<layers).map { $0 % 4 == 3 ? "full_attention" : "linear_attention" }, tensors: tensors)
+      self.modelName = manifest.modelName
+      self.weightSHA256 = manifest.weightSHA256
+      self.revision = manifest.revision
+      self.weightBytes = bytes
+      self.device = gpu
+      self.queue = queue
+      self.hidden = dim
+      self.layerCount = layers
+      self.tokenizer = Qwen35Tokenizer(syntheticByteIDs: Array(0..<256))
+      self.vocabulary = [matrices.removeValue(forKey: "vocab")!]
+      self.weights = matrices
+      self.programs = try QwenPrograms(gpu, queue, manifest)
+    }
+  #endif
 
   /// Returns unnormalized sums of natural log probabilities in caller order.
   /// An empty raw string receives the reference scorer's sentinel of -50.
@@ -443,98 +578,120 @@ public final class Qwen35MetalEngine {
     defer { lock.unlock() }
     return try autoreleasepool {
       let trie = try Qwen35Trie(candidates.map { tokenizer.sequence($0, format: format) }, sharing: sharing)
-      let count = trie.nodes.count, rows = trie.gather.count
-      if count == 0 {
-        return Run(scores: candidates.map { _ in -50 }, tokens: candidates.map { _ in [] },
-                   nodes: 0, rows: 0, gpuMs: 0, trace: [])
+      return try execute(trie, fused: fused, trace: trace)
+    }
+  }
+
+  public func makePrefixSession() throws -> Qwen35PrefixSession {
+    try Qwen35PrefixSession(engine: self)
+  }
+
+  // Caller holds lock until all submitted work has completed.
+  func scratch(capacity: Int) throws -> QwenScratch {
+    if let arena, arena.capacity >= capacity { return arena }
+    let buffers = try QwenScratch(device, max(capacity, 1), hidden)
+    arena = buffers
+    return buffers
+  }
+
+  func execute(_ trie: Qwen35Trie, fused: Bool = true, trace: Bool = false,
+               cache: Qwen35PrefixCache? = nil, prefixLength: Int = 0, advancing: Int = 0) throws -> Run {
+    let count = trie.nodes.count, rows = trie.gather.count
+    if count == 0 && rows == 0 {
+      return Run(scores: trie.paths.map { _ in -50 }, tokens: trie.paths.map { _ in [] },
+                 nodes: 0, rows: 0, gpuMs: 0, trace: [])
+    }
+    let capacity = max(count + (cache == nil ? 0 : 1), rows, trie.tokens.count, 1)
+    let b = try scratch(capacity: capacity)
+    b.load(trie)
+    #if QWEN35_VERIFY
+      let history = trace ? device.makeBuffer(length: (layerCount + 1) * count * hidden * 4, options: .storageModeShared) : nil
+      let logits = fused ? nil : device.makeBuffer(length: rows * 16384 * 4, options: .storageModePrivate)
+      guard (!trace || history != nil) && (fused || logits != nil) else {
+        throw Qwen35Error("Cannot allocate Qwen verification buffers")
       }
-      let capacity = max(count, trie.tokens.count)
-      if (arena?.capacity ?? 0) < capacity { arena = try QwenScratch(device, capacity, hidden) }
-      let b = arena!
-      b.load(trie)
-      #if QWEN35_VERIFY
-        let history = trace ? device.makeBuffer(length: 25 * count * hidden * 4, options: .storageModeShared) : nil
-        let logits = fused ? nil : device.makeBuffer(length: rows * 16384 * 4, options: .storageModePrivate)
-        guard (!trace || history != nil) && (fused || logits != nil) else {
-          throw Qwen35Error("Cannot allocate Qwen verification buffers")
-        }
-      #endif
-      var submitted = [MTLCommandBuffer]()
-      submitted.reserveCapacity(32)
-      guard var cmd = queue.makeCommandBuffer(),
-            var e = cmd.makeComputeCommandEncoder(dispatchType: .serial) else {
+    #endif
+    var submitted = [MTLCommandBuffer]()
+    submitted.reserveCapacity(32)
+    guard var cmd = queue.makeCommandBuffer() else {
+      throw Qwen35Error("Unable to allocate a Qwen command buffer")
+    }
+    try cache?.ensureCapacity(prefixLength + advancing, preserving: prefixLength, command: cmd)
+    guard var e = cmd.makeComputeCommandEncoder(dispatchType: .serial) else {
+      throw Qwen35Error("Unable to allocate a Qwen command buffer")
+    }
+    cmd.label = "Qwen turn scores"
+    // Split across short command buffers on the same serial queue so CoreAnimation
+    // can preempt between layers and vocabulary shards without changing results.
+    func flush() throws {
+      e.endEncoding()
+      cmd.commit()
+      submitted.append(cmd)
+      guard let next = queue.makeCommandBuffer(),
+            let encoder = next.makeComputeCommandEncoder(dispatchType: .serial) else {
+        submitted.last?.waitUntilCompleted()
         throw Qwen35Error("Unable to allocate a Qwen command buffer")
       }
-      cmd.label = "Qwen turn scores"
-      // Split across short command buffers on the same serial queue so CoreAnimation
-      // can preempt between layers and vocabulary shards without changing results.
-      func flush() throws {
-        e.endEncoding()
-        cmd.commit()
-        submitted.append(cmd)
-        guard let next = queue.makeCommandBuffer(),
-              let encoder = next.makeComputeCommandEncoder(dispatchType: .serial) else {
-          submitted.last?.waitUntilCompleted()
-          throw Qwen35Error("Unable to allocate a Qwen command buffer")
-        }
-        next.label = "Qwen turn scores"
-        cmd = next
-        e = encoder
+      next.label = "Qwen turn scores"
+      cmd = next
+      e = encoder
+    }
+    func kernel(_ name: String) { e.setComputePipelineState(programs.kernels[name]!) }
+    // The split count is fixed per model so adding an unrelated branch
+    // never changes the order of arithmetic for an existing score.
+    // The wider model already has sufficient output parallelism.
+    // Keep its reference accumulation order through the full dot product.
+    let splits = hidden == 1024 ? 8 : 1
+    let layersPerSlice = hidden == 1024 ? 2 : 1
+    var pending = 0
+    func norm(_ key: String, final: Bool = false) {
+      kernel("q35Norm")
+      e.qbind(b.residual, 0)
+      e.qbind(weights[key]!, 1)
+      e.qbind(b.normalized, 2)
+      e.qargs(3, hidden, final ? 1 : 0, pending, count)
+      e.qbind(b.gather, 4)
+      e.qbind(b.factors, 5)
+      pending = 0
+      e.qlaunch(final ? rows : count, threads: 128)
+    }
+    func gemm(_ key: String, _ x: MTLBuffer, _ y: MTLBuffer,
+              start: Int = 0, chunk: Int = 0, piece: Int = 0, weight: QwenWeight? = nil) {
+      let projection = QwenProjection(key)
+      let head = projection == .vocabulary
+      let w = weight ?? (head ? vocabulary[piece] : weights[key]!), a = w.spec
+      let tokens = head ? rows : count
+      let m = projection.tileRows(tokens), z = projection == .residual ? splits : 1
+      let width = chunk == 0 ? a.rows : chunk
+      let op = chunk == 0 ? projection : .input
+      let product = QwenProduct(bits: a.bits, m: m, op: op)
+      e.setComputePipelineState(programs.products[product]!)
+      e.qbind(w, 0)
+      e.qbind(x, 1)
+      if projection == .residual { pending = z }
+      e.qbind(y, 2)
+      e.qargs(3, a.cols, width, tokens, start)
+      if op == .vocabulary {
+        e.qbind(b.starts, 4)
+        e.qbind(b.tokens, 5)
+        e.qbind(b.logp, 6)
       }
-      func kernel(_ name: String) { e.setComputePipelineState(programs.kernels[name]!) }
-      // The split count is fixed per model so adding an unrelated branch
-      // never changes the order of arithmetic for an existing score.
-      // The wider model already has sufficient output parallelism.
-      // Keep its reference accumulation order through the full dot product.
-      let splits = hidden == 1024 ? 8 : 1
-      let layersPerSlice = hidden == 1024 ? 2 : 1
-      var pending = 0
-      func norm(_ key: String, final: Bool = false) {
-        kernel("q35Norm")
-        e.qbind(b.residual, 0)
-        e.qbind(weights[key]!, 1)
-        e.qbind(b.normalized, 2)
-        e.qargs(3, hidden, final ? 1 : 0, pending, count)
-        e.qbind(b.gather, 4)
-        e.qbind(b.factors, 5)
-        pending = 0
-        e.qlaunch(final ? rows : count, threads: 128)
-      }
-      func gemm(_ key: String, _ x: MTLBuffer, _ y: MTLBuffer,
-                start: Int = 0, chunk: Int = 0, piece: Int = 0, weight: QwenWeight? = nil) {
-        let projection = QwenProjection(key)
-        let head = projection == .vocabulary
-        let w = weight ?? (head ? vocabulary[piece] : weights[key]!), a = w.spec
-        let tokens = head ? rows : count
-        let m = projection.tileRows(tokens), z = projection == .residual ? splits : 1
-        let width = chunk == 0 ? a.rows : chunk
-        let op = chunk == 0 ? projection : .input
-        let product = QwenProduct(bits: a.bits, m: m, op: op)
-        e.setComputePipelineState(programs.products[product]!)
-        e.qbind(w, 0)
-        e.qbind(x, 1)
-        if projection == .residual { pending = z }
-        e.qbind(y, 2)
-        e.qargs(3, a.cols, width, tokens, start)
-        if op == .vocabulary {
-          e.qbind(b.starts, 4)
-          e.qbind(b.tokens, 5)
-          e.qbind(b.logp, 6)
+      e.qlaunch(width / 16, (tokens + m * 8 - 1) / (m * 8), z)
+    }
+    #if QWEN35_VERIFY
+      func record(_ index: Int) {
+        if let history {
+          kernel("q35Trace")
+          e.qbind(b.residual, 0)
+          e.setBuffer(history, offset: index * count * hidden * 4, index: 1)
+          e.qbind(b.factors, 2)
+          e.qargs(3, count * hidden / 4, pending)
+          e.qlaunch(count * hidden / 512, threads: 128)
         }
-        e.qlaunch(width / 16, (tokens + m * 8 - 1) / (m * 8), z)
       }
-      #if QWEN35_VERIFY
-        func record(_ index: Int) {
-          if let history {
-            kernel("q35Trace")
-            e.qbind(b.residual, 0)
-            e.setBuffer(history, offset: index * count * hidden * 4, index: 1)
-            e.qbind(b.factors, 2)
-            e.qargs(3, count * hidden / 4, pending)
-            e.qlaunch(count * hidden / 512, threads: 128)
-          }
-        }
-      #endif
+    #endif
+    let activeLayers = count > 0 ? layerCount : 0
+    if count > 0 {
       kernel("q35Embed")
       e.qbind(b.nodes, 1)
       e.qbind(b.residual, 2)
@@ -548,51 +705,102 @@ public final class Qwen35MetalEngine {
       #if QWEN35_VERIFY
         record(0)
       #endif
-      for i in 0..<24 {
-        let p = "\(i)."
-        norm(p + "pre")
-        gemm(p + "in", b.normalized, b.work)
-        if i % 4 == 3 {
-          kernel("q35Rotary")
+    }
+    for i in 0..<activeLayers {
+      let p = "\(i)."
+      norm(p + "pre")
+      gemm(p + "in", b.normalized, b.work)
+      if i % 4 == 3 {
+        kernel("q35Rotary")
+        e.qbind(b.work, 0)
+        e.qbind(b.nodes, 1)
+        e.qbind(weights[p + "qk"]!, 2)
+        e.qlaunch(10, count)
+        kernel(cache == nil ? "q35GQA" : "q35GQACached")
+        e.qbind(b.attention, 2)
+        if let cache {
+          e.qbind(cache.gqaKV, 3)
+          e.qargs(4, i / 4, prefixLength, fullLayerCount)
+        }
+        e.qlaunch(8, count)
+        if let cache, advancing > 0 {
+          kernel("q35GQACacheWrite")
           e.qbind(b.work, 0)
-          e.qbind(b.nodes, 1)
-          e.qbind(weights[p + "qk"]!, 2)
-          e.qlaunch(10, count)
-          kernel("q35GQA")
-          e.qbind(b.attention, 2)
-          e.qlaunch(8, count)
+          e.qbind(cache.gqaKV, 1)
+          e.qargs(2, i / 4, prefixLength, fullLayerCount)
+          e.qlaunch(advancing, threads: 256)
+        }
+      } else {
+        let delta = i - i / 4
+        kernel(cache == nil ? "q35DeltaPrep" : "q35DeltaPrepCached")
+        e.qbind(b.work, 0)
+        e.qbind(b.nodes, 1)
+        e.qbind(weights[p + "conv"]!, 2)
+        e.qbind(b.normalized, 3)
+        e.qbind(weights[p + "ab"]!, 4)
+        e.qbind(weights[p + "gate"]!, 5)
+        e.qbind(b.factors, 6)
+        e.qbind(b.params, 7)
+        if let cache {
+          e.qbind(cache.deltaConv, 8)
+          e.qargs(9, hidden, delta, prefixLength)
         } else {
-          kernel("q35DeltaPrep")
-          e.qbind(b.work, 0)
-          e.qbind(b.nodes, 1)
-          e.qbind(weights[p + "conv"]!, 2)
-          e.qbind(b.normalized, 3)
-          e.qbind(weights[p + "ab"]!, 4)
-          e.qbind(weights[p + "gate"]!, 5)
-          e.qbind(b.factors, 6)
-          e.qbind(b.params, 7)
           e.qargs(8, hidden)
-          e.qlaunch(16, count)
-          kernel("q35Delta")
+        }
+        e.qlaunch(16, count)
+        kernel(cache == nil ? "q35Delta" : "q35DeltaCached")
+        e.qbind(b.factors, 0)
+        e.qbind(b.params, 1)
+        e.qbind(b.nodes, 2)
+        e.qbind(b.work, 3)
+        e.qbind(weights[p + "gate"]!, 4)
+        e.qbind(b.attention, 5)
+        if let cache {
+          e.qbind(cache.deltaState, 6)
+          e.qargs(7, delta, prefixLength)
+        }
+        e.qlaunch(16, count)
+        // Both projections below reuse the factor and mixed QKV buffers.
+        if let cache, advancing > 0 {
+          kernel("q35DeltaCacheUpdate")
           e.qbind(b.factors, 0)
           e.qbind(b.params, 1)
-          e.qbind(b.nodes, 2)
-          e.qbind(b.work, 3)
-          e.qbind(weights[p + "gate"]!, 4)
-          e.qbind(b.attention, 5)
-          e.qlaunch(16, count)
+          e.qbind(b.work, 2)
+          e.qbind(cache.deltaState, 3)
+          e.qbind(cache.deltaConv, 4)
+          e.qargs(5, delta, prefixLength, advancing)
+          e.qlaunch(16, threads: 256)
         }
-        gemm(p + "out", b.attention, b.factors)
-        norm(p + "post")
-        gemm(p + "ff", b.normalized, b.work)
-        gemm(p + "down", b.work, b.factors)
-        #if QWEN35_VERIFY
-          record(i + 1)
-        #endif
-        if (i + 1) % layersPerSlice == 0 { try flush() }
       }
+      gemm(p + "out", b.attention, b.factors)
+      norm(p + "post")
+      gemm(p + "ff", b.normalized, b.work)
+      gemm(p + "down", b.work, b.factors)
+      #if QWEN35_VERIFY
+        record(i + 1)
+      #endif
+      if (i + 1) % layersPerSlice == 0 { try flush() }
+    }
+    // Snapshot the old boundary before replacing it. The fold writes
+    // only to the cache, leaving pending partials intact for final norm.
+    if let cache, prefixLength > 0, trie.gather.last == UInt32(count) {
+      kernel("q35CopyResidual")
+      e.qbind(cache.lastResidual, 0)
+      e.qbind(b.residual, 1)
+      e.qargs(2, hidden, count)
+      e.qlaunch(1, threads: 128)
+    }
+    if let cache, advancing > 0 {
+      kernel("q35FoldResidual")
+      e.qbind(b.residual, 0)
+      e.qbind(b.factors, 1)
+      e.qbind(cache.lastResidual, 2)
+      e.qargs(3, hidden, advancing - 1, pending, count)
+      e.qlaunch(1, threads: 128)
+    }
+    if rows > 0 {
       norm("norm", final: true)
-      firstToken = 0
+      var firstToken = 0
       for (piece, table) in vocabulary.enumerated() {
         #if QWEN35_VERIFY
           if let logits {
@@ -633,23 +841,23 @@ public final class Qwen35MetalEngine {
       e.qbind(b.logp, 2)
       e.qargs(3, fused ? 248320 / 16 : 248320 / 32)
       e.qlaunch(rows, threads: 256)
-      e.endEncoding()
-      cmd.commit()
-      submitted.append(cmd)
-      let gpuMs = try checkedCompletions(submitted)
-      let values = b.logp.contents().assumingMemoryBound(to: Float.self)
-      let terms = trie.paths.map { path in path.map { values[$0] } }
-      let scores = terms.map { lp in lp.isEmpty ? -50.0 : lp.reduce(0.0) { $0 + Double($1) } }
-      guard scores.allSatisfy(\.isFinite) else { throw Qwen35Error("Nonfinite Qwen score") }
-      var layers = [Float]()
-      #if QWEN35_VERIFY
-        if let history {
-          layers = Array(UnsafeBufferPointer(start: history.contents().assumingMemoryBound(to: Float.self),
-                                             count: 25 * count * hidden))
-        }
-      #endif
-      return Run(scores: scores, tokens: terms, nodes: count, rows: rows,
-                 gpuMs: gpuMs, trace: layers)
     }
+    e.endEncoding()
+    cmd.commit()
+    submitted.append(cmd)
+    let gpuMs = try checkedCompletions(submitted)
+    let values = b.logp.contents().assumingMemoryBound(to: Float.self)
+    let terms = trie.paths.map { path in path.map { values[$0] } }
+    let scores = terms.map { lp in lp.isEmpty ? -50.0 : lp.reduce(0.0) { $0 + Double($1) } }
+    guard scores.allSatisfy(\.isFinite) else { throw Qwen35Error("Nonfinite Qwen score") }
+    var layers = [Float]()
+    #if QWEN35_VERIFY
+      if let history {
+        layers = Array(UnsafeBufferPointer(start: history.contents().assumingMemoryBound(to: Float.self),
+                                           count: (layerCount + 1) * count * hidden))
+      }
+    #endif
+    return Run(scores: scores, tokens: terms, nodes: count, rows: rows,
+               gpuMs: gpuMs, trace: layers)
   }
 }

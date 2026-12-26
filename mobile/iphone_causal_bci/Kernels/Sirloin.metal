@@ -1342,6 +1342,8 @@ struct Beam {
     uint done, live, evaluated, resultLength, resultSlot, bestLength;
     float best;
     uint draft; // 3 rows per proposed depth, then the number of verified levels
+    // Only Beam-3 capture uses ids[3..7] for K, count and three lengths,
+    // and sums[3..5] for ranks. Draft seeds and capture are mutually exclusive.
     uint ids[8];
     float sums[8];
     uint rangeStart, rangeLength, prefix, visible;
@@ -1567,11 +1569,37 @@ kernel void reduceTop(device const float *logits [[buffer(0)]], device const uch
     }
 }
 
+// Move whole finished paths, including the raw WAIT/EOS log probability.
+// Strict insertion preserves earlier steps and parent order on equal ranks.
+inline void insertTerminal(device Beam &state, device Word *path, uint cache, uint nbest,
+                           uint source, uint step, float rank, Word stop) {
+    device uint &termCount=state.ids[4];
+    device uint *termLen=state.ids+5;
+    device float *termRank=state.sums+3;
+    for (uint r=0;r<nbest;++r) {
+        if (!(rank>(r<termCount ? termRank[r] : -INFINITY))) continue;
+        for (uint j=min(termCount,nbest-1);j>r;--j) {
+            termRank[j]=termRank[j-1];
+            termLen[j]=termLen[j-1];
+            for (uint i=0;i<=termLen[j];++i) path[(16+j)*cache+i]=path[(15+j)*cache+i];
+        }
+        termRank[r]=rank;
+        termLen[r]=step;
+        for (uint i=0;i<step;++i) path[(16+r)*cache+i]=path[source*cache+i];
+        path[(16+r)*cache+step]=stop;
+        termCount=min(termCount+1,nbest);
+        state.best=termRank[0];
+        state.bestLength=termLen[0];
+        break;
+    }
+}
+
 // A single lane ranks at most 64 candidates. Scores retain stable parent order.
 // Only ancestry indices and short token paths are reordered, never the KV.
 inline void advance(device const Candidates *rows, device uint *slots,
                     device Word *path, constant Search &s, device Beam &state, bool joint, uint3 map) {
     if (state.done) return;
+    uint nbest=s.beam==3 ? state.ids[3] : 0;
     uint armed=state.rangeLength;
     state.rangeLength=0;
     bool indirect=s.step==UINT_MAX || joint;
@@ -1585,7 +1613,7 @@ inline void advance(device const Candidates *rows, device uint *slots,
     state.evaluated=step+1;
     for (uint p=0;p<state.live;++p) {
         device const Candidates &row=rows[joint ? map[p]+1 : p];
-        if (beamDraft && s.beam==3 && step==1) {
+        if (beamDraft && s.beam==3 && !nbest && step==1) {
             // Preserve the local top three even for a parent with no
             // successors in the global beam. A new commitment can make it
             // the next prompt. The next arrival will verify every ID.
@@ -1594,7 +1622,9 @@ inline void advance(device const Candidates *rows, device uint *slots,
         }
         if (!isfinite(row.peak)) {state.done=2;return;}
         float terminal=(state.sums[p]+row.peak)/penalty;
-        if (s.beam>1 && terminal>state.best) {
+        if (nbest) {
+            insertTerminal(state,path,s.cache,nbest,from+p,step,terminal,Word{uint(row.sum),row.peak});
+        } else if (s.beam>1 && terminal>state.best) {
             state.best=terminal; state.bestLength=step;
             for (uint i=0;i<step;++i) path[16*s.cache+i]=path[(from+p)*s.cache+i];
             // Save the stop with its winning ancestor, even if a later row
@@ -1617,7 +1647,17 @@ inline void advance(device const Candidates *rows, device uint *slots,
         path[from*s.cache+step]=Word{uint(rows[0].sum),rows[0].peak};
         state.done=1;state.resultSlot=from;state.resultLength=step;return;
     }
-    if (s.beam>1 && scores[0]/s.bound<=state.best) {
+    if (nbest) {
+        uint termCount=state.ids[4];
+        device const float *termRank=state.sums+3;
+        if (termCount==nbest && scores[0]/s.bound<=termRank[nbest-1]) {
+            state.done=1;state.resultSlot=16;state.resultLength=state.bestLength;return;
+        }
+    }
+    // At the last step the ordinary top-one comparison still decides
+    // between a finished winner and a capped live path, even with fewer
+    // than K stops. All captured terminals remain available either way.
+    if (s.beam>1 && (!nbest || step+1==s.budget) && scores[0]/s.bound<=state.best) {
         state.done=1;state.resultSlot=16;state.resultLength=state.bestLength;return;
     }
     state.live=0;
@@ -1625,7 +1665,7 @@ inline void advance(device const Candidates *rows, device uint *slots,
         if (isfinite(scores[b])) ++state.live;
         uint p=from+parents[b], dst=to+b;
         state.sums[b]=scores[b];state.ids[b]=ids[b];
-        if (beamDraft && s.beam==3 && step>=1 && step<4) {
+        if (beamDraft && s.beam==3 && !nbest && step>=1 && step<4) {
             device uint *current=(device uint *)&state+32+s.cache+12*(step-1);
             current[b]=ids[b];
             current[3+b]=parents[b];
@@ -1644,7 +1684,7 @@ inline void advance(device const Candidates *rows, device uint *slots,
         // replace a terminal because selection above is strictly greater.
         // A losing parent cannot displace any winning descendant either.
         // Keep the same top-three selection within each surviving row.
-        if (armed && s.beam==3) {
+        if (armed && s.beam==3 && !nbest) {
             uint removed=scores[1]/s.bound<=state.best ? 2 : (scores[2]/s.bound<=state.best ? 1 : 0);
             state.live=3-removed;
             state.pruned[step/16]|=removed<<((step%16)*2);
@@ -1671,7 +1711,8 @@ kernel void followGreedy(device const Candidates *rows [[buffer(0)]], device uin
 kernel void expandBeam(device const Candidates *rows [[buffer(0)]], device uint *slots [[buffer(1)]],
                        device Word *path [[buffer(2)]], constant Search &s [[buffer(3)]],
                        device Beam &state [[buffer(7)]]) {
-    bool forecast=beamDraft && s.beam==3 && s.step==0 && state.draft>=3;
+    bool draftPrompt=beamDraft && s.beam==3 && s.step==0 && !state.ids[3];
+    bool forecast=draftPrompt && state.draft>=3;
     uint depth=forecast ? state.draft/3 : 0;
     uint3 map=0;
     if (forecast) {
@@ -1686,7 +1727,7 @@ kernel void expandBeam(device const Candidates *rows [[buffer(0)]], device uint 
     // Slots 5 through 7 are unused at width three. Preserve this arrival's
     // seeds across later expansions. Always rank the new survivors in current
     // parent order. Only their physical KV slots use the previous order.
-    if (beamDraft && s.beam==3 && s.step==0 && !state.done) {
+    if (draftPrompt && !state.done) {
         for (uint j=0;j<3;j++) state.ids[5+j]=state.ids[j];
         for (uint level=0;level<depth && !state.done;level++) {
             if (!level) {

@@ -1,6 +1,24 @@
 import Foundation
 import Metal
 
+struct LiveBeamCandidate: Equatable {
+  let hypothesis: V2dHypothesis
+  let stopLogProb: Double
+  let rankScore: Double
+  let committedCount: Int
+
+  /// Unpenalized sum of uncommitted lexical log probabilities and the stop.
+  var acousticTailSum: Double {
+    hypothesis.logProbs.dropFirst(committedCount).reduce(0.0, +) + stopLogProb
+  }
+
+  static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.hypothesis.ids == rhs.hypothesis.ids && lhs.hypothesis.logProbs == rhs.hypothesis.logProbs
+      && lhs.hypothesis.stop == rhs.hypothesis.stop && lhs.stopLogProb == rhs.stopLogProb
+      && lhs.rankScore == rhs.rankScore && lhs.committedCount == rhs.committedCount
+  }
+}
+
 // A session has a single owner. The queue is serialized and all GPU work has
 // completed when control returns to the caller. Encoder and decoder scratch is
 // reused, but self, cross and encoder KV have independent lifetimes.
@@ -11,6 +29,8 @@ final class MetalSession: V2dKernelSession {
   let gpu: MetalContext
   let metrics = V2dKernelMetrics()
   var stepsPerSubmission = 1
+  var captureLiveNBest = false
+  private(set) var lastLiveCandidates: [LiveBeamCandidate] = []
   #if os(macOS)
     var verifyDirectOnly = false
   #endif
@@ -178,7 +198,7 @@ final class MetalSession: V2dKernelSession {
     targets = try g.buffer(4 * c, "Forced tokens", shared: true)
     scores = try g.buffer(4 * c, "Forced log probabilities", shared: true)
     ancestry = try g.buffer(4 * c * 16, "Beam ancestry", shared: true)
-    path = try g.buffer(8 * c * 17, "Beam paths", shared: true)
+    path = try g.buffer(8 * c * 24, "Beam paths", shared: true)
     frontend = try encoderPositions.map {
       try MetalFrontend(m, gpu: g, day: day, positions: $0, columns: temporary.storage, output: second)
     }
@@ -874,9 +894,21 @@ final class MetalSession: V2dKernelSession {
     try search(committed: committed, beam: beam, final: final, maxTokens: maxTokens, input: nil)
   }
 
+  func searchLiveNBest(committed: [Int], beam: Int, final: Bool, maxTokens: Int) throws
+    -> [LiveBeamCandidate]
+  {
+    let previous = captureLiveNBest
+    captureLiveNBest = true
+    defer { captureLiveNBest = previous }
+    _ = try search(committed: committed, beam: beam, final: final, maxTokens: maxTokens)
+    return lastLiveCandidates
+  }
+
   private func search(committed: [Int], beam: Int, final: Bool, maxTokens: Int, input: Quantum?) throws
     -> V2dHypothesis
   {
+    lastLiveCandidates = []
+    let capture = captureLiveNBest && beam == 3 && revisionKV == nil
     if telemetry.enabled { telemetry.silentArrival = !gate.active && !final && revisionKV == nil }
     if options.ctcGated && gate.skip(committed: committed, final: final, revision: revisionKV != nil) {
       telemetry.skippedTotal += 1
@@ -888,6 +920,9 @@ final class MetalSession: V2dKernelSession {
     let budget = maxTokens - committed.count
     try begin(prefix, width: beam, extra: budget - 1)
     let state = gpu.control.u32
+    // begin clears the Beam header. At width three, ids[3] is free even
+    // in draft sessions. Both direct and indirect selectors read buffer 7.
+    if capture { state[11] = 3 }
     let bound = Int(Float(pow(Double(budget), 0.2)).bitPattern)
     let indirect = try commands(beam: beam, prefix: prefix.count, budget: budget, final: final, bound: bound)
     if indirect != nil { indirectSearches += 1 }
@@ -895,7 +930,7 @@ final class MetalSession: V2dKernelSession {
     // by groups of three children. Each row sees just its own path. The selector
     // verifies the surviving parents at each level independently. A miss
     // at either level leaves that ordinary expansion armed.
-    let eligible = options.beamDraft && indirect != nil && revisionKV == nil && !final && beam == 3
+    let eligible = !capture && options.beamDraft && indirect != nil && revisionKV == nil && !final && beam == 3
       && spec.decoderFfnDim % 32 == 0
       && budget > 1 && priorSeeds.count == 3
       && (1...13).contains(prefix.count) && prefix.count + 3 <= m.cacheSize && m.dModel >= 512
@@ -996,7 +1031,7 @@ final class MetalSession: V2dKernelSession {
                           pruned: SIMD4(state[28], state[29], state[30], state[31]))
     if options.beamDraft && revisionKV == nil {
       priorPrefix = prefix
-      priorSeeds = indirect != nil && beam == 3 && state[2] > 1
+      priorSeeds = !capture && indirect != nil && beam == 3 && state[2] > 1
         ? (13...15).map { Int(state[$0]) } : []
       afterCommit.removeAll(keepingCapacity: true)
       if !priorSeeds.isEmpty {
@@ -1025,7 +1060,26 @@ final class MetalSession: V2dKernelSession {
       }
     }
     if indirect != nil { indirectSteps += Int(state[2]) - 1 - accepted }
-    return try readResult(committed: committed, budget: budget)
+    let result = try readResult(committed: committed, budget: budget)
+    if capture {
+      // Beam.ids[4] holds the count, ids[5...7] the lengths, sums[3...5]
+      // the ranks. A capped live result is separate from these terminals.
+      let count = Int(state[12])
+      guard count <= 3 else { throw BenchError("Invalid Metal terminal count") }
+      lastLiveCandidates = try (0..<count).map { r in
+        let slot = 16 + r, length = Int(state[13 + r])
+        let rank = gpu.control.fp32[19 + r]
+        guard length < budget, length < m.cacheSize, rank.isFinite else {
+          throw BenchError("Invalid Metal terminal rank or length")
+        }
+        let hypothesis = try readPath(committed: committed, slot: slot, length: length, budget: budget)
+        let stopLP = path.fp32[2 * (slot * m.cacheSize + length) + 1]
+        guard hypothesis.stop != nil, stopLP.isFinite else { throw BenchError("Invalid Metal terminal") }
+        return LiveBeamCandidate(hypothesis: hypothesis, stopLogProb: Double(stopLP),
+                                 rankScore: Double(rank), committedCount: committed.count)
+      }
+    }
+    return result
   }
 
   private func readResult(committed: [Int], budget: Int) throws -> V2dHypothesis {
@@ -1036,6 +1090,10 @@ final class MetalSession: V2dKernelSession {
       throw BenchError("Invalid or nonfinite Metal beam result")
     }
     if metrics.enabled { metrics.steps += Int(state[2]) - 1 }
+    return try readPath(committed: committed, slot: slot, length: length, budget: budget)
+  }
+
+  private func readPath(committed: [Int], slot: Int, length: Int, budget: Int) throws -> V2dHypothesis {
     var ids = committed
     var lp = Array(repeating: 0.0, count: committed.count)
     for i in 0..<length {

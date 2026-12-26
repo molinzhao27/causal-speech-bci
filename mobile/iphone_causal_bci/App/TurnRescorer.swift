@@ -17,6 +17,154 @@ protocol ExternalTurnRescorer: AnyObject {
     func score(candidates: [String], format: Qwen35Format) throws -> [Double]
 }
 
+protocol IncrementalTurnRescorer: ExternalTurnRescorer {
+    func resetTurn()
+    func prefillPrefix(committedWords: [String], format: Qwen35Format) throws
+    func scoreIncremental(candidates: [String], format: Qwen35Format, includeSuffix: Bool,
+                          commitCommittedWords: [String]?) throws -> [Double]
+}
+
+#if QWEN35_METAL
+extension Qwen35PrefixSession: IncrementalTurnRescorer {
+    func score(candidates: [String], format: Qwen35Format) throws -> [Double] {
+        try score(candidates: candidates, format: format, includeSuffix: true, commitCommittedWords: nil)
+    }
+
+    func scoreIncremental(candidates: [String], format: Qwen35Format, includeSuffix: Bool,
+                          commitCommittedWords: [String]?) throws -> [Double] {
+        try score(candidates: candidates, format: format, includeSuffix: includeSuffix,
+                  commitCommittedWords: commitCommittedWords)
+    }
+}
+#endif
+
+struct LiveRescoreConfig: Equatable {
+    var format: Qwen35Format
+    var lambda, beta: Double
+    var hysteresisDelta: Double = 0.15
+    var commitConfidence: Double = 0.75
+
+    static let qwen08B = Self(format: .spokenPrompt, lambda: 0.60, beta: 0.0)
+    static let qwen2B = Self(format: .sentPeriod, lambda: 0.60, beta: 0.0)
+
+    func validate() throws {
+        guard lambda.isFinite, lambda >= 0, beta.isFinite,
+              hysteresisDelta.isFinite, hysteresisDelta >= 0,
+              commitConfidence.isFinite, commitConfidence > 0, commitConfidence <= 1
+        else { throw BenchError("Invalid live scoring settings.") }
+    }
+}
+
+struct LiveRescoreCandidate {
+    let hypothesis: V2dHypothesis
+    let acousticTailSum: Double
+    let text: String
+}
+
+struct LiveRescoreDecision {
+    let hypothesis: V2dHypothesis
+    let acceptedRewrite: Bool
+    let bypassedAcousticHysteresis: Bool
+    let candidateCount: Int
+    let lmMs: Double
+}
+
+final class LiveIncrementalRescorer {
+    let config: LiveRescoreConfig
+    let lm: IncrementalTurnRescorer
+
+    init(config: LiveRescoreConfig, lm: IncrementalTurnRescorer) throws {
+        try config.validate()
+        self.config = config
+        self.lm = lm
+    }
+
+    static func deduplicate(_ candidates: [LiveRescoreCandidate]) throws -> [LiveRescoreCandidate] {
+        // Use the same path deduplication, log marginal and tie order as at
+        // release. Recover the representative's original stop and token scores.
+        let finished = candidates.filter { $0.hypothesis.stop != nil }
+        let paths = try TurnRescorer.deduplicate(finished.map {
+            .init(tokens: $0.hypothesis.ids, rawLogProb: $0.acousticTailSum, text: $0.text)
+        })
+        return paths.map { path in
+            let representative = finished.first { $0.hypothesis.ids == path.tokens }!
+            return .init(hypothesis: representative.hypothesis, acousticTailSum: path.rawLogProb, text: path.text)
+        }
+    }
+
+    func select(candidates: [LiveRescoreCandidate], committed: [Int], committedWords: [String],
+                currentDisplay: [Int], currentDisplayText: String?,
+                displayTailAcoustic: (() throws -> Double)?) throws -> LiveRescoreDecision? {
+        try Task.checkCancellation()
+        let paths = try Self.deduplicate(candidates)
+        guard let first = paths.first else { return nil }
+        guard paths.allSatisfy({ $0.hypothesis.ids.starts(with: committed) &&
+                                $0.hypothesis.logProbs.count == $0.hypothesis.ids.count })
+        else { throw BenchError("Invalid live beam prefix or token scores.") }
+
+        let oldWords = currentDisplayText.map(normalizedWords) ?? []
+        let words = paths.map { $0.text.split(separator: " ").map(String.init) }
+        let compareDisplay = !oldWords.isEmpty && currentDisplay.starts(with: committed)
+            && words.contains { !$0.starts(with: oldWords) }
+        if paths.count == 1 && !compareDisplay {
+            return .init(hypothesis: first.hypothesis, acceptedRewrite: true,
+                         bypassedAcousticHysteresis: false, candidateCount: 1, lmMs: 0)
+        }
+
+        // A missing display is a comparator only. Score it in the same batch,
+        // but never include it in the beam posterior or the candidate count.
+        var texts = paths.map(\.text)
+        let displayText = oldWords.joined(separator: " ")
+        let displayIndex = texts.firstIndex(of: displayText)
+        var displayAcoustic: Double?
+        if compareDisplay, displayIndex == nil, let displayTailAcoustic {
+            displayAcoustic = try displayTailAcoustic()
+            texts.append(displayText)
+        }
+        let start = clockMs()
+        let scores = try lm.scoreIncremental(candidates: texts, format: config.format, includeSuffix: false,
+                                             commitCommittedWords: committedWords)
+        let lmMs = clockMs() - start
+        try Task.checkCancellation()
+        guard scores.count == texts.count else { throw BenchError("Incomplete live scores.") }
+        func jointScore(_ acoustic: Double, _ index: Int, _ count: Int) throws -> Double {
+            let value = acoustic + config.lambda * scores[index] + config.beta * Double(count)
+            guard value.isFinite else { throw BenchError("Nonfinite live score.") }
+            return value
+        }
+        let joint = try paths.indices.map { try jointScore(paths[$0].acousticTailSum, $0, words[$0].count) }
+        let winner = joint.indices.max { joint[$0] < joint[$1] }!
+        let best = paths[winner].hypothesis
+        let displayJoint = try displayIndex.map { joint[$0] }
+            ?? displayAcoustic.map { try jointScore($0, paths.count, oldWords.count) }
+        if compareDisplay && !words[winner].starts(with: oldWords) {
+            let length = max(1, best.ids.count - committed.count + 1)
+            guard let displayJoint, (joint[winner] - displayJoint) / Double(length) >= config.hysteresisDelta else {
+                return .init(hypothesis: displayIndex.map { paths[$0].hypothesis } ?? best,
+                             acceptedRewrite: false, bypassedAcousticHysteresis: true,
+                             candidateCount: paths.count, lmMs: lmMs)
+            }
+        }
+
+        // Once a path diverges it contributes no mass to any longer prefix.
+        let weights = joint.map { exp($0 - joint[winner]) }
+        let total = weights.reduce(0, +)
+        var logProbs = best.logProbs
+        var matching = Array(paths.indices)
+        for t in committed.count..<best.ids.count {
+            matching.removeAll {
+                let ids = paths[$0].hypothesis.ids
+                return ids.count <= t || ids[t] != best.ids[t]
+            }
+            let mass = matching.reduce(0.0) { $0 + weights[$1] } / total
+            logProbs[t] = max(logProbs[t], log(max(mass, 1e-12)))
+        }
+        return .init(hypothesis: V2dHypothesis(ids: best.ids, logProbs: logProbs, stop: best.stop),
+                     acceptedRewrite: true, bypassedAcousticHysteresis: true,
+                     candidateCount: paths.count, lmMs: lmMs)
+    }
+}
+
 struct TurnRescoreConfig: Equatable {
     var format: Qwen35Format
     var beam: Int
@@ -248,8 +396,12 @@ struct Qwen35Pack: Equatable {
     }
 
     func load() throws -> ExternalTurnRescorer {
+        try loadIncremental()
+    }
+
+    func loadIncremental() throws -> IncrementalTurnRescorer {
         #if QWEN35_METAL
-        return try Qwen35MetalEngine(directory: directory)
+        return try Qwen35MetalEngine(directory: directory).makePrefixSession()
         #else
         throw BenchError("This build does not include the Qwen3.5 engine. Turn-end scoring is off.")
         #endif

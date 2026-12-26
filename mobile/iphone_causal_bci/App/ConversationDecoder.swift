@@ -198,6 +198,15 @@ final class ConversationDecoder {
     private(set) var beam: Int
     let model: StudioModel
     private(set) var turnRescorer: TurnRescorer?
+    private(set) var liveRescorer: LiveIncrementalRescorer?
+    private var prefetchedHoldKey = -1
+    private var incrementalLM: IncrementalTurnRescorer? {
+        liveRescorer?.lm ?? (turnRescorer?.lm as? IncrementalTurnRescorer)
+    }
+
+    #if SIRLOIN_METAL
+    private var metalSession: MetalSession? { runtime.kernels as? MetalSession }
+    #endif
 
     #if os(macOS)
     // The verification executable can independently rescore every winning
@@ -250,6 +259,34 @@ final class ConversationDecoder {
 
     func disableTurnRescore() { turnRescorer = nil }
 
+    func enableLiveIncrementalRescore(lm: IncrementalTurnRescorer, config: LiveRescoreConfig) throws {
+        guard day == nil, !gate.speaking else { throw BenchError("Finish the current take before changing the LM.") }
+        guard beam == 3 else { throw BenchError("Live scoring requires Beam-3 search.") }
+        #if SIRLOIN_METAL
+        guard metalSession != nil else { throw BenchError("Live scoring requires a Metal decoder.") }
+        liveRescorer = try LiveIncrementalRescorer(config: config, lm: lm)
+        #else
+        throw BenchError("Live scoring requires the Metal build.")
+        #endif
+    }
+
+    func disableLiveIncrementalRescore() {
+        liveRescorer = nil
+        #if SIRLOIN_METAL
+        metalSession?.captureLiveNBest = false
+        #endif
+    }
+
+    private func resetIncrementalTurn() {
+        let active = incrementalLM
+        active?.resetTurn()
+        // The two modes can share a session or use different model packs.
+        if let other = turnRescorer?.lm as? IncrementalTurnRescorer, other !== active {
+            other.resetTurn()
+        }
+        prefetchedHoldKey = -1
+    }
+
     func updateGate(fixedThreshold: Bool, extendedHold: Bool) {
         threshold = fixedThreshold ? 0.35 : (model.calibratedThreshold ?? 0.35)
         gate.extendedHold = extendedHold
@@ -260,6 +297,7 @@ final class ConversationDecoder {
         if width == beam { return }
         try runtime.prepareBenchmarkMode(width == 3 ? .beam3 : .greedy)
         beam = width
+        if width != 3 { disableLiveIncrementalRescore() }
     }
 
     // Exercise both the encoder and the indirect search once. The editor
@@ -280,6 +318,7 @@ final class ConversationDecoder {
     }
 
     func rewind(after quiet: QuietContext? = nil) {
+        resetIncrementalTurn()
         day = nil
         boundDay = nil
         encoded = 0
@@ -321,6 +360,7 @@ final class ConversationDecoder {
     }
 
     private func restart(day: Int, limit: Int) throws {
+        resetIncrementalTurn()
         try runtime.reset(day: day)
         self.day = day
         boundDay = day
@@ -336,24 +376,87 @@ final class ConversationDecoder {
         }
     }
 
+    private func propagateInterruption(_ error: Error) throws {
+        if error is CancellationError || error is MetalBackgroundError { throw error }
+        #if SIRLOIN_METAL
+        if MetalBackgroundError.matches(error) { throw MetalBackgroundError() }
+        #endif
+    }
+
+    private func prefillDuringHold(_ result: ConversationPrediction) throws {
+        // A hold can break and approach release again at a later frame.
+        // Latch the first attempt until the turn or encoder window resets.
+        guard liveRescorer == nil, gate.speaking, result.endpoint == nil,
+              result.holdGoal > 0, result.hold == result.holdGoal - 1, prefetchedHoldKey == -1,
+              let scorer = turnRescorer, let lm = scorer.lm as? IncrementalTurnRescorer else { return }
+        let words = normalizedWords(runtime.tokenizer.text(display.committed))
+        guard !words.isEmpty else { return }
+        prefetchedHoldKey = encoded
+        do {
+            try lm.prefillPrefix(committedWords: words, format: scorer.config.format)
+        } catch {
+            try propagateInterruption(error)
+            // A speculative prefill failure still permits a cold endpoint pass.
+            lm.resetTurn()
+        }
+    }
+
+    #if SIRLOIN_METAL
+    private func liveDecision(prefix: [Int]) throws -> LiveRescoreDecision? {
+        guard let liveRescorer, beam == 3, let metalSession else { return nil }
+        let candidates = metalSession.lastLiveCandidates.map {
+            LiveRescoreCandidate(hypothesis: $0.hypothesis, acousticTailSum: $0.acousticTailSum,
+                                 text: runtime.tokenizer.text($0.hypothesis.ids))
+        }
+        let visible = display.display
+        do {
+            return try liveRescorer.select(candidates: candidates, committed: prefix,
+                committedWords: normalizedWords(runtime.tokenizer.text(prefix)),
+                currentDisplay: visible, currentDisplayText: runtime.tokenizer.text(visible),
+                displayTailAcoustic: { [runtime, beam] in
+                    let tail = visible.dropFirst(prefix.count)
+                    return try runtime.scoreTail(committed: prefix, tail: tail, beam: beam) * Double(tail.count + 1)
+                })
+        } catch {
+            try propagateInterruption(error)
+            disableLiveIncrementalRescore()
+            return nil
+        }
+    }
+    #endif
+
     private func propose(_ joined: V2dHypothesis? = nil) throws
         -> (words: [String], stable: Int, stop: ConversationGate.Stop?, capped: Bool) {
         let prefix = display.committed
-        let hyp = try joined ?? runtime.decode(committed: prefix, beam: beam, final: false, maxTokens: budget)
+        let whisper = try joined ?? runtime.decode(committed: prefix, beam: beam, final: false, maxTokens: budget)
         #if os(macOS)
-        try verifySearch?(hyp)
+        try verifySearch?(whisper)
         #endif
+        #if SIRLOIN_METAL
+        let decision = try liveDecision(prefix: prefix)
+        #else
+        let decision: LiveRescoreDecision? = nil
+        #endif
+        let hyp = decision?.hypothesis ?? whisper
+        let accepted = decision?.acceptedRewrite ?? true
         let capped = hyp.stop == nil || hyp.ids.count >= budget
-        if !capped {
-            try display.update(hyp, final: false, tokenizer: runtime.tokenizer) {
-                try runtime.scoreTail(committed: prefix, tail: $0, beam: beam)
+        if accepted && !capped {
+            var previous = true
+            try display.update(hyp, final: false, tokenizer: runtime.tokenizer) { tail in
+                if decision?.bypassedAcousticHysteresis == true {
+                    // update scores the old tail first, then the new one.
+                    // A finite positive margin preserves the joint decision.
+                    defer { previous = false }
+                    return previous ? 0 : 1
+                }
+                return try runtime.scoreTail(committed: prefix, tail: tail, beam: beam)
             }
         }
         let words = normalizedWords(runtime.tokenizer.text(display.display))
         let stable = normalizedWords(runtime.tokenizer.text(display.committed)).count
         // A rejected rewrite or length cap supplies no stop evidence. An
         // empty local WAIT can support quiet on the visible carried text.
-        let stop = !capped && display.display == hyp.ids ? hyp.stop : nil
+        let stop = accepted && !capped && display.display == hyp.ids ? hyp.stop : nil
         return (words, stable, stop, capped)
     }
 
@@ -385,10 +488,7 @@ final class ConversationDecoder {
             }
             return .scored(score)
         } catch {
-            if error is CancellationError || error is MetalBackgroundError { throw error }
-            #if SIRLOIN_METAL
-            if MetalBackgroundError.matches(error) { throw MetalBackgroundError() }
-            #endif
+            try propagateInterruption(error)
             // A failed optional pass must never erase a completed live turn
             // or the preceding conversation.
             disableTurnRescore()
@@ -419,6 +519,10 @@ final class ConversationDecoder {
         // Idle uses at most 144 bins. During speech a mixed arrival keeps
         // the outgoing transform. The first whole quantum from a new session
         // uses its frozen calibration without discarding attention or text.
+        #if SIRLOIN_METAL
+        // Covers both joined append/search and separate wake or replay decoding.
+        metalSession?.captureLiveNBest = liveRescorer != nil && beam == 3
+        #endif
         var joined: V2dHypothesis?
         if !gate.speaking && (dayStart > 0 || day != recordingDay || encoded + count > 144) {
             try restart(day: recordingDay, limit: 9)
@@ -454,6 +558,9 @@ final class ConversationDecoder {
                                   verifiedQuietStop: quietStop)
         result.refreshed = refreshed
         if !gate.speaking {
+            // Release must score with the current prefix before clearing it.
+            // Also clear on four empty proposals and interrupted releases.
+            defer { resetIncrementalTurn() }
             if let turnRescorer, result.endpoint == .eos || result.endpoint == .quiet {
                 // Score only the observed cross KV, before releasing this turn.
                 result.turnOutcome = try rescore(turnRescorer, proposal.words, displayed: result.words)
@@ -480,6 +587,7 @@ final class ConversationDecoder {
             gate.rollover(replay: replay, display: result.words)
             gate.updateHold(&result)
         }
+        try prefillDuringHold(result)
         return result
     }
 }

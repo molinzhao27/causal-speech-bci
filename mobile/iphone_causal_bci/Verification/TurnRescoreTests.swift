@@ -187,6 +187,140 @@ struct TurnRescoreTests {
         }
     }
 
+    private final class MockIncrementalRescorer: IncrementalTurnRescorer {
+        let modelName = "Mock incremental", weightBytes = 0
+        var resetCalls = 0, prefillCalls = 0, scoreCalls = 0
+        var lastCommittedWords: [String]?
+        var lastIncludeSuffix: Bool?
+        var lastCandidates = [String]()
+        var values = [Bool: [String: Double]]()
+
+        func resetTurn() {
+            resetCalls += 1
+            lastCommittedWords = nil
+        }
+
+        func prefillPrefix(committedWords: [String], format: Qwen35Format) {
+            prefillCalls += 1
+            lastCommittedWords = committedWords
+        }
+
+        func score(candidates: [String], format: Qwen35Format) throws -> [Double] {
+            try scoreIncremental(candidates: candidates, format: format, includeSuffix: true,
+                                 commitCommittedWords: nil)
+        }
+
+        func scoreIncremental(candidates: [String], format: Qwen35Format, includeSuffix: Bool,
+                              commitCommittedWords: [String]?) throws -> [Double] {
+            scoreCalls += 1
+            lastIncludeSuffix = includeSuffix
+            lastCommittedWords = commitCommittedWords
+            lastCandidates = candidates
+            return try candidates.map { text in
+                guard let score = values[includeSuffix]?[text] else {
+                    throw BenchError("Missing mock score for \(text), suffix \(includeSuffix)")
+                }
+                return score
+            }
+        }
+    }
+
+    private static func incremental() throws {
+        let config = LiveRescoreConfig.qwen08B
+        for (cfg, format) in [(config, Qwen35Format.spokenPrompt), (.qwen2B, .sentPeriod)] {
+            try cfg.validate()
+            try check(cfg.format == format && cfg.lambda == 0.6 && cfg.beta == 0 &&
+                      cfg.hysteresisDelta == 0.15 && cfg.commitConfidence == 0.75, "live defaults \(format)")
+        }
+        for (key, invalid) in [(\LiveRescoreConfig.lambda, [-1.0, .nan]), (\.beta, [.nan]),
+                               (\.hysteresisDelta, [-0.1, .nan]), (\.commitConfidence, [0, 1.01, .nan])] {
+            for value in invalid {
+                var bad = config
+                bad[keyPath: key] = value
+                try rejects("invalid live \(key)") { try bad.validate() }
+            }
+        }
+
+        let tokenizer = BPETokenizer(bytes: ["also", "ozone", " depletion", " layer", "the ", " OZONE depletion!"].map {
+            Data($0.utf8)
+        }, cleanup: false)
+        let ozone = V2dHypothesis(ids: [1, 2], logProbs: [log(0.55), -1], stop: .wait)
+        let also = V2dHypothesis(ids: [0, 2], logProbs: [log(0.45), -0.5], stop: .eos)
+        let layer = V2dHypothesis(ids: [1, 3], logProbs: [log(0.55), -1.5], stop: .wait)
+        func path(_ hyp: V2dHypothesis, _ sum: Double) -> LiveRescoreCandidate {
+            .init(hypothesis: hyp, acousticTailSum: sum, text: tokenizer.text(hyp.ids))
+        }
+        let weak = path(.init(ids: [5], logProbs: [-1], stop: .eos), -1002)
+        let unfinished = path(.init(ids: [1], logProbs: [0]), 0)
+        let merged = try LiveIncrementalRescorer.deduplicate([unfinished, weak, path(also, -1001),
+                                                             path(ozone, -1000), weak])
+        try check(merged.map(\.text) == ["ozone depletion", "also depletion"], "only finished normalized paths")
+        try check(merged[0].hypothesis.ids == ozone.ids && merged[0].hypothesis.stop == ozone.stop &&
+                  merged[0].hypothesis.logProbs == ozone.logProbs &&
+                  abs(merged[0].acousticTailSum - (-1000 + log1p(exp(-2.0)))) < 1e-12,
+                  "live log marginal counts each path once and preserves the strongest hypothesis")
+
+        let lm = MockIncrementalRescorer()
+        let scorer = try LiveIncrementalRescorer(config: config, lm: lm)
+        // Without the WAIT term the shorter tail wins (-0.2 vs -0.5).
+        // The already committed token and length-normalized rank are excluded.
+        let short = LiveBeamCandidate(hypothesis: .init(ids: [4, 1], logProbs: [-9, -0.2], stop: .wait),
+                                      stopLogProb: -4, rankScore: -1, committedCount: 1)
+        let long = LiveBeamCandidate(hypothesis: .init(ids: [4, 1, 2], logProbs: [-9, -0.2, -0.3], stop: .eos),
+                                     stopLogProb: -0.1, rankScore: -2, committedCount: 1)
+        try check(abs(short.acousticTailSum + 4.2) < 1e-12 && abs(long.acousticTailSum + 0.6) < 1e-12,
+                  "preserve exact stop evidence in acoustic tail")
+        lm.values[false] = ["the ozone": -1, "the ozone depletion": -1]
+        let stopped = try scorer.select(candidates: [short, long].map { path($0.hypothesis, $0.acousticTailSum) },
+                                        committed: [4], committedWords: ["the"], currentDisplay: [],
+                                        currentDisplayText: nil, displayTailAcoustic: nil)
+        try check(stopped?.hypothesis.ids == long.hypothesis.ids && lm.lastCommittedWords == ["the"] &&
+                  lm.lastIncludeSuffix == false, "stop evidence prevents premature truncation")
+
+        // The current display is missing from the beam. Its acoustic score
+        // leads by 0.78 nats, but the LM favors the correction by 16.26.
+        lm.values[false] = ["ozone depletion": -1, "ozone layer": -12, "also depletion": -17.26]
+        let before = lm.scoreCalls
+        var forced = 0
+        let correction = try scorer.select(candidates: [path(ozone, -2.78), path(layer, -3)],
+            committed: [], committedWords: [], currentDisplay: also.ids, currentDisplayText: "also depletion",
+            displayTailAcoustic: { forced += 1; return -2 })
+        try check(correction?.acceptedRewrite == true && correction?.bypassedAcousticHysteresis == true &&
+                  correction?.hypothesis.ids == ozone.ids && correction?.candidateCount == 2,
+                  "joint score rewrites also depletion to ozone depletion")
+        try check(lm.scoreCalls == before + 1 && forced == 1 && lm.lastIncludeSuffix == false &&
+                  lm.lastCandidates == ["ozone depletion", "ozone layer", "also depletion"],
+                  "missing display joins the same open-ended LM batch")
+
+        // A 0.36 nat gain over two tokens and a stop is only 0.12 per token.
+        lm.values[false] = ["ozone depletion": -1, "also depletion": -2.9]
+        let noisy = try scorer.select(candidates: [path(also, -2), path(ozone, -2.78)],
+            committed: [], committedWords: [], currentDisplay: also.ids, currentDisplayText: "also depletion",
+            displayTailAcoustic: { throw BenchError("Forced an in-beam display") })
+        try check(noisy?.acceptedRewrite == false && lm.lastIncludeSuffix == false &&
+                  lm.lastCandidates == ["also depletion", "ozone depletion"], "reject small joint rewrite gain")
+
+        // No individual path clears 0.75. Only the shared first token has
+        // enough posterior mass (0.60 + 0.38) to commit after three updates.
+        lm.values[false] = ["ozone depletion": log(0.60) / config.lambda,
+                            "ozone layer": log(0.38) / config.lambda, "also depletion": log(0.02) / config.lambda]
+        guard let decision = try scorer.select(candidates: [path(ozone, -3), path(layer, -3), path(also, -3)],
+            committed: [], committedWords: [], currentDisplay: [], currentDisplayText: nil, displayTailAcoustic: nil)
+        else { throw BenchError("Missing joint live decision") }
+        let winner = decision.hypothesis
+        try check(lm.lastIncludeSuffix == false && winner.ids == ozone.ids && winner.logProbs.count == 2 &&
+                  ozone.logProbs[0] < log(0.75) && winner.logProbs[0] >= log(0.75) &&
+                  abs(winner.logProbs[0] - log(0.98)) < 1e-12 && abs(winner.logProbs[1] - log(0.60)) < 1e-12,
+                  "posterior follows complete prefixes, including before and after divergence")
+        var joint = V2dDisplay(.confidence), raw = V2dDisplay(.confidence)
+        for step in 1...3 {
+            try raw.update(ozone, final: false, tokenizer: tokenizer) { _ in 0 }
+            try joint.update(winner, final: false, tokenizer: tokenizer) { _ in 0 }
+            try check(raw.committed.isEmpty && joint.committed == (step == 3 ? [1] : []),
+                      "only joint confidence commits ozone on update three")
+        }
+    }
+
     private static func archived(_ cache: ValidationBeamCache, lm: MockLookupRescorer) throws {
         let config = lm.model.config
         var fixed = 0, cv = 0, mbr = 0, total = 0
@@ -232,6 +366,7 @@ struct TurnRescoreTests {
             let options = try Arguments(Array(CommandLine.arguments.dropFirst()))
             try math()
             try discovery()
+            try incremental()
             let cache = try options.cache.map(ValidationBeamCache.read)
             let lm = try options.lookup.map(MockLookupRescorer.read)
             if let cache, let lm { try archived(cache, lm: lm) }
