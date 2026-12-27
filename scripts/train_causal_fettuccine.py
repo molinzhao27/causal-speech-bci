@@ -4,6 +4,9 @@
 Strictly enforces `--val-only` and hard-verifies historical alignment provenance
 (`scope == "past_only_from_scratch"`, `manifest == split`, exact `npz_sha256`,
 explicitly rejecting `f4c4b15b8510*`).
+
+Under single-node torchrun, --batch-size is global and --micro-batch-size
+is per rank. Each rank replays the same audio batch on rehearsal steps.
 """
 from __future__ import annotations
 
@@ -11,14 +14,15 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import pickle
 import shutil
 import subprocess
 import sys
 import threading
 import time
-from contextlib import ExitStack, contextmanager
-from datetime import datetime, timezone
+from contextlib import ExitStack, contextmanager, nullcontext
+from datetime import datetime, timedelta, timezone
 from itertools import islice
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -27,7 +31,9 @@ from typing import Callable
 import h5py
 import numpy as np
 import torch
+import torch.distributed as dist
 from torch.nn import functional as F
+from torch.nn.parallel import DistributedDataParallel
 from transformers.modeling_outputs import BaseModelOutput
 from transformers import WhisperForConditionalGeneration, WhisperTokenizerFast
 
@@ -941,6 +947,56 @@ def parse_audio_stretch_range(spec: str) -> tuple[float, float]:
     return lo, hi
 
 
+class _MicrobatchLoss(torch.nn.Module):
+    """Run each custom encoder/decoder loss inside DDP's forward/backward boundary."""
+
+    def __init__(self, student):
+        super().__init__()
+        self.student = student
+
+    def forward(self, compute, start):
+        loss, metrics = compute(start)
+        if not loss.requires_grad:
+            # Empty tail shard or rehearsal before LoRA activation. Trigger the
+            # reducer on a parameter also used by every nonempty neural batch.
+            loss = loss + self.student.adapter.project.weight.flatten()[0] * 0
+        return loss, metrics
+
+
+def _backward_microbatch(compute, start, ddp, *, sync, scale=1, rehearsal=False):
+    if ddp is None:
+        loss, metrics = compute(start)
+        if not rehearsal or loss.requires_grad:
+            loss.backward()
+    else:
+        with (nullcontext() if sync else ddp.no_sync()):
+            loss, metrics = ddp(compute, start)
+            (loss * scale).backward()
+    return metrics.detach()
+
+
+def _accumulate_neural(compute, n_local, micro_batch, metric_names, device, ddp, audio_backward):
+    # Neural losses use global denominators. Undo DDP's averaging for these
+    # disjoint contributions only. Rehearsal is replicated and already normalized.
+    world = ddp.process_group.size() if ddp is not None else 1
+
+    def empty_shard(start):
+        zeros = torch.zeros(len(metric_names), device=device)
+        return zeros[0], zeros
+
+    rows = []
+    for lo in range(0, max(1, n_local), micro_batch):
+        sync = lo + micro_batch >= n_local and audio_backward is None
+        rows.append(_backward_microbatch(compute if n_local else empty_shard, lo, ddp, sync=sync, scale=world))
+    if audio_backward is not None:
+        audio_backward()
+    metrics = torch.stack(rows)
+    if ddp is not None:
+        metrics = metrics.sum(0, keepdim=True)
+        dist.all_reduce(metrics)
+    return metrics
+
+
 class AudioRehearsal:
     """Stream packed mels and accumulate clean-speech gradients on selected neural steps."""
 
@@ -1020,14 +1076,15 @@ class AudioRehearsal:
             x = x + torch.from_numpy(noise)
         return x
 
-    def backward(self, model, prompt, rng, device, *, stem_aligner: StemAligner | None = None):
+    def backward(self, model, prompt, rng, device, *, stem_aligner: StemAligner | None = None, ddp=None):
         """Normalize CE over all supervised tokens and CTC over all sampled utterances."""
         args = self.args
         ids = rng.integers(len(self.targets), size=args.audio_rehearsal_batch_size)
         n_tokens = sum(len(self.targets[i]) for i in ids)
         totals = torch.zeros(2, device=device)
         max_mel_frames = max(2, 2 * (model.whisper.model.encoder.embed_positions.num_embeddings - model.prefix_sink_bins) - 1)
-        for start in range(0, len(ids), args.micro_batch_size):
+
+        def compute(start):
             rows = ids[start:start + args.micro_batch_size]
             mels = [torch.from_numpy(self.frames[self.offsets[i]:self.offsets[i + 1]].T) for i in rows]
             if self.has_aug:
@@ -1048,10 +1105,15 @@ class AudioRehearsal:
                         [len(seq) for seq in targets], blank=0, zero_infinity=True,
                     ) * (len(rows) / len(ids))
                 loss = args.audio_rehearsal_weight * (ce + args.audio_rehearsal_ctc_weight * ctc)
-            # A staged run can freeze every shared parameter until LoRA activation.
-            if loss.requires_grad:
-                loss.backward()
-            totals += torch.stack((ce.detach(), ctc.detach()))
+            return loss, torch.stack((ce.detach(), ctc.detach()))
+
+        for start in range(0, len(ids), args.micro_batch_size):
+            totals += _backward_microbatch(
+                compute, start, ddp, sync=start + args.micro_batch_size >= len(ids), rehearsal=True,
+            )
+        if ddp is not None:
+            dist.all_reduce(totals)
+            totals /= ddp.process_group.size()
         return totals
 
 
@@ -1265,7 +1327,7 @@ def train_dual_view_batch(
     kd_logit_mode: str = "legacy_top_k", kd_trim_teacher_flush: bool = False,
     flush_pad_bins: int = 0, kd_scale: float = 1.0, ema=None, anchors=None, day_anchor_l2=0.,
     label_smoothing=0.0, decoder_batches=None, staged_ctc_batches=None, bucket_denoms: dict | None = None,
-    async_metrics: bool = False, audio_backward=None,
+    async_metrics: bool = False, audio_backward=None, ddp=None,
     stem_aligner: StemAligner | None = None, stem_align_weight: float = 0.0,
 ):
     if kd_logit_mode not in KD_LOGIT_MODES:
@@ -1355,8 +1417,14 @@ def train_dual_view_batch(
     use_stem_align = bool(stem_aligner is not None and stem_align_weight > 0.0)
     if use_stem_align:
         metric_names.append("stem_align_loss")
-    metric_rows = []
-    for lo in range(0, len(examples), micro_batch):
+    n_total = len(examples)
+    rank = 0
+    if ddp is not None:
+        rank, world = ddp.process_group.rank(), ddp.process_group.size()
+        examples = examples[rank::world]
+        hidden_windows = hidden_windows[rank::world]
+
+    def compute(lo):
         mb_idx = lo // micro_batch
         chunk = examples[lo:lo + micro_batch]
         xs = [ex["spikes"].to(device, non_blocking=True) for ex in chunk]
@@ -1415,11 +1483,11 @@ def train_dual_view_batch(
                     [ex["ctc_target"] for ex in chunk],
                     silence_ctc_weight=silence_ctc_weight,
                     staged_ctc=ctc_staged,
-                ) * (len(chunk) / len(examples))
+                ) * (len(chunk) / n_total)
                 if crop_weight and selected:
                     crop_ctc_sum = _batched_crop_ctc_loss(model, crop_source, crops, selected, silence_ctc_weight)
                     if crop_ctc_sum is not None:
-                        ctc = ctc + crop_weight * crop_ctc_sum / len(examples)
+                        ctc = ctc + crop_weight * crop_ctc_sum / n_total
                 if ctc_mega_scale != 1.0:
                     ctc = ctc * ctc_mega_scale
             phoneme_ctc = zero
@@ -1428,7 +1496,7 @@ def train_dual_view_batch(
                     model.phoneme_loss_from_encoder(
                         enc, [ex["phoneme_target"] for ex in chunk], silence_ctc_weight, staged_ctc=phon_staged
                     )
-                    * (len(chunk) / len(examples))
+                    * (len(chunk) / n_total)
                     * phon_mega_scale
                 )
             if use_inter_ctc:
@@ -1436,7 +1504,7 @@ def train_dual_view_batch(
                     model.inter_phoneme_loss_from_encoder(
                         enc, [ex["phoneme_target"] for ex in chunk], silence_ctc_weight, staged_ctc=phon_staged
                     )
-                    * (len(chunk) / len(examples))
+                    * (len(chunk) / n_total)
                     * phon_mega_scale
                 )
             if conversation and teacher is not None and (kd_hidden_weight or kd_logit_weight or kd_dec_hidden_weight):
@@ -1568,7 +1636,7 @@ def train_dual_view_batch(
                 dec_hidden_kd = dec_hidden_kd * float(kd_scale)
             stem_align = zero
             if use_stem_align and getattr(enc, "stem_embeds", None) is not None:
-                stem_align = stem_aligner.loss(enc.stem_embeds, chunk) * (len(chunk) / len(examples))
+                stem_align = stem_aligner.loss(enc.stem_embeds, chunk) * (len(chunk) / n_total)
             loss = (
                 full_ce
                 + crop_weight * crop_ce
@@ -1580,9 +1648,8 @@ def train_dual_view_batch(
                 + inter_weight * inter_ctc
                 + float(stem_align_weight) * stem_align
             )
-        if day_anchor_l2 and lo == 0:
+        if day_anchor_l2 and lo == 0 and rank == 0:
             loss = loss + day_anchor_l2 * day_anchor_penalty(model.day_input, anchors)
-        loss.backward()
         values = [full_ce, crop_ce, hidden_kd, logit_kd, ctc, loss]
         if model.aux_phoneme_ctc_weight:
             values.append(phoneme_ctc)
@@ -1592,9 +1659,9 @@ def train_dual_view_batch(
             values.append(dec_hidden_kd)
         if use_stem_align:
             values.append(stem_align)
-        metric_rows.append(torch.stack([v.detach() for v in values]))
-    if audio_backward is not None:
-        audio_backward()
+        return loss, torch.stack([v.detach() for v in values])
+
+    metrics = _accumulate_neural(compute, len(examples), micro_batch, metric_names, device, ddp, audio_backward)
     grad_norm = torch.nn.utils.clip_grad_norm_(
         (p for p in model.parameters() if p.requires_grad), 5.0, error_if_nonfinite=not async_metrics
     )
@@ -1603,14 +1670,14 @@ def train_dual_view_batch(
         if ema is not None:
             update_ema(model, ema)
         return dict(
-            _metric_tensor=torch.stack(metric_rows),
+            _metric_tensor=metrics,
             _metric_names=metric_names,
             _grad_norm=grad_norm.detach(),
             effective_lexical_tokens=lexical,
         )
     # One host read per effective batch, retaining Python float accumulation order.
     stats = dict.fromkeys(metric_names, 0.0)
-    for row in torch.stack(metric_rows).tolist():
+    for row in metrics.tolist():
         for key, value in zip(metric_names, row, strict=True):
             stats[key] += value
     optimizer.step()
@@ -1854,6 +1921,7 @@ def train_causal_batch(
     bucket_denoms: dict | None = None,
     async_metrics: bool = False,
     audio_backward=None,
+    ddp=None,
     stem_aligner: StemAligner | None = None,
     stem_align_weight: float = 0.0,
 ) -> dict:
@@ -1875,8 +1943,10 @@ def train_causal_batch(
         if use_inter
         else ("loss", "ce_loss", "ctc_loss", "phoneme_ctc_loss")
     )
-    metric_rows = []
-    for lo in range(0, n_total, micro_batch):
+    if ddp is not None:
+        examples = examples[ddp.process_group.rank()::ddp.process_group.size()]
+
+    def compute(lo):
         chunk = examples[lo : lo + micro_batch]
         ctc_w = (len(chunk) / n_total) * ctc_mega_scale
         xs = [ex["spikes"].to(device, non_blocking=True) for ex in chunk]
@@ -1903,7 +1973,6 @@ def train_causal_batch(
                 jitter_mask=jmask,
                 sync_parts=False,
             )
-        scaled.backward()
         zero = scaled.detach().new_zeros(())
         ce_t = parts.get("ce", parts.get("ce_loss", zero))
         ctc_t = parts.get("ctc", parts.get("ctc_loss", zero))
@@ -1918,21 +1987,21 @@ def train_causal_batch(
         if use_inter:
             inter_t = parts.get("inter_ctc", zero)
             cols.append((inter_t * ctc_w).float())
-        metric_rows.append(torch.stack(cols))
-    if audio_backward is not None:
-        audio_backward()
+        return scaled, torch.stack(cols).detach()
+
+    metrics = _accumulate_neural(compute, len(examples), micro_batch, metric_names, device, ddp, audio_backward)
     grad_norm = torch.nn.utils.clip_grad_norm_(
         (p for p in model.parameters() if p.requires_grad), 5.0, error_if_nonfinite=not async_metrics
     )
     if async_metrics:
         optimizer.step()
         return dict(
-            _metric_tensor=torch.stack(metric_rows),
+            _metric_tensor=metrics,
             _metric_names=metric_names,
             _grad_norm=grad_norm.detach(),
         )
     stats = dict.fromkeys(metric_names, 0.0)
-    for row in torch.stack(metric_rows).tolist():
+    for row in metrics.tolist():
         for key, value in zip(metric_names, row, strict=True):
             stats[key] += value
     optimizer.step()
@@ -1984,10 +2053,20 @@ def _resolve_causal_epoch_stats(raw_batch_stats: list[dict]) -> list[dict]:
     return [resolved_map[i] if i in resolved_map else item for i, item in enumerate(raw_batch_stats)]
 
 
+def _gather_decodes(rows, world_size):
+    """Reassemble disjoint complete decode batches in original trial/probe order."""
+    if world_size > 1:
+        shards = [None] * world_size
+        dist.all_gather_object(shards, [(i, row) for i, row in enumerate(rows) if row is not None])
+        for shard in shards:
+            for i, row in shard:
+                rows[i] = row
+
+
 @torch.no_grad()
 def predict_full_val(model, tokenizer, split: fd.CacheSplit, indices: list[int], micro_batch: int,
                      device: torch.device, max_tokens: int, *, final_flush_pad_bins: int = 0,
-                     capacity: int | None = None) -> list[dict]:
+                     capacity: int | None = None, rank=0, world_size=1) -> list[dict]:
     model.eval()
     if not indices:
         return []
@@ -2002,7 +2081,7 @@ def predict_full_val(model, tokenizer, split: fd.CacheSplit, indices: list[int],
     ordered = sorted(enumerate(indices), key=lambda pair: (_effective_len(pair[1]), pair[0]))
     rows: list[dict | None] = [None] * len(indices)
     use_day = getattr(model, "day_input", None) is not None
-    for start in range(0, len(ordered), micro_batch):
+    for start in range(rank * micro_batch, len(ordered), world_size * micro_batch):
         batch_pairs = ordered[start : start + micro_batch]
         xs = []
         for _, i in batch_pairs:
@@ -2030,6 +2109,7 @@ def predict_full_val(model, tokenizer, split: fd.CacheSplit, indices: list[int],
                 hyp=tokenizer.decode(result.tokens, skip_special_tokens=True),
                 day=int(split.days[i]),
             )
+    _gather_decodes(rows, world_size)
     return [r for r in rows if r is not None]
 
 
@@ -2051,6 +2131,7 @@ def evaluate_val_prefixes(
     capacity: int | None = None,
     conversational: bool = False,
     max_day: int = 33,
+    rank=0, world_size=1,
 ) -> dict:
     """Measure live held-out pre-speech hallucination, prefix over-gen, and complete-word recall."""
     model.eval()
@@ -2165,7 +2246,7 @@ def evaluate_val_prefixes(
                 raise ValueError(f"No eligible historical val windows for {metric}")
             win_order = sorted(range(len(windows)), key=lambda idx: (len(windows[idx]), idx))
             win_decoded: list = [None] * len(windows)
-            for pos in range(0, len(win_order), micro_batch):
+            for pos in range(rank * micro_batch, len(win_order), world_size * micro_batch):
                 sub_order = win_order[pos : pos + micro_batch]
                 with fd.autocast(device):
                     decoded = model.greedy([windows[idx].to(device) for idx in sub_order],
@@ -2173,6 +2254,7 @@ def evaluate_val_prefixes(
                                            allow_wait=True, **day_options(model, [window_days[idx] for idx in sub_order]))
                 for orig_idx, d in zip(sub_order, decoded, strict=True):
                     win_decoded[orig_idx] = d
+            _gather_decodes(win_decoded, world_size)
             hits = sum(d.waited if metric == "midpause_5s_wait_rate" else not d.tokens for d in win_decoded)
             conv_metrics[metric] = hits / len(windows)
             conv_metrics[metric + "_n"] = len(windows)
@@ -2191,7 +2273,7 @@ def evaluate_val_prefixes(
             key=lambda k: (min(prefixes[k][1], len(recovery_probes[prefixes[k][0]][2])), k),
         )
         pref_decoded: list = [None] * len(prefixes)
-        for pos in range(0, len(pref_order), micro_batch):
+        for pos in range(rank * micro_batch, len(pref_order), world_size * micro_batch):
             sub_order = pref_order[pos : pos + micro_batch]
             batch = [prefixes[k] for k in sub_order]
             with fd.autocast(device):
@@ -2200,6 +2282,7 @@ def evaluate_val_prefixes(
                                        **day_options(model, [recovery_probes[i][4] for i, end in batch]))
             for orig_k, result in zip(sub_order, decoded, strict=True):
                 pref_decoded[orig_k] = result
+        _gather_decodes(pref_decoded, world_size)
         for (index, end), result in zip(prefixes, pref_decoded, strict=True):
             _, pause_end, _, ref, _ = recovery_probes[index]
             words = normalize(tokenizer.decode(result.tokens, skip_special_tokens=True)).split()
@@ -2233,7 +2316,7 @@ def evaluate_val_prefixes(
     probe_order = sorted(range(len(probes)), key=lambda k: (int(probes[k]["crop_bins"]), k))
     decoded_probes: list = [None] * len(probes)
     use_day = getattr(model, "day_input", None) is not None
-    for lo in range(0, len(probe_order), micro_batch):
+    for lo in range(rank * micro_batch, len(probe_order), world_size * micro_batch):
         sub_order = probe_order[lo : lo + micro_batch]
         batch = [probes[k] for k in sub_order]
         xs = [val_split.spikes(p["tid"])[:p["crop_bins"]].to(device) for p in batch]
@@ -2249,6 +2332,7 @@ def evaluate_val_prefixes(
         for orig_k, dec in zip(sub_order, decoded, strict=True):
             decoded_probes[orig_k] = dec
 
+    _gather_decodes(decoded_probes, world_size)
     for probe, dec in zip(probes, decoded_probes, strict=True):
         hyp_text = tokenizer.decode(dec.tokens, skip_special_tokens=True)
         hyp_words = normalize(hyp_text).split()
@@ -2866,6 +2950,31 @@ def parser() -> argparse.ArgumentParser:
 
 
 def run(args: argparse.Namespace) -> dict:
+    world_size = int(os.environ.get("WORLD_SIZE", "1"))
+    if world_size <= 1:
+        return _run(args, torch.device(args.device), 0, 1)
+    rank = int(os.environ["RANK"])
+    device = torch.device(args.device)
+    if device.type == "cuda":
+        device = torch.device("cuda", int(os.environ["LOCAL_RANK"]))
+        torch.cuda.set_device(device)
+    created = not dist.is_initialized()
+    if created:
+        dist.init_process_group("nccl" if device.type == "cuda" else "gloo", timeout=timedelta(minutes=60))
+    try:
+        return _run(args, device, rank, world_size)
+    finally:
+        if created:
+            dist.destroy_process_group()
+
+
+def _run(args, device, global_rank, world_size):
+    is_main = global_rank == 0
+
+    def barrier():
+        if world_size > 1:
+            dist.barrier()
+
     if args.all_days and (args.split != "val" or args.allow_test):
         raise ValueError("All-days training requires --val-only")
     if args.split == "test" and not args.allow_test:
@@ -2916,7 +3025,7 @@ def run(args: argparse.Namespace) -> dict:
         raise ValueError("--stem-align-weight must be finite and non-negative")
     if args.stem_align_weight > 0.0 and args.audio_rehearsal_cache is None:
         raise ValueError("--stem-align-weight > 0 requires --audio-rehearsal-cache")
-    out, device = args.out, torch.device(args.device)
+    out = args.out
     if args.cache is None:
         cache_name = "t12_b2t24_cache.h5" if args.dataset_preset == "t12" else "t15_b2t25_cache.h5"
         args.cache = ROOT / "data/processed" / cache_name
@@ -3111,7 +3220,10 @@ def run(args: argparse.Namespace) -> dict:
         audio_cache = None
         if args.audio_rehearsal_cache is not None:
             audio_cache = files.enter_context(h5py.File(args.audio_rehearsal_cache, "r"))
-            settings["audio_rehearsal_cache_sha256"] = align_mod.file_sha256(args.audio_rehearsal_cache)
+            digest = [align_mod.file_sha256(args.audio_rehearsal_cache) if is_main else None]
+            if world_size > 1:
+                dist.broadcast_object_list(digest, src=0)
+            settings["audio_rehearsal_cache_sha256"] = digest[0]
         settings.update(v3_settings)
         if not args.all_days:
             settings.pop("all_days")
@@ -3201,8 +3313,12 @@ def run(args: argparse.Namespace) -> dict:
                 config["teacher_ckpt"] = args.teacher_ckpt.name
             run_info["config"] = config
 
-        out.mkdir(parents=True, exist_ok=True)
-        if args.resume and (out / "run.json").exists():
+        if is_main:
+            out.mkdir(parents=True, exist_ok=True)
+        barrier()
+        resuming = args.resume and (out / "run.json").exists()
+        barrier()  # All ranks must agree before the first run.json is published.
+        if resuming:
             saved_info = {k: v for k, v in fd.read_run_info(out).items() if k not in ("versions", "eligible_conv_epochs", "best_from_parent_fallback")}
             curr_info = {k: v for k, v in run_info.items() if k not in ("versions", "eligible_conv_epochs", "best_from_parent_fallback")}
             if args.teacher_ckpt:
@@ -3246,7 +3362,7 @@ def run(args: argparse.Namespace) -> dict:
                 }
             if saved_info != curr_info:
                 raise ValueError("Resume settings, alignments, or cache split differ from the original run")
-        else:
+        elif is_main:
             if any(out.iterdir()) and not (pilot and args.resume and {p.name for p in out.iterdir()} == {"backbone"}):
                 raise ValueError("Use a new output directory or --resume (with existing run.json)")
             if not (out / "backbone" / "tokenizer.json").is_file():
@@ -3258,6 +3374,7 @@ def run(args: argparse.Namespace) -> dict:
             if args.teacher_ckpt is None:
                 fd.write_json(out / "run.json", run_info)
 
+        barrier()
         torch.manual_seed(args.seed)
         teacher = None
         had_run_json = (out / "run.json").is_file()
@@ -3270,10 +3387,11 @@ def run(args: argparse.Namespace) -> dict:
             if config.get("teacher_sha256", digest) != digest:
                 raise ValueError("Teacher checkpoint changed since the original run")
             config["teacher_sha256"] = digest
-            if args.init_from_teacher == "none":
+            if is_main and args.init_from_teacher == "none":
                 fd.write_json(out / "run.json", run_info)
-        if args.teacher_ckpt and args.init_from_teacher != "none" and not (out / "run.json").is_file():
+        if is_main and args.teacher_ckpt and args.init_from_teacher != "none" and not (out / "run.json").is_file():
             fd.write_json(out / "run.json", run_info)
+        barrier()
         try:
             load_options = {"audio_rehearsal": True} if audio_cache is not None else {}
             model, tokenizer = cw.load_causal_model(out, **load_options)
@@ -3293,9 +3411,10 @@ def run(args: argparse.Namespace) -> dict:
                     raise ValueError("Teacher checkpoint changed since the original run")
                 config["teacher_sha256"] = t_sha
                 settings["init_from_teacher_sha256"] = t_sha
-                fd.write_json(out / "run.json", run_info)
+                if is_main:
+                    fd.write_json(out / "run.json", run_info)
         except Exception:
-            if not had_run_json and (out / "run.json").is_file():
+            if is_main and not had_run_json and (out / "run.json").is_file():
                 (out / "run.json").unlink()
             raise
         digest = warm_start(model, args.init_from_ckpt, out, args.resume, split)
@@ -3303,8 +3422,17 @@ def run(args: argparse.Namespace) -> dict:
             if settings.get("init_from_ckpt_sha256", digest) != digest:
                 raise ValueError("Parent checkpoint changed since initialization")
             settings["init_from_ckpt_sha256"] = digest
-            fd.write_json(out / "run.json", run_info)
+            if is_main:
+                fd.write_json(out / "run.json", run_info)
         model.to(device)
+        # Register every potential gradient before set_epoch freezes stage-one
+        # LoRA/day/LN weights. The optimizer, EMA and exports keep the raw model.
+        ddp = None
+        if world_size > 1:
+            ddp = DistributedDataParallel(
+                _MicrobatchLoss(model), device_ids=[device.index] if device.type == "cuda" else None,
+                find_unused_parameters=True, broadcast_buffers=False,
+            )
         if anchors is not None:
             anchors = {k: v.to(device) for k, v in anchors.items()}
         opt_fused = None if args.fused_adamw else False
@@ -3384,6 +3512,8 @@ def run(args: argparse.Namespace) -> dict:
             final_flush_pad_bins=final_flush_pad_bins,
             capacity=capacity if pilot else None,
         )
+        distributed_eval = dict(rank=global_rank, world_size=world_size) if world_size > 1 else {}
+        val_kwargs.update(distributed_eval)
         eval_bs = args.eval_batch_size or args.micro_batch_size
         history, best = [], None
         if args.resume and (out / "LAST.pt").exists():
@@ -3411,11 +3541,14 @@ def run(args: argparse.Namespace) -> dict:
                 )
                 cw.restore(model, state["model"])
                 best.update(wer=fd.metrics(rows)["wer"], rows=rows, val_input=CAUSAL_VAL_INPUT, val_prefix=None)
-                fd.save_checkpoint(out / "LAST.pt", state)
-            write_log(out, history)
-            write_sync_meta(out, state)
-            if best:
-                export_best(out, best, split, config)
+                if is_main:
+                    fd.save_checkpoint(out / "LAST.pt", state)
+            if is_main:
+                write_log(out, history)
+                write_sync_meta(out, state)
+                if best:
+                    export_best(out, best, split, config)
+            barrier()
 
         if args.compile:
             fd.compile_for_training(model)
@@ -3455,7 +3588,10 @@ def run(args: argparse.Namespace) -> dict:
         )
         if teacher_warm_info is not None and teacher_warm_info.get("applied"):
             runtime_summary["warm_started"] = teacher_warm_info["copied"]
-        print(f"[runtime] {json.dumps(runtime_summary, sort_keys=True)}", file=sys.stderr, flush=True)
+        if world_size > 1:
+            runtime_summary["world_size"] = world_size
+        if is_main:
+            print(f"[runtime] {json.dumps(runtime_summary, sort_keys=True)}", file=sys.stderr, flush=True)
 
         def prefix_metrics():
             return evaluate_val_prefixes(
@@ -3464,6 +3600,7 @@ def run(args: argparse.Namespace) -> dict:
                 word_end_margin_ms=args.word_end_margin_ms, max_trials=args.prefix_eval_max_trials,
                 conversational=conv, max_day=max(split["past"]),
                 quantum_bins=args.chunk_bins if full_view else QUANTUM_BINS, capacity=val_kwargs["capacity"],
+                **distributed_eval,
             )
 
         parent_prefix = history[0]["parent_prefix"] if conv and history else {}
@@ -3481,20 +3618,23 @@ def run(args: argparse.Namespace) -> dict:
                         parent_prefix = prefix_metrics()
                         best = dict(epoch=-1, wer=parent_val_wer, model=cw.learned_state(model),
                                     rows=rows, val_prefix=parent_prefix, val_input=CAUSAL_VAL_INPUT)
-                        export_best(out, best, split, config)
+                        if is_main:
+                            export_best(out, best, split, config)
+                barrier()
 
         if conv:
             best_conv_rank = (True, best["val_prefix"]["conv_score"], -best["wer"])
 
-        for stale_snap in out.glob(".rclone_snap_*"):
-            shutil.rmtree(stale_snap, ignore_errors=True)
+        if is_main:
+            for stale_snap in out.glob(".rclone_snap_*"):
+                shutil.rmtree(stale_snap, ignore_errors=True)
         rclone_syncer = (
             AsyncCausalRcloneSyncer(
                 args.rclone_dest,
                 args.rclone_bin,
                 allow_older_remote_overwrite=args.allow_older_remote_overwrite,
             )
-            if (args.rclone_dest and args.async_rclone_sync)
+            if (is_main and args.rclone_dest and args.async_rclone_sync)
             else None
         )
         synced = False
@@ -3569,6 +3709,11 @@ def run(args: argparse.Namespace) -> dict:
             return n_full, n_crop, n_lex, n_dec_kd, n_frames, n_ctc, n_phon
 
         def _stage_batch(examples, bucket_denoms: dict | None = None):
+            # Preserve the global ordering, bucket denominators and crop RNG.
+            # Only pin and collate the examples this rank actually trains on.
+            global_examples = examples
+            if world_size > 1:
+                examples = examples[global_rank::world_size]
             for ex in examples:
                 ex["spikes"] = fd.pin_for_training(ex["spikes"], device)
                 if mixture and (args.kd_hidden_weight or args.kd_logit_weight or args.kd_dec_hidden_weight):
@@ -3592,9 +3737,11 @@ def run(args: argparse.Namespace) -> dict:
                 decoder_batches = fd.prepare_teacher_decoder_batches(
                     [ex["target"] for ex in examples], args.micro_batch_size, prompt, pad_id, max_positions, device
                 )
-            return examples, decoder_batches, staged_ctc, bucket_denoms
+            return global_examples, decoder_batches, staged_ctc, bucket_denoms
 
         def training_batches(epoch):
+            if world_size > 1 and device.type == "cuda":
+                torch.cuda.set_device(device)  # Pinning runs on the prefetch thread.
             # Only this iterator uses the epoch RNG, tokenizer and training cache during updates.
             rng = np.random.default_rng([args.seed, epoch])
             order = epoch_order(train_ids, getattr(train, "days", None), args.day_balanced_sampling, rng)
@@ -3668,17 +3815,20 @@ def run(args: argparse.Namespace) -> dict:
         try:
             for epoch in range(len(history), args.max_epochs):
                 t_ep = time.perf_counter()
-                torch.manual_seed(args.seed + epoch)
+                torch.manual_seed(args.seed + epoch * world_size + global_rank)
                 if schedule:
                     model.training_lookahead_bins = next(b for e, b in reversed(schedule) if epoch >= e)
                 lr = optimizer.set_epoch(epoch)
                 raw_batch_stats = []
                 audio_metrics = []
                 if audio is not None:
+                    # Dedicated rank-independent stream for the gate, mel IDs and augmentation.
                     audio_rng = np.random.default_rng([args.seed, epoch, 3])
 
                     def audio_backward():
-                        audio_metrics.append(audio.backward(model, prompt, audio_rng, device, stem_aligner=stem_aligner))
+                        audio_metrics.append(audio.backward(
+                            model, prompt, audio_rng, device, stem_aligner=stem_aligner, ddp=ddp,
+                        ))
 
                 crop_count = silent_count = total_seen = rescaled_count = 0
                 with fd.prefetch_iter(lambda: training_batches(epoch), args.prefetch_batches) as batches:
@@ -3705,7 +3855,7 @@ def run(args: argparse.Namespace) -> dict:
                                 kd_scale=step_kd_scale, ema=ema, anchors=anchors, day_anchor_l2=args.day_anchor_l2, label_smoothing=args.label_smoothing,
                                 decoder_batches=decoder_batches, staged_ctc_batches=staged_ctc,
                                 bucket_denoms=bucket_denoms, async_metrics=True,
-                                audio_backward=audio_backward if rehearse else None,
+                                audio_backward=audio_backward if rehearse else None, ddp=ddp,
                                 stem_aligner=stem_aligner,
                                 stem_align_weight=float(args.stem_align_weight),
                             ))
@@ -3716,7 +3866,7 @@ def run(args: argparse.Namespace) -> dict:
                                 lambda_ctc=args.lambda_ctc, label_smoothing=args.label_smoothing,
                                 silence_ctc_weight=args.silence_ctc_weight, decoder_batches=decoder_batches,
                                 bucket_denoms=bucket_denoms, async_metrics=True,
-                                audio_backward=audio_backward if rehearse else None,
+                                audio_backward=audio_backward if rehearse else None, ddp=ddp,
                                 stem_aligner=stem_aligner,
                                 stem_align_weight=float(args.stem_align_weight),
                             ))
@@ -3774,13 +3924,14 @@ def run(args: argparse.Namespace) -> dict:
                 improved = False
                 did_eval = (epoch + 1) % args.eval_every == 0 or epoch + 1 == args.max_epochs
                 if did_eval:
+                    barrier()
                     with validation_weights(model, ema):
                         rows = predict_full_val(
                             model, tokenizer, val, val_ids, eval_bs, device, args.max_tokens, **val_kwargs,
                         )
                         record["val"] = fd.metrics(rows)
                         record["val_prefix"] = prefix_metrics()
-                        if args.save_eval_snapshots:
+                        if is_main and args.save_eval_snapshots:
                             export_weights(out / f"EVAL{epoch}.pt", cw.learned_state(model), epoch, split, config)
                         improved = best is None or record["val"]["wer"] < best["wer"]
                         if conv:
@@ -3804,8 +3955,12 @@ def run(args: argparse.Namespace) -> dict:
                     selection = dict(eligible_conv_epochs=eligible_epochs, best_from_parent_fallback=best["epoch"] == -1)
                     record.update(parent_prefix=parent_prefix, **selection)
                     run_info.update(selection)
-                    fd.write_json(out / "run.json", run_info)
+                    if is_main:
+                        fd.write_json(out / "run.json", run_info)
                 history.append(record)
+                if not is_main:
+                    barrier()
+                    continue
                 should_sync = False
                 if args.rclone_dest:
                     if rclone_syncer is not None:
@@ -3863,7 +4018,11 @@ def run(args: argparse.Namespace) -> dict:
                             if need_best and (out / "BEST.pt").is_file():
                                 best_synced = True
                 print(json.dumps(record), flush=True)
+                barrier()
 
+            if not is_main:
+                barrier()
+                return json.loads((out / "summary.json").read_text())
             assert best is not None
             with validation_weights(model, ema):
                 export_weights(out / "FINAL_EMA.pt", cw.learned_state(model), history[-1]["epoch"], split, config)
@@ -3923,6 +4082,7 @@ def run(args: argparse.Namespace) -> dict:
                     skip_remote_check=remote_checked_sync,
                 ):
                     raise RuntimeError("Final rclone sync failed. Resume with the local LAST.pt to retry.")
+            barrier()
             return summary
         finally:
             if rclone_syncer is not None:
