@@ -324,13 +324,18 @@ def sirloin_ctc(model, encoder, *, row=0):
     """Sinks precede final-layer char states. The intermediate tap already removed them."""
     sinks = model.prefix_sink_bins
     end = encoder.valid_lengths_cpu[row]
-    if model.ctc_tap != "encoder" or model.inter_ctc_head is None or model.inter_ctc_layer != 6:
-        raise ValueError("Expected SIRLOIN encoder char and layer-6 phoneme heads")
+    depth = len(model.whisper.model.encoder.layers)
+    tap = model.inter_ctc_layer
+    if (model.ctc_tap != "encoder" or model.inter_ctc_head is None
+            or not 0 < tap <= depth or getattr(encoder, "inter_hidden", None) is None):
+        raise ValueError("Expected SIRLOIN encoder char and intermediate phoneme heads")
     char = model.ctc_head(encoder.last_hidden_state[row, sinks:end])
     phone = model.inter_ctc_head(encoder.inter_hidden[row, : end - sinks])
     if char.shape != (end - sinks, 28) or phone.shape != (end - sinks, 41):
         raise ValueError("Unexpected SIRLOIN CTC geometry")
-    return {"L12": char.float().log_softmax(-1), "L6": phone.float().log_softmax(-1)}
+    # Preserve the legacy final-head label for reduced-depth Small test fixtures.
+    final = depth if depth > tap else 2 * tap
+    return {f"L{final}": char.float().log_softmax(-1), f"L{tap}": phone.float().log_softmax(-1)}
 
 
 def offline_ctc(model, features, raw_bins, *, row=0):

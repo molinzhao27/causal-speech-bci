@@ -1641,7 +1641,7 @@ def validation_weights(model, ema):
         cw.restore(model, training)
 
 
-def load_teacher(path, backbone_path, split, device, in_channels=512):
+def load_teacher(path, backbone_path, split, device, in_channels=512, *, student_hf_model=None):
     path = Path(path)
     checkpoint, digest = fd.load_checkpoint(path)
     history = checkpoint.get("manifest") or {}
@@ -1653,18 +1653,36 @@ def load_teacher(path, backbone_path, split, device, in_channels=512):
     # Prefer the architecture saved with the weights over the sibling run file.
     keys = ("adapter_widths", "widths", "lora_rank", "lora_dropout", "aux_ctc_type", "aux_ctc_weight",
             "label_smoothing", "dataset_preset", "day_input_mode", "day_identity_dropout", "day_ids",
-            "augment_options")
+            "augment_options", "extend_encoder_positions", "single_gelu")
     options = {}
     for source in (info, checkpoint):
-        for section in (source.get("settings") or {}, source, source.get("config") or {}, source.get("architecture") or {}):
+        for section in (source.get("settings") or {}, source, source.get("config") or {}):
             options.update({k: section[k] for k in keys if k in section})
+        # Forward the full canonical architecture, including future teacher options.
+        options.update(source.get("architecture") or {})
+    options.pop("ema_decay", None)
     if options.get("day_input_mode", "none") != "none":
         options.setdefault("day_ids", history["past"])
     if "adapter_widths" in options:
         options["widths"] = parse_widths(options.pop("adapter_widths"))
     source = path.parent / "backbone"
-    backbone = WhisperForConditionalGeneration.from_pretrained(source if source.is_dir() else backbone_path,
-                                                               local_files_only=True)
+    student = Path(backbone_path)
+    if not source.is_dir():
+        # A student backbone is only a valid fallback for legacy same-model exports.
+        expected = checkpoint.get("hf_model") or info.get("hf_model")
+        student_run = fd.read_run_info(student.parent)
+        actual = student_hf_model or student_run.get("hf_model") or student_run.get("settings", {}).get("hf_model")
+        if expected and expected != actual:
+            raise ValueError("Missing teacher backbone and unverified student backbone provenance")
+        source = student
+    backbone = WhisperForConditionalGeneration.from_pretrained(source, local_files_only=True)
+    if source != student and (student / "tokenizer.json").is_file():
+        teacher_tok = fd.configure_whisper_tokenizer(fd.load_tokenizer(source), backbone)
+        student_tok = fd.load_tokenizer(student)
+        if (teacher_tok.get_vocab() != student_tok.get_vocab()
+                or teacher_tok.prefix_tokens != student_tok.prefix_tokens
+                or teacher_tok.eos_token_id != student_tok.eos_token_id):
+            raise ValueError("Teacher and student tokenizer IDs differ")
     if options and hasattr(fd, "teacher_from_metadata"):
         teacher = fd.teacher_from_metadata(backbone, dict(in_channels=in_channels, architecture=options))
     else:
@@ -3246,7 +3264,9 @@ def run(args: argparse.Namespace) -> dict:
         if args.teacher_ckpt and (
             args.kd_hidden_weight or args.kd_logit_weight or args.kd_dec_hidden_weight or args.init_from_teacher == "none"
         ):
-            teacher, digest = load_teacher(args.teacher_ckpt, out / "backbone", split, device, train.in_channels)
+            teacher, digest = load_teacher(
+                args.teacher_ckpt, out / "backbone", split, device, train.in_channels, student_hf_model=args.hf_model
+            )
             if config.get("teacher_sha256", digest) != digest:
                 raise ValueError("Teacher checkpoint changed since the original run")
             config["teacher_sha256"] = digest

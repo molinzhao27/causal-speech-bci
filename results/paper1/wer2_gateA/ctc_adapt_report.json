@@ -1,0 +1,1819 @@
+{
+  "val_only": true,
+  "standalone_ctc_per": {
+    "none": {
+      "gru_d768_s42": {
+        "all": {
+          "trials": 713,
+          "edits": 1528,
+          "phonemes": 20460,
+          "per_pct": 7.468
+        },
+        "days_0_38": {
+          "trials": 629,
+          "edits": 1216,
+          "phonemes": 18019,
+          "per_pct": 6.748
+        },
+        "days_39_44": {
+          "trials": 84,
+          "edits": 312,
+          "phonemes": 2441,
+          "per_pct": 12.782
+        }
+      },
+      "gru_d1024_s43": {
+        "all": {
+          "trials": 713,
+          "edits": 1497,
+          "phonemes": 20460,
+          "per_pct": 7.317
+        },
+        "days_0_38": {
+          "trials": 629,
+          "edits": 1177,
+          "phonemes": 18019,
+          "per_pct": 6.532
+        },
+        "days_39_44": {
+          "trials": 84,
+          "edits": 320,
+          "phonemes": 2441,
+          "per_pct": 13.109
+        }
+      },
+      "conf_k15_s42": {
+        "all": {
+          "trials": 713,
+          "edits": 1326,
+          "phonemes": 20460,
+          "per_pct": 6.481
+        },
+        "days_0_38": {
+          "trials": 629,
+          "edits": 1065,
+          "phonemes": 18019,
+          "per_pct": 5.91
+        },
+        "days_39_44": {
+          "trials": 84,
+          "edits": 261,
+          "phonemes": 2441,
+          "per_pct": 10.692
+        }
+      },
+      "conf_k31_s43": {
+        "all": {
+          "trials": 713,
+          "edits": 1338,
+          "phonemes": 20460,
+          "per_pct": 6.54
+        },
+        "days_0_38": {
+          "trials": 629,
+          "edits": 1066,
+          "phonemes": 18019,
+          "per_pct": 5.916
+        },
+        "days_39_44": {
+          "trials": 84,
+          "edits": 272,
+          "phonemes": 2441,
+          "per_pct": 11.143
+        }
+      },
+      "ensemble_sequence": {
+        "all": {
+          "trials": 713,
+          "edits": 1123,
+          "phonemes": 20460,
+          "per_pct": 5.489
+        },
+        "days_0_38": {
+          "trials": 629,
+          "edits": 893,
+          "phonemes": 18019,
+          "per_pct": 4.956
+        },
+        "days_39_44": {
+          "trials": 84,
+          "edits": 230,
+          "phonemes": 2441,
+          "per_pct": 9.422
+        }
+      }
+    },
+    "causal": {
+      "gru_d768_s42": {
+        "all": {
+          "trials": 713,
+          "edits": 1523,
+          "phonemes": 20460,
+          "per_pct": 7.444
+        },
+        "days_0_38": {
+          "trials": 629,
+          "edits": 1216,
+          "phonemes": 18019,
+          "per_pct": 6.748
+        },
+        "days_39_44": {
+          "trials": 84,
+          "edits": 307,
+          "phonemes": 2441,
+          "per_pct": 12.577
+        }
+      },
+      "gru_d1024_s43": {
+        "all": {
+          "trials": 713,
+          "edits": 1500,
+          "phonemes": 20460,
+          "per_pct": 7.331
+        },
+        "days_0_38": {
+          "trials": 629,
+          "edits": 1177,
+          "phonemes": 18019,
+          "per_pct": 6.532
+        },
+        "days_39_44": {
+          "trials": 84,
+          "edits": 323,
+          "phonemes": 2441,
+          "per_pct": 13.232
+        }
+      },
+      "conf_k15_s42": {
+        "all": {
+          "trials": 713,
+          "edits": 1326,
+          "phonemes": 20460,
+          "per_pct": 6.481
+        },
+        "days_0_38": {
+          "trials": 629,
+          "edits": 1065,
+          "phonemes": 18019,
+          "per_pct": 5.91
+        },
+        "days_39_44": {
+          "trials": 84,
+          "edits": 261,
+          "phonemes": 2441,
+          "per_pct": 10.692
+        }
+      },
+      "conf_k31_s43": {
+        "all": {
+          "trials": 713,
+          "edits": 1341,
+          "phonemes": 20460,
+          "per_pct": 6.554
+        },
+        "days_0_38": {
+          "trials": 629,
+          "edits": 1066,
+          "phonemes": 18019,
+          "per_pct": 5.916
+        },
+        "days_39_44": {
+          "trials": 84,
+          "edits": 275,
+          "phonemes": 2441,
+          "per_pct": 11.266
+        }
+      },
+      "ensemble_sequence": {
+        "all": {
+          "trials": 713,
+          "edits": 1120,
+          "phonemes": 20460,
+          "per_pct": 5.474
+        },
+        "days_0_38": {
+          "trials": 629,
+          "edits": 893,
+          "phonemes": 18019,
+          "per_pct": 4.956
+        },
+        "days_39_44": {
+          "trials": 84,
+          "edits": 227,
+          "phonemes": 2441,
+          "per_pct": 9.299
+        }
+      }
+    },
+    "offline": {
+      "gru_d768_s42": {
+        "all": {
+          "trials": 713,
+          "edits": 1514,
+          "phonemes": 20460,
+          "per_pct": 7.4
+        },
+        "days_0_38": {
+          "trials": 629,
+          "edits": 1216,
+          "phonemes": 18019,
+          "per_pct": 6.748
+        },
+        "days_39_44": {
+          "trials": 84,
+          "edits": 298,
+          "phonemes": 2441,
+          "per_pct": 12.208
+        }
+      },
+      "gru_d1024_s43": {
+        "all": {
+          "trials": 713,
+          "edits": 1489,
+          "phonemes": 20460,
+          "per_pct": 7.278
+        },
+        "days_0_38": {
+          "trials": 629,
+          "edits": 1177,
+          "phonemes": 18019,
+          "per_pct": 6.532
+        },
+        "days_39_44": {
+          "trials": 84,
+          "edits": 312,
+          "phonemes": 2441,
+          "per_pct": 12.782
+        }
+      },
+      "conf_k15_s42": {
+        "all": {
+          "trials": 713,
+          "edits": 1328,
+          "phonemes": 20460,
+          "per_pct": 6.491
+        },
+        "days_0_38": {
+          "trials": 629,
+          "edits": 1065,
+          "phonemes": 18019,
+          "per_pct": 5.91
+        },
+        "days_39_44": {
+          "trials": 84,
+          "edits": 263,
+          "phonemes": 2441,
+          "per_pct": 10.774
+        }
+      },
+      "conf_k31_s43": {
+        "all": {
+          "trials": 713,
+          "edits": 1337,
+          "phonemes": 20460,
+          "per_pct": 6.535
+        },
+        "days_0_38": {
+          "trials": 629,
+          "edits": 1066,
+          "phonemes": 18019,
+          "per_pct": 5.916
+        },
+        "days_39_44": {
+          "trials": 84,
+          "edits": 271,
+          "phonemes": 2441,
+          "per_pct": 11.102
+        }
+      },
+      "ensemble_sequence": {
+        "all": {
+          "trials": 713,
+          "edits": 1111,
+          "phonemes": 20460,
+          "per_pct": 5.43
+        },
+        "days_0_38": {
+          "trials": 629,
+          "edits": 893,
+          "phonemes": 18019,
+          "per_pct": 4.956
+        },
+        "days_39_44": {
+          "trials": 84,
+          "edits": 218,
+          "phonemes": 2441,
+          "per_pct": 8.931
+        }
+      }
+    }
+  },
+  "gateA_combine_by_ctc_adapt_mode": {
+    "none": {
+      "primary": "integrated_scaled",
+      "generator_selected": "C32+F8+T32",
+      "generator_rule": "integrated_scaled",
+      "selected_MBR": {
+        "all": {
+          "trials": 713,
+          "words": 4675,
+          "edits": 116,
+          "wer_pct": 2.481283422459893,
+          "exact": 626,
+          "sdi": [
+            108,
+            5,
+            3
+          ],
+          "oracle": 39,
+          "regret": 77,
+          "missing": 27,
+          "missing_trials": 24
+        },
+        "days_0_38": {
+          "trials": 629,
+          "words": 4109,
+          "edits": 86,
+          "wer_pct": 2.092966658554393,
+          "exact": 563,
+          "sdi": [
+            81,
+            3,
+            2
+          ],
+          "oracle": 31,
+          "regret": 55,
+          "missing": 22,
+          "missing_trials": 21,
+          "paired": {
+            "C16_MAP": {
+              "recording_days": 35,
+              "delta_edits": -45,
+              "delta_pp": -1.0951569724993915,
+              "fixed_edits": 54,
+              "added_edits": 9,
+              "improved_trials": 39,
+              "worsened_trials": 9,
+              "newly_exact": 25,
+              "newly_wrong": 5,
+              "mcnemar_p": 0.0003249142318964005,
+              "day_bootstrap_pp95": [
+                -1.6370447751664976,
+                -0.5913948692272849
+              ],
+              "day_bootstrap_edits95": [
+                -71.0,
+                -23.0
+              ]
+            },
+            "C32_MBR": {
+              "recording_days": 35,
+              "delta_edits": -40,
+              "delta_pp": -0.9734728644439036,
+              "fixed_edits": 48,
+              "added_edits": 8,
+              "improved_trials": 39,
+              "worsened_trials": 8,
+              "newly_exact": 25,
+              "newly_wrong": 4,
+              "mcnemar_p": 0.00010371580719947815,
+              "day_bootstrap_pp95": [
+                -1.3724573629426904,
+                -0.6022359035871772
+              ],
+              "day_bootstrap_edits95": [
+                -58.0,
+                -24.0
+              ]
+            }
+          }
+        },
+        "days_39_44": {
+          "trials": 84,
+          "words": 566,
+          "edits": 30,
+          "wer_pct": 5.30035335689046,
+          "exact": 63,
+          "sdi": [
+            27,
+            2,
+            1
+          ],
+          "oracle": 8,
+          "regret": 22,
+          "missing": 5,
+          "missing_trials": 3,
+          "paired": {
+            "C16_MAP": {
+              "recording_days": 6,
+              "delta_edits": -14,
+              "delta_pp": -2.4734982332155475,
+              "fixed_edits": 20,
+              "added_edits": 6,
+              "improved_trials": 12,
+              "worsened_trials": 5,
+              "newly_exact": 8,
+              "newly_wrong": 3,
+              "mcnemar_p": 0.2265625,
+              "day_bootstrap_pp95": [
+                -5.228758169934641,
+                -0.7716049382716049
+              ],
+              "day_bootstrap_edits95": [
+                -24.0,
+                -5.0
+              ]
+            },
+            "C32_MBR": {
+              "recording_days": 6,
+              "delta_edits": -9,
+              "delta_pp": -1.5901060070671378,
+              "fixed_edits": 18,
+              "added_edits": 9,
+              "improved_trials": 9,
+              "worsened_trials": 7,
+              "newly_exact": 6,
+              "newly_wrong": 4,
+              "mcnemar_p": 0.75390625,
+              "day_bootstrap_pp95": [
+                -4.017857142857143,
+                -0.1497005988023952
+              ],
+              "day_bootstrap_edits95": [
+                -19.0,
+                -1.0
+              ]
+            }
+          }
+        },
+        "unseen_sentences": {
+          "trials": 632,
+          "words": 4136,
+          "edits": 109,
+          "wer_pct": 2.635396518375242,
+          "exact": 550,
+          "sdi": [
+            103,
+            3,
+            3
+          ],
+          "oracle": 39,
+          "regret": 70,
+          "missing": 27,
+          "missing_trials": 24,
+          "paired": {
+            "C16_MAP": {
+              "recording_days": 39,
+              "delta_edits": -51,
+              "delta_pp": -1.2330754352030948,
+              "fixed_edits": 63,
+              "added_edits": 12,
+              "improved_trials": 46,
+              "worsened_trials": 12,
+              "newly_exact": 29,
+              "newly_wrong": 6,
+              "mcnemar_p": 0.0001168418675661087,
+              "day_bootstrap_pp95": [
+                -1.816728384657337,
+                -0.7087575602997829
+              ],
+              "day_bootstrap_edits95": [
+                -78.0,
+                -29.0
+              ]
+            },
+            "C32_MBR": {
+              "recording_days": 39,
+              "delta_edits": -44,
+              "delta_pp": -1.0638297872340425,
+              "fixed_edits": 58,
+              "added_edits": 14,
+              "improved_trials": 44,
+              "worsened_trials": 13,
+              "newly_exact": 28,
+              "newly_wrong": 6,
+              "mcnemar_p": 0.00019512558355927467,
+              "day_bootstrap_pp95": [
+                -1.5123387007782905,
+                -0.6674893068628107
+              ],
+              "day_bootstrap_edits95": [
+                -63.0,
+                -27.0
+              ]
+            }
+          }
+        }
+      },
+      "selected_MBR_paired_165": {
+        "recording_days": 41,
+        "delta_edits": -49,
+        "delta_pp": -1.0481283422459893,
+        "fixed_edits": 66,
+        "added_edits": 17,
+        "improved_trials": 48,
+        "worsened_trials": 15,
+        "newly_exact": 31,
+        "newly_wrong": 8,
+        "mcnemar_p": 0.0002940768754342571,
+        "day_bootstrap_pp95": [
+          -1.476457843457581,
+          -0.6629583507741629
+        ],
+        "day_bootstrap_edits95": [
+          -69.0,
+          -31.0
+        ]
+      },
+      "observed_lowest_mbr_arm": "without.E.MBR",
+      "observed_lowest_mbr_all": {
+        "trials": 713,
+        "words": 4675,
+        "edits": 116,
+        "wer_pct": 2.481283422459893,
+        "exact": 627,
+        "sdi": [
+          109,
+          4,
+          3
+        ],
+        "oracle": 29,
+        "regret": 87,
+        "missing": 19,
+        "missing_trials": 16
+      },
+      "B_extra_ctc_MBR": {
+        "all": {
+          "trials": 713,
+          "words": 4675,
+          "edits": 176,
+          "wer_pct": 3.764705882352941,
+          "exact": 599,
+          "sdi": [
+            156,
+            19,
+            1
+          ],
+          "oracle": 67,
+          "regret": 109,
+          "missing": 54,
+          "missing_trials": 41
+        },
+        "days_0_38": {
+          "trials": 629,
+          "words": 4109,
+          "edits": 135,
+          "wer_pct": 3.285470917498175,
+          "exact": 540,
+          "sdi": [
+            121,
+            13,
+            1
+          ],
+          "oracle": 50,
+          "regret": 85,
+          "missing": 40,
+          "missing_trials": 33,
+          "paired": {
+            "C16_MAP": {
+              "recording_days": 35,
+              "delta_edits": 4,
+              "delta_pp": 0.09734728644439036,
+              "fixed_edits": 16,
+              "added_edits": 20,
+              "improved_trials": 14,
+              "worsened_trials": 15,
+              "newly_exact": 8,
+              "newly_wrong": 11,
+              "mcnemar_p": 0.6476058959960938,
+              "day_bootstrap_pp95": [
+                -0.3095273643631308,
+                0.4910001899696047
+              ],
+              "day_bootstrap_edits95": [
+                -13.0,
+                20.0
+              ]
+            },
+            "C32_MBR": {
+              "recording_days": 35,
+              "delta_edits": 9,
+              "delta_pp": 0.21903139449987832,
+              "fixed_edits": 9,
+              "added_edits": 18,
+              "improved_trials": 8,
+              "worsened_trials": 13,
+              "newly_exact": 6,
+              "newly_wrong": 8,
+              "mcnemar_p": 0.79052734375,
+              "day_bootstrap_pp95": [
+                -0.10035185885857716,
+                0.5422564674139082
+              ],
+              "day_bootstrap_edits95": [
+                -4.0,
+                23.0
+              ]
+            }
+          }
+        },
+        "days_39_44": {
+          "trials": 84,
+          "words": 566,
+          "edits": 41,
+          "wer_pct": 7.243816254416961,
+          "exact": 59,
+          "sdi": [
+            35,
+            6,
+            0
+          ],
+          "oracle": 17,
+          "regret": 24,
+          "missing": 14,
+          "missing_trials": 8,
+          "paired": {
+            "C16_MAP": {
+              "recording_days": 6,
+              "delta_edits": -3,
+              "delta_pp": -0.5300353356890459,
+              "fixed_edits": 7,
+              "added_edits": 4,
+              "improved_trials": 4,
+              "worsened_trials": 4,
+              "newly_exact": 2,
+              "newly_wrong": 1,
+              "mcnemar_p": 1.0,
+              "day_bootstrap_pp95": [
+                -1.9157088122605364,
+                0.6921823448941696
+              ],
+              "day_bootstrap_edits95": [
+                -11.0,
+                4.0
+              ]
+            },
+            "C32_MBR": {
+              "recording_days": 6,
+              "delta_edits": 2,
+              "delta_pp": 0.35335689045936397,
+              "fixed_edits": 2,
+              "added_edits": 4,
+              "improved_trials": 1,
+              "worsened_trials": 4,
+              "newly_exact": 0,
+              "newly_wrong": 2,
+              "mcnemar_p": 0.5,
+              "day_bootstrap_pp95": [
+                -0.39447731755424065,
+                1.3333333333333333
+              ],
+              "day_bootstrap_edits95": [
+                -2.0,
+                7.0
+              ]
+            }
+          }
+        }
+      },
+      "union_integrated_scaled_MBR": {
+        "all": {
+          "trials": 713,
+          "words": 4675,
+          "edits": 118,
+          "wer_pct": 2.5240641711229945,
+          "exact": 627,
+          "sdi": [
+            105,
+            10,
+            3
+          ],
+          "oracle": 29,
+          "regret": 89,
+          "missing": 19,
+          "missing_trials": 16
+        },
+        "days_0_38": {
+          "trials": 629,
+          "words": 4109,
+          "edits": 84,
+          "wer_pct": 2.0442930153321974,
+          "exact": 563,
+          "sdi": [
+            79,
+            3,
+            2
+          ],
+          "oracle": 24,
+          "regret": 60,
+          "missing": 15,
+          "missing_trials": 14,
+          "paired": {
+            "C16_MAP": {
+              "recording_days": 35,
+              "delta_edits": -47,
+              "delta_pp": -1.1438306157215867,
+              "fixed_edits": 54,
+              "added_edits": 7,
+              "improved_trials": 39,
+              "worsened_trials": 7,
+              "newly_exact": 25,
+              "newly_wrong": 5,
+              "mcnemar_p": 0.0003249142318964005,
+              "day_bootstrap_pp95": [
+                -1.708647165079684,
+                -0.6224537754285728
+              ],
+              "day_bootstrap_edits95": [
+                -74.0,
+                -24.0
+              ]
+            },
+            "C32_MBR": {
+              "recording_days": 35,
+              "delta_edits": -42,
+              "delta_pp": -1.0221465076660987,
+              "fixed_edits": 48,
+              "added_edits": 6,
+              "improved_trials": 39,
+              "worsened_trials": 6,
+              "newly_exact": 25,
+              "newly_wrong": 4,
+              "mcnemar_p": 0.00010371580719947815,
+              "day_bootstrap_pp95": [
+                -1.416051630678372,
+                -0.6503324832264337
+              ],
+              "day_bootstrap_edits95": [
+                -60.0,
+                -26.0
+              ]
+            }
+          }
+        },
+        "days_39_44": {
+          "trials": 84,
+          "words": 566,
+          "edits": 34,
+          "wer_pct": 6.007067137809187,
+          "exact": 64,
+          "sdi": [
+            26,
+            7,
+            1
+          ],
+          "oracle": 5,
+          "regret": 29,
+          "missing": 4,
+          "missing_trials": 2,
+          "paired": {
+            "C16_MAP": {
+              "recording_days": 6,
+              "delta_edits": -10,
+              "delta_pp": -1.7667844522968197,
+              "fixed_edits": 17,
+              "added_edits": 7,
+              "improved_trials": 12,
+              "worsened_trials": 6,
+              "newly_exact": 9,
+              "newly_wrong": 3,
+              "mcnemar_p": 0.14599609375,
+              "day_bootstrap_pp95": [
+                -3.131115459882583,
+                -0.6711409395973155
+              ],
+              "day_bootstrap_edits95": [
+                -16.0,
+                -5.0
+              ]
+            },
+            "C32_MBR": {
+              "recording_days": 6,
+              "delta_edits": -5,
+              "delta_pp": -0.8833922261484098,
+              "fixed_edits": 16,
+              "added_edits": 11,
+              "improved_trials": 9,
+              "worsened_trials": 8,
+              "newly_exact": 7,
+              "newly_wrong": 4,
+              "mcnemar_p": 0.548828125,
+              "day_bootstrap_pp95": [
+                -2.5477707006369426,
+                0.0
+              ],
+              "day_bootstrap_edits95": [
+                -13.0,
+                0.0
+              ]
+            }
+          }
+        }
+      }
+    },
+    "causal": {
+      "primary": "integrated_scaled",
+      "generator_selected": "C32+F8+T32",
+      "generator_rule": "integrated_scaled",
+      "selected_MBR": {
+        "all": {
+          "trials": 713,
+          "words": 4675,
+          "edits": 116,
+          "wer_pct": 2.481283422459893,
+          "exact": 626,
+          "sdi": [
+            108,
+            5,
+            3
+          ],
+          "oracle": 39,
+          "regret": 77,
+          "missing": 27,
+          "missing_trials": 24
+        },
+        "days_0_38": {
+          "trials": 629,
+          "words": 4109,
+          "edits": 86,
+          "wer_pct": 2.092966658554393,
+          "exact": 563,
+          "sdi": [
+            81,
+            3,
+            2
+          ],
+          "oracle": 31,
+          "regret": 55,
+          "missing": 22,
+          "missing_trials": 21,
+          "paired": {
+            "C16_MAP": {
+              "recording_days": 35,
+              "delta_edits": -45,
+              "delta_pp": -1.0951569724993915,
+              "fixed_edits": 54,
+              "added_edits": 9,
+              "improved_trials": 39,
+              "worsened_trials": 9,
+              "newly_exact": 25,
+              "newly_wrong": 5,
+              "mcnemar_p": 0.0003249142318964005,
+              "day_bootstrap_pp95": [
+                -1.6370447751664976,
+                -0.5913948692272849
+              ],
+              "day_bootstrap_edits95": [
+                -71.0,
+                -23.0
+              ]
+            },
+            "C32_MBR": {
+              "recording_days": 35,
+              "delta_edits": -40,
+              "delta_pp": -0.9734728644439036,
+              "fixed_edits": 48,
+              "added_edits": 8,
+              "improved_trials": 39,
+              "worsened_trials": 8,
+              "newly_exact": 25,
+              "newly_wrong": 4,
+              "mcnemar_p": 0.00010371580719947815,
+              "day_bootstrap_pp95": [
+                -1.3724573629426904,
+                -0.6022359035871772
+              ],
+              "day_bootstrap_edits95": [
+                -58.0,
+                -24.0
+              ]
+            }
+          }
+        },
+        "days_39_44": {
+          "trials": 84,
+          "words": 566,
+          "edits": 30,
+          "wer_pct": 5.30035335689046,
+          "exact": 63,
+          "sdi": [
+            27,
+            2,
+            1
+          ],
+          "oracle": 8,
+          "regret": 22,
+          "missing": 5,
+          "missing_trials": 3,
+          "paired": {
+            "C16_MAP": {
+              "recording_days": 6,
+              "delta_edits": -14,
+              "delta_pp": -2.4734982332155475,
+              "fixed_edits": 20,
+              "added_edits": 6,
+              "improved_trials": 12,
+              "worsened_trials": 5,
+              "newly_exact": 8,
+              "newly_wrong": 3,
+              "mcnemar_p": 0.2265625,
+              "day_bootstrap_pp95": [
+                -5.228758169934641,
+                -0.7716049382716049
+              ],
+              "day_bootstrap_edits95": [
+                -24.0,
+                -5.0
+              ]
+            },
+            "C32_MBR": {
+              "recording_days": 6,
+              "delta_edits": -9,
+              "delta_pp": -1.5901060070671378,
+              "fixed_edits": 18,
+              "added_edits": 9,
+              "improved_trials": 9,
+              "worsened_trials": 7,
+              "newly_exact": 6,
+              "newly_wrong": 4,
+              "mcnemar_p": 0.75390625,
+              "day_bootstrap_pp95": [
+                -4.017857142857143,
+                -0.1497005988023952
+              ],
+              "day_bootstrap_edits95": [
+                -19.0,
+                -1.0
+              ]
+            }
+          }
+        },
+        "unseen_sentences": {
+          "trials": 632,
+          "words": 4136,
+          "edits": 109,
+          "wer_pct": 2.635396518375242,
+          "exact": 550,
+          "sdi": [
+            103,
+            3,
+            3
+          ],
+          "oracle": 39,
+          "regret": 70,
+          "missing": 27,
+          "missing_trials": 24,
+          "paired": {
+            "C16_MAP": {
+              "recording_days": 39,
+              "delta_edits": -51,
+              "delta_pp": -1.2330754352030948,
+              "fixed_edits": 63,
+              "added_edits": 12,
+              "improved_trials": 46,
+              "worsened_trials": 12,
+              "newly_exact": 29,
+              "newly_wrong": 6,
+              "mcnemar_p": 0.0001168418675661087,
+              "day_bootstrap_pp95": [
+                -1.816728384657337,
+                -0.7087575602997829
+              ],
+              "day_bootstrap_edits95": [
+                -78.0,
+                -29.0
+              ]
+            },
+            "C32_MBR": {
+              "recording_days": 39,
+              "delta_edits": -44,
+              "delta_pp": -1.0638297872340425,
+              "fixed_edits": 58,
+              "added_edits": 14,
+              "improved_trials": 44,
+              "worsened_trials": 13,
+              "newly_exact": 28,
+              "newly_wrong": 6,
+              "mcnemar_p": 0.00019512558355927467,
+              "day_bootstrap_pp95": [
+                -1.5123387007782905,
+                -0.6674893068628107
+              ],
+              "day_bootstrap_edits95": [
+                -63.0,
+                -27.0
+              ]
+            }
+          }
+        }
+      },
+      "selected_MBR_paired_165": {
+        "recording_days": 41,
+        "delta_edits": -49,
+        "delta_pp": -1.0481283422459893,
+        "fixed_edits": 66,
+        "added_edits": 17,
+        "improved_trials": 48,
+        "worsened_trials": 15,
+        "newly_exact": 31,
+        "newly_wrong": 8,
+        "mcnemar_p": 0.0002940768754342571,
+        "day_bootstrap_pp95": [
+          -1.476457843457581,
+          -0.6629583507741629
+        ],
+        "day_bootstrap_edits95": [
+          -69.0,
+          -31.0
+        ]
+      },
+      "observed_lowest_mbr_arm": "without.E.MBR",
+      "observed_lowest_mbr_all": {
+        "trials": 713,
+        "words": 4675,
+        "edits": 116,
+        "wer_pct": 2.481283422459893,
+        "exact": 627,
+        "sdi": [
+          109,
+          4,
+          3
+        ],
+        "oracle": 29,
+        "regret": 87,
+        "missing": 19,
+        "missing_trials": 16
+      },
+      "B_extra_ctc_MBR": {
+        "all": {
+          "trials": 713,
+          "words": 4675,
+          "edits": 176,
+          "wer_pct": 3.764705882352941,
+          "exact": 599,
+          "sdi": [
+            156,
+            19,
+            1
+          ],
+          "oracle": 67,
+          "regret": 109,
+          "missing": 54,
+          "missing_trials": 41
+        },
+        "days_0_38": {
+          "trials": 629,
+          "words": 4109,
+          "edits": 135,
+          "wer_pct": 3.285470917498175,
+          "exact": 540,
+          "sdi": [
+            121,
+            13,
+            1
+          ],
+          "oracle": 50,
+          "regret": 85,
+          "missing": 40,
+          "missing_trials": 33,
+          "paired": {
+            "C16_MAP": {
+              "recording_days": 35,
+              "delta_edits": 4,
+              "delta_pp": 0.09734728644439036,
+              "fixed_edits": 16,
+              "added_edits": 20,
+              "improved_trials": 14,
+              "worsened_trials": 15,
+              "newly_exact": 8,
+              "newly_wrong": 11,
+              "mcnemar_p": 0.6476058959960938,
+              "day_bootstrap_pp95": [
+                -0.3095273643631308,
+                0.4910001899696047
+              ],
+              "day_bootstrap_edits95": [
+                -13.0,
+                20.0
+              ]
+            },
+            "C32_MBR": {
+              "recording_days": 35,
+              "delta_edits": 9,
+              "delta_pp": 0.21903139449987832,
+              "fixed_edits": 9,
+              "added_edits": 18,
+              "improved_trials": 8,
+              "worsened_trials": 13,
+              "newly_exact": 6,
+              "newly_wrong": 8,
+              "mcnemar_p": 0.79052734375,
+              "day_bootstrap_pp95": [
+                -0.10035185885857716,
+                0.5422564674139082
+              ],
+              "day_bootstrap_edits95": [
+                -4.0,
+                23.0
+              ]
+            }
+          }
+        },
+        "days_39_44": {
+          "trials": 84,
+          "words": 566,
+          "edits": 41,
+          "wer_pct": 7.243816254416961,
+          "exact": 59,
+          "sdi": [
+            35,
+            6,
+            0
+          ],
+          "oracle": 17,
+          "regret": 24,
+          "missing": 14,
+          "missing_trials": 8,
+          "paired": {
+            "C16_MAP": {
+              "recording_days": 6,
+              "delta_edits": -3,
+              "delta_pp": -0.5300353356890459,
+              "fixed_edits": 7,
+              "added_edits": 4,
+              "improved_trials": 4,
+              "worsened_trials": 4,
+              "newly_exact": 2,
+              "newly_wrong": 1,
+              "mcnemar_p": 1.0,
+              "day_bootstrap_pp95": [
+                -1.9157088122605364,
+                0.6921823448941696
+              ],
+              "day_bootstrap_edits95": [
+                -11.0,
+                4.0
+              ]
+            },
+            "C32_MBR": {
+              "recording_days": 6,
+              "delta_edits": 2,
+              "delta_pp": 0.35335689045936397,
+              "fixed_edits": 2,
+              "added_edits": 4,
+              "improved_trials": 1,
+              "worsened_trials": 4,
+              "newly_exact": 0,
+              "newly_wrong": 2,
+              "mcnemar_p": 0.5,
+              "day_bootstrap_pp95": [
+                -0.39447731755424065,
+                1.3333333333333333
+              ],
+              "day_bootstrap_edits95": [
+                -2.0,
+                7.0
+              ]
+            }
+          }
+        }
+      },
+      "union_integrated_scaled_MBR": {
+        "all": {
+          "trials": 713,
+          "words": 4675,
+          "edits": 118,
+          "wer_pct": 2.5240641711229945,
+          "exact": 627,
+          "sdi": [
+            105,
+            10,
+            3
+          ],
+          "oracle": 29,
+          "regret": 89,
+          "missing": 19,
+          "missing_trials": 16
+        },
+        "days_0_38": {
+          "trials": 629,
+          "words": 4109,
+          "edits": 84,
+          "wer_pct": 2.0442930153321974,
+          "exact": 563,
+          "sdi": [
+            79,
+            3,
+            2
+          ],
+          "oracle": 24,
+          "regret": 60,
+          "missing": 15,
+          "missing_trials": 14,
+          "paired": {
+            "C16_MAP": {
+              "recording_days": 35,
+              "delta_edits": -47,
+              "delta_pp": -1.1438306157215867,
+              "fixed_edits": 54,
+              "added_edits": 7,
+              "improved_trials": 39,
+              "worsened_trials": 7,
+              "newly_exact": 25,
+              "newly_wrong": 5,
+              "mcnemar_p": 0.0003249142318964005,
+              "day_bootstrap_pp95": [
+                -1.708647165079684,
+                -0.6224537754285728
+              ],
+              "day_bootstrap_edits95": [
+                -74.0,
+                -24.0
+              ]
+            },
+            "C32_MBR": {
+              "recording_days": 35,
+              "delta_edits": -42,
+              "delta_pp": -1.0221465076660987,
+              "fixed_edits": 48,
+              "added_edits": 6,
+              "improved_trials": 39,
+              "worsened_trials": 6,
+              "newly_exact": 25,
+              "newly_wrong": 4,
+              "mcnemar_p": 0.00010371580719947815,
+              "day_bootstrap_pp95": [
+                -1.416051630678372,
+                -0.6503324832264337
+              ],
+              "day_bootstrap_edits95": [
+                -60.0,
+                -26.0
+              ]
+            }
+          }
+        },
+        "days_39_44": {
+          "trials": 84,
+          "words": 566,
+          "edits": 34,
+          "wer_pct": 6.007067137809187,
+          "exact": 64,
+          "sdi": [
+            26,
+            7,
+            1
+          ],
+          "oracle": 5,
+          "regret": 29,
+          "missing": 4,
+          "missing_trials": 2,
+          "paired": {
+            "C16_MAP": {
+              "recording_days": 6,
+              "delta_edits": -10,
+              "delta_pp": -1.7667844522968197,
+              "fixed_edits": 17,
+              "added_edits": 7,
+              "improved_trials": 12,
+              "worsened_trials": 6,
+              "newly_exact": 9,
+              "newly_wrong": 3,
+              "mcnemar_p": 0.14599609375,
+              "day_bootstrap_pp95": [
+                -3.131115459882583,
+                -0.6711409395973155
+              ],
+              "day_bootstrap_edits95": [
+                -16.0,
+                -5.0
+              ]
+            },
+            "C32_MBR": {
+              "recording_days": 6,
+              "delta_edits": -5,
+              "delta_pp": -0.8833922261484098,
+              "fixed_edits": 16,
+              "added_edits": 11,
+              "improved_trials": 9,
+              "worsened_trials": 8,
+              "newly_exact": 7,
+              "newly_wrong": 4,
+              "mcnemar_p": 0.548828125,
+              "day_bootstrap_pp95": [
+                -2.5477707006369426,
+                0.0
+              ],
+              "day_bootstrap_edits95": [
+                -13.0,
+                0.0
+              ]
+            }
+          }
+        }
+      }
+    },
+    "offline": {
+      "primary": "integrated_scaled",
+      "generator_selected": "C32+F8+T32",
+      "generator_rule": "integrated_scaled",
+      "selected_MBR": {
+        "all": {
+          "trials": 713,
+          "words": 4675,
+          "edits": 116,
+          "wer_pct": 2.481283422459893,
+          "exact": 626,
+          "sdi": [
+            108,
+            5,
+            3
+          ],
+          "oracle": 39,
+          "regret": 77,
+          "missing": 27,
+          "missing_trials": 24
+        },
+        "days_0_38": {
+          "trials": 629,
+          "words": 4109,
+          "edits": 86,
+          "wer_pct": 2.092966658554393,
+          "exact": 563,
+          "sdi": [
+            81,
+            3,
+            2
+          ],
+          "oracle": 31,
+          "regret": 55,
+          "missing": 22,
+          "missing_trials": 21,
+          "paired": {
+            "C16_MAP": {
+              "recording_days": 35,
+              "delta_edits": -45,
+              "delta_pp": -1.0951569724993915,
+              "fixed_edits": 54,
+              "added_edits": 9,
+              "improved_trials": 39,
+              "worsened_trials": 9,
+              "newly_exact": 25,
+              "newly_wrong": 5,
+              "mcnemar_p": 0.0003249142318964005,
+              "day_bootstrap_pp95": [
+                -1.6370447751664976,
+                -0.5913948692272849
+              ],
+              "day_bootstrap_edits95": [
+                -71.0,
+                -23.0
+              ]
+            },
+            "C32_MBR": {
+              "recording_days": 35,
+              "delta_edits": -40,
+              "delta_pp": -0.9734728644439036,
+              "fixed_edits": 48,
+              "added_edits": 8,
+              "improved_trials": 39,
+              "worsened_trials": 8,
+              "newly_exact": 25,
+              "newly_wrong": 4,
+              "mcnemar_p": 0.00010371580719947815,
+              "day_bootstrap_pp95": [
+                -1.3724573629426904,
+                -0.6022359035871772
+              ],
+              "day_bootstrap_edits95": [
+                -58.0,
+                -24.0
+              ]
+            }
+          }
+        },
+        "days_39_44": {
+          "trials": 84,
+          "words": 566,
+          "edits": 30,
+          "wer_pct": 5.30035335689046,
+          "exact": 63,
+          "sdi": [
+            27,
+            2,
+            1
+          ],
+          "oracle": 8,
+          "regret": 22,
+          "missing": 5,
+          "missing_trials": 3,
+          "paired": {
+            "C16_MAP": {
+              "recording_days": 6,
+              "delta_edits": -14,
+              "delta_pp": -2.4734982332155475,
+              "fixed_edits": 20,
+              "added_edits": 6,
+              "improved_trials": 12,
+              "worsened_trials": 5,
+              "newly_exact": 8,
+              "newly_wrong": 3,
+              "mcnemar_p": 0.2265625,
+              "day_bootstrap_pp95": [
+                -5.228758169934641,
+                -0.7716049382716049
+              ],
+              "day_bootstrap_edits95": [
+                -24.0,
+                -5.0
+              ]
+            },
+            "C32_MBR": {
+              "recording_days": 6,
+              "delta_edits": -9,
+              "delta_pp": -1.5901060070671378,
+              "fixed_edits": 18,
+              "added_edits": 9,
+              "improved_trials": 9,
+              "worsened_trials": 7,
+              "newly_exact": 6,
+              "newly_wrong": 4,
+              "mcnemar_p": 0.75390625,
+              "day_bootstrap_pp95": [
+                -4.017857142857143,
+                -0.1497005988023952
+              ],
+              "day_bootstrap_edits95": [
+                -19.0,
+                -1.0
+              ]
+            }
+          }
+        },
+        "unseen_sentences": {
+          "trials": 632,
+          "words": 4136,
+          "edits": 109,
+          "wer_pct": 2.635396518375242,
+          "exact": 550,
+          "sdi": [
+            103,
+            3,
+            3
+          ],
+          "oracle": 39,
+          "regret": 70,
+          "missing": 27,
+          "missing_trials": 24,
+          "paired": {
+            "C16_MAP": {
+              "recording_days": 39,
+              "delta_edits": -51,
+              "delta_pp": -1.2330754352030948,
+              "fixed_edits": 63,
+              "added_edits": 12,
+              "improved_trials": 46,
+              "worsened_trials": 12,
+              "newly_exact": 29,
+              "newly_wrong": 6,
+              "mcnemar_p": 0.0001168418675661087,
+              "day_bootstrap_pp95": [
+                -1.816728384657337,
+                -0.7087575602997829
+              ],
+              "day_bootstrap_edits95": [
+                -78.0,
+                -29.0
+              ]
+            },
+            "C32_MBR": {
+              "recording_days": 39,
+              "delta_edits": -44,
+              "delta_pp": -1.0638297872340425,
+              "fixed_edits": 58,
+              "added_edits": 14,
+              "improved_trials": 44,
+              "worsened_trials": 13,
+              "newly_exact": 28,
+              "newly_wrong": 6,
+              "mcnemar_p": 0.00019512558355927467,
+              "day_bootstrap_pp95": [
+                -1.5123387007782905,
+                -0.6674893068628107
+              ],
+              "day_bootstrap_edits95": [
+                -63.0,
+                -27.0
+              ]
+            }
+          }
+        }
+      },
+      "selected_MBR_paired_165": {
+        "recording_days": 41,
+        "delta_edits": -49,
+        "delta_pp": -1.0481283422459893,
+        "fixed_edits": 66,
+        "added_edits": 17,
+        "improved_trials": 48,
+        "worsened_trials": 15,
+        "newly_exact": 31,
+        "newly_wrong": 8,
+        "mcnemar_p": 0.0002940768754342571,
+        "day_bootstrap_pp95": [
+          -1.476457843457581,
+          -0.6629583507741629
+        ],
+        "day_bootstrap_edits95": [
+          -69.0,
+          -31.0
+        ]
+      },
+      "observed_lowest_mbr_arm": "without.E.MBR",
+      "observed_lowest_mbr_all": {
+        "trials": 713,
+        "words": 4675,
+        "edits": 116,
+        "wer_pct": 2.481283422459893,
+        "exact": 627,
+        "sdi": [
+          109,
+          4,
+          3
+        ],
+        "oracle": 29,
+        "regret": 87,
+        "missing": 19,
+        "missing_trials": 16
+      },
+      "B_extra_ctc_MBR": {
+        "all": {
+          "trials": 713,
+          "words": 4675,
+          "edits": 176,
+          "wer_pct": 3.764705882352941,
+          "exact": 599,
+          "sdi": [
+            156,
+            19,
+            1
+          ],
+          "oracle": 67,
+          "regret": 109,
+          "missing": 54,
+          "missing_trials": 41
+        },
+        "days_0_38": {
+          "trials": 629,
+          "words": 4109,
+          "edits": 135,
+          "wer_pct": 3.285470917498175,
+          "exact": 540,
+          "sdi": [
+            121,
+            13,
+            1
+          ],
+          "oracle": 50,
+          "regret": 85,
+          "missing": 40,
+          "missing_trials": 33,
+          "paired": {
+            "C16_MAP": {
+              "recording_days": 35,
+              "delta_edits": 4,
+              "delta_pp": 0.09734728644439036,
+              "fixed_edits": 16,
+              "added_edits": 20,
+              "improved_trials": 14,
+              "worsened_trials": 15,
+              "newly_exact": 8,
+              "newly_wrong": 11,
+              "mcnemar_p": 0.6476058959960938,
+              "day_bootstrap_pp95": [
+                -0.3095273643631308,
+                0.4910001899696047
+              ],
+              "day_bootstrap_edits95": [
+                -13.0,
+                20.0
+              ]
+            },
+            "C32_MBR": {
+              "recording_days": 35,
+              "delta_edits": 9,
+              "delta_pp": 0.21903139449987832,
+              "fixed_edits": 9,
+              "added_edits": 18,
+              "improved_trials": 8,
+              "worsened_trials": 13,
+              "newly_exact": 6,
+              "newly_wrong": 8,
+              "mcnemar_p": 0.79052734375,
+              "day_bootstrap_pp95": [
+                -0.10035185885857716,
+                0.5422564674139082
+              ],
+              "day_bootstrap_edits95": [
+                -4.0,
+                23.0
+              ]
+            }
+          }
+        },
+        "days_39_44": {
+          "trials": 84,
+          "words": 566,
+          "edits": 41,
+          "wer_pct": 7.243816254416961,
+          "exact": 59,
+          "sdi": [
+            35,
+            6,
+            0
+          ],
+          "oracle": 17,
+          "regret": 24,
+          "missing": 14,
+          "missing_trials": 8,
+          "paired": {
+            "C16_MAP": {
+              "recording_days": 6,
+              "delta_edits": -3,
+              "delta_pp": -0.5300353356890459,
+              "fixed_edits": 7,
+              "added_edits": 4,
+              "improved_trials": 4,
+              "worsened_trials": 4,
+              "newly_exact": 2,
+              "newly_wrong": 1,
+              "mcnemar_p": 1.0,
+              "day_bootstrap_pp95": [
+                -1.9157088122605364,
+                0.6921823448941696
+              ],
+              "day_bootstrap_edits95": [
+                -11.0,
+                4.0
+              ]
+            },
+            "C32_MBR": {
+              "recording_days": 6,
+              "delta_edits": 2,
+              "delta_pp": 0.35335689045936397,
+              "fixed_edits": 2,
+              "added_edits": 4,
+              "improved_trials": 1,
+              "worsened_trials": 4,
+              "newly_exact": 0,
+              "newly_wrong": 2,
+              "mcnemar_p": 0.5,
+              "day_bootstrap_pp95": [
+                -0.39447731755424065,
+                1.3333333333333333
+              ],
+              "day_bootstrap_edits95": [
+                -2.0,
+                7.0
+              ]
+            }
+          }
+        }
+      },
+      "union_integrated_scaled_MBR": {
+        "all": {
+          "trials": 713,
+          "words": 4675,
+          "edits": 118,
+          "wer_pct": 2.5240641711229945,
+          "exact": 627,
+          "sdi": [
+            105,
+            10,
+            3
+          ],
+          "oracle": 29,
+          "regret": 89,
+          "missing": 19,
+          "missing_trials": 16
+        },
+        "days_0_38": {
+          "trials": 629,
+          "words": 4109,
+          "edits": 84,
+          "wer_pct": 2.0442930153321974,
+          "exact": 563,
+          "sdi": [
+            79,
+            3,
+            2
+          ],
+          "oracle": 24,
+          "regret": 60,
+          "missing": 15,
+          "missing_trials": 14,
+          "paired": {
+            "C16_MAP": {
+              "recording_days": 35,
+              "delta_edits": -47,
+              "delta_pp": -1.1438306157215867,
+              "fixed_edits": 54,
+              "added_edits": 7,
+              "improved_trials": 39,
+              "worsened_trials": 7,
+              "newly_exact": 25,
+              "newly_wrong": 5,
+              "mcnemar_p": 0.0003249142318964005,
+              "day_bootstrap_pp95": [
+                -1.708647165079684,
+                -0.6224537754285728
+              ],
+              "day_bootstrap_edits95": [
+                -74.0,
+                -24.0
+              ]
+            },
+            "C32_MBR": {
+              "recording_days": 35,
+              "delta_edits": -42,
+              "delta_pp": -1.0221465076660987,
+              "fixed_edits": 48,
+              "added_edits": 6,
+              "improved_trials": 39,
+              "worsened_trials": 6,
+              "newly_exact": 25,
+              "newly_wrong": 4,
+              "mcnemar_p": 0.00010371580719947815,
+              "day_bootstrap_pp95": [
+                -1.416051630678372,
+                -0.6503324832264337
+              ],
+              "day_bootstrap_edits95": [
+                -60.0,
+                -26.0
+              ]
+            }
+          }
+        },
+        "days_39_44": {
+          "trials": 84,
+          "words": 566,
+          "edits": 34,
+          "wer_pct": 6.007067137809187,
+          "exact": 64,
+          "sdi": [
+            26,
+            7,
+            1
+          ],
+          "oracle": 5,
+          "regret": 29,
+          "missing": 4,
+          "missing_trials": 2,
+          "paired": {
+            "C16_MAP": {
+              "recording_days": 6,
+              "delta_edits": -10,
+              "delta_pp": -1.7667844522968197,
+              "fixed_edits": 17,
+              "added_edits": 7,
+              "improved_trials": 12,
+              "worsened_trials": 6,
+              "newly_exact": 9,
+              "newly_wrong": 3,
+              "mcnemar_p": 0.14599609375,
+              "day_bootstrap_pp95": [
+                -3.131115459882583,
+                -0.6711409395973155
+              ],
+              "day_bootstrap_edits95": [
+                -16.0,
+                -5.0
+              ]
+            },
+            "C32_MBR": {
+              "recording_days": 6,
+              "delta_edits": -5,
+              "delta_pp": -0.8833922261484098,
+              "fixed_edits": 16,
+              "added_edits": 11,
+              "improved_trials": 9,
+              "worsened_trials": 8,
+              "newly_exact": 7,
+              "newly_wrong": 4,
+              "mcnemar_p": 0.548828125,
+              "day_bootstrap_pp95": [
+                -2.5477707006369426,
+                0.0
+              ],
+              "day_bootstrap_edits95": [
+                -13.0,
+                0.0
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

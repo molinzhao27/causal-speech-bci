@@ -275,3 +275,226 @@ def test_select_pseudo_source_handles_none_and_float_warm_alpha():
     assert adapt.select_pseudo_source(arms, base, "causal", None) is base
     assert adapt.select_pseudo_source(arms, base, "offline", 0.5) is mm05
     assert adapt.select_pseudo_source(arms, base, "causal", 0.5) is base
+
+
+# ---------------------------------------------------------------------------
+# Worker C tests: --phase0-work merging, seed reuse, spoken LoRA filtering & loss
+# ---------------------------------------------------------------------------
+
+def test_phase0_work_extraction_merges_val_and_matched_train_and_blocks_test(tmp_path):
+    p0 = tmp_path / "_phase0_work"
+    (p0 / "crosslm").mkdir(parents=True)
+    (p0 / "matched").mkdir(parents=True)
+    (p0 / "cohort.json").write_text(json.dumps({"val_only": True}))
+    (p0 / "crosslm" / "proposals-abc.json").write_text(
+        json.dumps({"val_only": True, "texts": ["alpha beta", "gamma delta"], "words": ["alpha", "beta", "gamma", "delta"]})
+    )
+    (p0 / "shard-0.jsonl").write_text(
+        json.dumps({"split": "val", "trial": 0, "texts": ["alpha beta", "val only phrase"]}) + "\n"
+    )
+    (p0 / "matched" / "shard-0.jsonl").write_text(
+        json.dumps({"split": "train", "trial": 16, "texts": ["matched train cal", ""]}) + "\n"
+    )
+    texts, words = mlm.extract_phase0_work_texts(p0)
+    assert texts == ["alpha beta", "gamma delta", "matched train cal", "val only phrase"]
+    assert set(words) == {"alpha", "beta", "cal", "delta", "gamma", "matched", "only", "phrase", "train", "val"}
+
+    # Extra texts JSON merges cleanly with wave4 + phase0_work
+    extra_json = tmp_path / "extra.json"
+    extra_json.write_text(json.dumps({"val_only": True, "texts": ["extra unseen utterance"]}))
+    fake_wave4 = {
+        "ledger": {"trials": [{"text": ["ref", "wave4 cand"]}]},
+        "nbest": {"trials": [{"lm_text": [1]}]},
+    }
+    union_texts, union_words = mlm.collect_scoring_targets(
+        fake_wave4, phase0_work=p0, extra_texts_json=extra_json
+    )
+    assert union_texts == [
+        "alpha beta",
+        "extra unseen utterance",
+        "gamma delta",
+        "matched train cal",
+        "val only phrase",
+        "wave4 cand",
+    ]
+    assert "wave4" in union_words and "utterance" in union_words
+
+    # Merged phase0_multilm_scores.json export reports exact coverage
+    caches = {
+        "olmo2_1b": {
+            "model_key": "olmo2_1b",
+            "model_id": "allenai/OLMo-2-0425-1B",
+            "text_scores": {t: -float(i + 1) for i, t in enumerate(union_texts)},
+            "word_scores": {w: -2.0 for w in union_words},
+        }
+    }
+    out_p = mlm.export_phase0_multilm_scores(tmp_path / "out", caches, union_texts, union_words)
+    exported = json.loads(out_p.read_text())
+    assert exported["val_only"] is True
+    assert exported["text_count"] == len(union_texts)
+    assert exported["coverage"]["olmo2_1b"]["texts_missing"] == 0
+    assert exported["scores"]["olmo2_1b"] == [-1.0, -2.0, -3.0, -4.0, -5.0, -6.0]
+
+    # Must strictly refuse BIT-test rows in shards
+    (p0 / "shard-1.jsonl").write_text(json.dumps({"split": "test", "trial": 0, "texts": ["forbidden"]}) + "\n")
+    with pytest.raises(ValueError, match="Forbidden split"):
+        mlm.extract_phase0_work_texts(p0)
+
+
+def test_seed_cache_reuse_merges_without_reloading(tmp_path):
+    seed_a = tmp_path / "seed_a"
+    seed_b = tmp_path / "seed_b"
+    seed_a.mkdir()
+    seed_b.mkdir()
+    (seed_a / "opt_6_7b.json").write_text(
+        json.dumps(
+            {
+                "model_key": "opt_6_7b",
+                "model_id": "facebook/opt-6.7b",
+                "sent_prefix_ids": [2],
+                "word_prefix_ids": [2],
+                "text_scores": {"hello world": -5.5},
+                "word_scores": {"hello": -2.0, "world": -3.0},
+            }
+        )
+    )
+    (seed_b / "opt_6_7b-deadbeef.json").write_text(
+        json.dumps(
+            {
+                "model_key": "opt_6_7b",
+                "model_id": "facebook/opt-6.7b",
+                "sent_prefix_ids": [2],
+                "word_prefix_ids": [2],
+                "text_scores": {"second sentence": -6.25},
+                "word_scores": {"second": -2.5, "sentence": -3.5},
+            }
+        )
+    )
+    dest = tmp_path / "merged" / "opt_6_7b.json"
+    res = mlm.score_hf_model_on_wave4(
+        "opt_6_7b",
+        "facebook/opt-6.7b",
+        ["hello world", "second sentence"],
+        ["hello", "second", "sentence", "world"],
+        dest,
+        device_str="cpu",
+        seed_cache_dirs=[seed_a, seed_b],
+    )
+    assert res["val_only"] is True
+    assert res["reused_from_seed"] is True
+    assert res["text_scores"] == {"hello world": -5.5, "second sentence": -6.25}
+    assert dest.exists()
+
+
+def test_spoken_qwen_lora_target_filtering_freezes_deltanet_and_embeddings():
+    import train_spoken_qwen_lora as sq
+
+    class FakeDeltaNetBlock(torch.nn.Module):
+        def __init__(self, d=16):
+            super().__init__()
+            self.in_proj_qkv = torch.nn.Linear(d, d)
+            self.in_proj_z = torch.nn.Linear(d, d)
+            self.out_proj = torch.nn.Linear(d, d)
+            # Decoy name inside linear_attn that must STILL be rejected!
+            self.q_proj = torch.nn.Linear(d, d)
+
+    class FakeSelfAttn(torch.nn.Module):
+        def __init__(self, d=16):
+            super().__init__()
+            self.q_proj = torch.nn.Linear(d, d)
+            self.k_proj = torch.nn.Linear(d, d)
+            self.v_proj = torch.nn.Linear(d, d)
+            self.o_proj = torch.nn.Linear(d, d)
+
+    class FakeMLP(torch.nn.Module):
+        def __init__(self, d=16):
+            super().__init__()
+            self.gate_proj = torch.nn.Linear(d, d)
+            self.up_proj = torch.nn.Linear(d, d)
+            self.down_proj = torch.nn.Linear(d, d)
+
+    class FakeHybridQwen(torch.nn.Module):
+        def __init__(self, vocab=32, d=16):
+            super().__init__()
+            self.model = torch.nn.Module()
+            self.model.language_model = torch.nn.Module()
+            self.model.language_model.embed_tokens = torch.nn.Embedding(vocab, d)
+            layer0 = torch.nn.Module()
+            layer0.linear_attn = FakeDeltaNetBlock(d)
+            layer0.mlp = FakeMLP(d)
+            layer3 = torch.nn.Module()
+            layer3.self_attn = FakeSelfAttn(d)
+            layer3.mlp = FakeMLP(d)
+            self.model.language_model.layers = torch.nn.ModuleList([layer0, layer3])
+            # Decoy visual & mtp blocks that must NEVER receive LoRA
+            self.model.visual = torch.nn.Module()
+            self.model.visual.self_attn = FakeSelfAttn(d)
+            self.mtp = torch.nn.Module()
+            self.mtp.self_attn = FakeSelfAttn(d)
+            self.lm_head = torch.nn.Linear(d, vocab, bias=False)
+
+    fake = FakeHybridQwen()
+    targets = sq.select_full_attention_lora_targets(fake)
+    assert targets == [
+        "model.language_model.layers.1.self_attn.k_proj",
+        "model.language_model.layers.1.self_attn.o_proj",
+        "model.language_model.layers.1.self_attn.q_proj",
+        "model.language_model.layers.1.self_attn.v_proj",
+    ]
+
+    peft = pytest.importorskip("peft")
+    cfg = peft.LoraConfig(r=4, lora_alpha=8, lora_dropout=0.05, target_modules=targets, bias="none")
+    wrapped = peft.get_peft_model(fake, cfg)
+    stats = sq.assert_only_full_attention_trainable(wrapped)
+    assert stats["trainable_tensors"] == 8  # 4 projections * (lora_A + lora_B)
+
+    # Confirm DeltaNet, embeddings, visual, mtp, and lm_head all remain 100% frozen
+    for name, param in wrapped.named_parameters():
+        if any(bad in name for bad in ("linear_attn", "embed_tokens", "visual", "mtp", "lm_head", "mlp")):
+            assert not param.requires_grad, f"{name} must stay frozen!"
+
+    # Test save_pretrained -> unload -> PeftModel.from_pretrained -> merge_and_unload round-trip!
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        wrapped.save_pretrained(td)
+        base_clean = wrapped.unload()
+        reloaded = peft.PeftModel.from_pretrained(base_clean, td, is_trainable=False)
+        merged = reloaded.merge_and_unload()
+        sq.assert_zero_lora_modules(merged)
+
+
+def test_spoken_qwen_lora_distill_loss_and_cleaning():
+    import train_spoken_qwen_lora as sq
+
+    # Cleaning strips URLs, disfluencies, DailyDialog punctuation artifacts, and keeps 4-16 word clean sentences
+    cleaned = sq.clean_spoken_sentence("Speaker 1: Uh , I don ' t know what you mean ! Visit https://example.com today .")
+    assert cleaned == ["i don't know what you mean"]
+    assert sq.clean_spoken_sentence("too short") == []
+    assert sq.clean_spoken_sentence("The birch canoe slid on the smooth planks.") == []  # Harvard canary blocked
+
+    # Exact loss test: when student_logits == ref_logits, KL == 0 and teacher_mse matches analytical value
+    torch.manual_seed(7)
+    B, T, V = 2, 6, 11
+    ref_logits = torch.randn(B, T, V)
+    student_logits = ref_logits.clone().requires_grad_(True)
+    input_ids = torch.tensor([[1, 2, 3, 4, 5, 6], [1, 2, 7, 8, 9, 0]], dtype=torch.long)
+    # Seq 0 has prefix=2, candidate tokens at 2..5 (4 tokens); seq 1 has prefix=2, candidate tokens at 2..4 (3 tokens, last padded)
+    loss_mask = torch.tensor([[0.0, 1.0, 1.0, 1.0, 1.0], [0.0, 1.0, 1.0, 1.0, 0.0]], dtype=torch.float32)
+
+    # Compute exact student seq logp to set teacher_logp = seq_logp + 2.0 * n_tok => norm_diff = -2.0 => mse = 4.0
+    lp = torch.log_softmax(ref_logits[:, :-1, :], dim=-1).gather(-1, input_ids[:, 1:].unsqueeze(-1)).squeeze(-1)
+    seq_lp = (lp * loss_mask).sum(dim=-1)
+    seq_len = loss_mask.sum(dim=-1)
+    teacher_lp = seq_lp + 2.0 * seq_len
+
+    total, m = sq.compute_spoken_distill_loss(
+        student_logits, ref_logits, input_ids, loss_mask, teacher_lp,
+        ce_weight=0.5, kl_weight=0.5, teacher_mse_weight=0.25,
+    )
+    assert math.isclose(m["kl"], 0.0, abs_tol=1e-6)
+    assert math.isclose(m["teacher_mse"], 4.0, rel_tol=1e-5)
+    expected_ce = float(-(lp * loss_mask).sum() / loss_mask.sum())
+    assert math.isclose(m["ce"], expected_ce, rel_tol=1e-5)
+    assert math.isclose(m["loss"], 0.5 * expected_ce + 0.5 * 0.0 + 0.25 * 4.0, rel_tol=1e-5)
+    total.backward()
+    assert student_logits.grad is not None and torch.isfinite(student_logits.grad).all()

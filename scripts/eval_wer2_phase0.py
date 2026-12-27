@@ -23,6 +23,11 @@ with split "train" for the calibration rows. LM scores may also be keyed solely
 by normalized text. See load_sidecar for the alternative per-trial representation.
 Complete training and validation scores enter an additional training-only fit.
 Sparse validation-only tables are restricted to fixed controls on complete pools.
+
+For Gate B combine, add --gate-b --expanded-fit --word-support and repeat
+--extra-ctc-json name=path for independent vocabularies. Expanded fits use
+C32 + F8 + T32 and each X*32 training beam. C and F coefficients are offsets
+from 0.75 and 0.25, respectively, with no sum constraint.
 """
 
 from __future__ import annotations
@@ -57,7 +62,7 @@ from bit_experiments import causal_fettuccine_whisper as cw
 from bit_experiments import fettuccine_data as fd
 from bit_experiments import whisper_ensemble as we
 from bit_experiments.rescoring import ScoreCache
-from bit_experiments.textmetrics import align_ref_words_full, normalize, word_errors
+from bit_experiments.textmetrics import align_ref_words_full, aligned_indices, normalize, word_errors
 
 PAPER = ROOT / "results/paper1"
 WAVE = PAPER / "wave4_accuracy_ablations.json"
@@ -75,13 +80,169 @@ CHECKPOINTS = {
 W8_SHA = "e8df449092935aca886f909ef4ec6dc0862d37c9d686ff21ea82599081d36b52"
 W8_PACK = ROOT / "mobile/iphone_causal_bci/.inputs/Qwen35-2B-Base-W8"
 CACHE_VERSION = 1
+MAX_RANKER_DOF = 18
 CROSS_FAMILY = {"llama31_8b": "NousResearch/Meta-Llama-3.1-8B", "opt_6_7b": "facebook/opt-6.7b"}
+CROSS_FAMILY_CATALOG = {
+    **CROSS_FAMILY,
+    "olmo2_7b": "allenai/OLMo-2-1124-7B",
+    "olmo2_1b": "allenai/OLMo-2-0425-1B",
+    "opt_1_3b": "facebook/opt-1.3b",
+    "mistral_small_24b": "mistralai/Mistral-Small-24B-Base-2501",
+    "gemma3_12b": "google/gemma-3-12b-pt",
+    "gemma3_27b": "google/gemma-3-27b-pt",
+    "qwen3_14b": "Qwen/Qwen3-14B-Base",
+    "qwen35_4b": "Qwen/Qwen3.5-4B-Base",
+    "qwen35_9b": "Qwen/Qwen3.5-9B-Base",
+    "qwen35_2b": "Qwen/Qwen3.5-2B-Base",
+    "qwen35_2b_spoken": "Qwen/Qwen3.5-2B-Base",
+}
+DEFAULT_ADAPT_ARMS = ("mm_causal_a0.75", "mm_offline_a0.75")
+RESERVED_FEATURES = frozenset(
+    {
+        "C",
+        "F",
+        "T",
+        "R",
+        "M",
+        "bg",
+        "bgT",
+        "bgR",
+        "bgM",
+        "L12",
+        "L6",
+        "aux",
+        "gate",
+        "xgate",
+        "family",
+        "span",
+        "agreement",
+        "tokens",
+        "words",
+        "qwen",
+        "extra_lm",
+        "extra_phone",
+    }
+)
 STEP_WEIGHTS = {
     "E": {"C": 0.30, "F": 0.10, "T": 0.25, "R": 0.15, "M": 0.20},
     "ETM": {"C": 0.30, "F": 0.10, "T": 0.30, "M": 0.30},
     "single_teacher": {"C": 0.45, "F": 0.15, "teacher": 0.4},
     "gamma_step": 0.0,
 }
+
+
+def resolve_cross_family(spec=None):
+    """Resolve --cross-family-models into {key: hf_model_id}, defaulting to Phase 0."""
+    if spec is None or not str(spec).strip():
+        return dict(CROSS_FAMILY)
+    out = {}
+    for raw in str(spec).split(","):
+        item = raw.strip()
+        if not item:
+            continue
+        if "=" in item:
+            name, model_id = (part.strip() for part in item.split("=", 1))
+            if not name or not model_id:
+                raise ValueError(f"Invalid --cross-family-models entry: {item!r}")
+        else:
+            name = item
+            if name not in CROSS_FAMILY_CATALOG:
+                raise ValueError(
+                    f"Unknown cross-family model key {name!r}. Pass '{name}=<hf_model_id>' or choose from "
+                    f"{sorted(CROSS_FAMILY_CATALOG)}."
+                )
+            model_id = CROSS_FAMILY_CATALOG[name]
+        if name in out:
+            raise ValueError(f"Duplicate cross-family model key: {name!r}")
+        out[name] = model_id
+    if not out:
+        raise ValueError("Empty --cross-family-models specification")
+    return out
+
+
+def _extra_sort_key(name):
+    suffix = name[1:] if name.startswith("X") else name
+    digits = "".join(ch for ch in suffix if ch.isdigit())
+    return (int(digits) if digits else 999999, name)
+
+
+def ctc_feature_name(raw_name):
+    cleaned = str(raw_name).strip()
+    if not cleaned:
+        raise ValueError("Empty extra CTC feature name")
+    name = cleaned if cleaned.startswith("ctc_") else f"ctc_{cleaned}"
+    if name in RESERVED_FEATURES or name.startswith(("X", "bg")):
+        raise ValueError(f"Reserved extra CTC feature name: {name!r}")
+    return name
+
+
+def ctc_spec(value):
+    """Keep plain paths compatible and bind optional aliases to the score file."""
+    name, sep, path = str(value).partition("=")
+    if not sep or "/" in name:
+        return Path(value)
+    if not name.strip() or not path.strip():
+        raise ValueError("Expected --extra-ctc-json [name=]path")
+    return ctc_feature_name(name), Path(path)
+
+
+def ctc_sources(specs):
+    for spec in specs:
+        alias, path = spec if isinstance(spec, tuple) else (None, Path(spec))
+        yield alias, path, f"{alias}={path.name}" if alias else path.name
+
+
+def load_ctc_columns(specs, wave, sidecars):
+    columns = {}
+    for alias, path, key in ctc_sources(specs):
+        if key in sidecars:
+            raise ValueError(f"Duplicate sidecar {key!r}. Use distinct name=path aliases")
+        raw = load_sidecar(path, wave, kind="ctc")
+        if alias and len(raw) != 1:
+            raise ValueError("A named CTC sidecar must supply exactly one score column")
+        sizes = {}
+        for name, table in raw.items():
+            feature = alias or ctc_feature_name(name)
+            if feature in columns:
+                raise ValueError(f"Duplicate extra CTC feature column {feature!r} from {path}")
+            columns[feature] = table
+            sizes[feature] = len(table)
+        sidecars[key] = {"columns": sizes, "sha256": file_sha256(path)}
+    return columns
+
+
+def extra_ctc_names(rows):
+    if not rows or not rows[0].get("extra_ctc"):
+        return ()
+    names = tuple(sorted(rows[0]["extra_ctc"]))
+    if all(
+        "extra_ctc" in row
+        and set(row["extra_ctc"]) == set(names)
+        and all(not t or t in row["extra_ctc"][name] for name in names for t in row["texts"])
+        for row in rows
+    ):
+        return names
+    return ()
+
+
+def _cap_features(required, optional=(), *, max_dof=MAX_RANKER_DOF, calibrate_mbr=True):
+    """Deduplicate and enforce the regularized DOF cap without silently dropping required terms."""
+    out = []
+    for name in required:
+        if name not in out:
+            out.append(name)
+    gated = int(bool(set(out) & {"gate", "xgate"}))
+    mbr_dof = 2 if calibrate_mbr else 0
+    if len(out) + gated + mbr_dof > max_dof:
+        raise ValueError(f"Required features exceed {max_dof} DOF cap: {out}")
+    for name in optional:
+        if name in out:
+            continue
+        extra_gate = int(name in {"gate", "xgate"} and not gated)
+        if len(out) + 1 + gated + extra_gate + mbr_dof <= max_dof:
+            out.append(name)
+            gated |= extra_gate
+    return tuple(out)
 
 
 def fingerprint(obj):
@@ -314,8 +475,35 @@ def parser():
     p.add_argument("--checkpoint-root", type=Path, default=ROOT / "checkpoints")
     p.add_argument("--extra-lm-json", action="append", type=Path, default=[])
     p.add_argument("--extra-phoneme-json", action="append", type=Path, default=[])
+    p.add_argument(
+        "--extra-ctc-json",
+        action="append",
+        type=ctc_spec,
+        metavar="[NAME=]PATH",
+        default=[],
+        help="Repeat for distinct CTC columns. Use NAME=PATH for shared basenames. Requires complete coverage.",
+    )
+    p.add_argument("--gate-b", action="store_true", help="Fit regularized free C/F weights in additional scorers")
+    p.add_argument("--word-support", action="store_true", help="Also test aligned word support in Gate B")
+    p.add_argument("--expanded-fit", action="store_true", help="Fit Gate B on matched C32+F8+T32+X*32 lists")
     p.add_argument("--extra-teacher-ckpt", action="append", type=Path, default=[])
     p.add_argument("--cross-family", action="store_true", help="Use complete train + validation crosslm scores")
+    p.add_argument(
+        "--cross-family-models",
+        default=None,
+        help="Comma-separated cross-family LM keys or key=model_id pairs (default: llama31_8b,opt_6_7b)",
+    )
+    p.add_argument(
+        "--days39-44-adapt-json",
+        type=Path,
+        default=None,
+        help="Days 39-44 adapted candidate pools JSON (separate causal/offline reporting rows, zero cross-day leakage)",
+    )
+    p.add_argument(
+        "--days39-44-adapt-arms",
+        default=",".join(DEFAULT_ADAPT_ARMS),
+        help="Comma-separated adapted arm names from --days39-44-adapt-json",
+    )
     p.add_argument("--lm-python", type=Path, default=Path(os.environ.get("PHASE0_LM_PYTHON", sys.executable)))
     p.add_argument("--workers", type=int, default=2)
     p.add_argument("--device", default="cuda", choices=("cpu", "cuda"))
@@ -388,6 +576,7 @@ def cross_inputs(work):
 
 def cross_lm(args):
     """Use the independent LM environment and the same sentPeriod helper as the Wave 4 sidecar."""
+    expected_models = resolve_cross_family(getattr(args, "cross_family_models", None))
     texts, words = cross_inputs(args.work)
     directory = args.work / "crosslm"
     manifest = {"val_only": True, "texts": texts, "words": words}
@@ -437,23 +626,27 @@ score_hf_model_on_wave4(key, model_id, source['texts'], source['words'],
         )
         return name, {"filename": target.name, "sha256": file_sha256(target), "model_id": model_id}
 
-    print("Cross-family inputs", len(texts), "texts", len(words), "words", flush=True)
+    print("Cross-family inputs", len(texts), "texts", len(words), "words", "models", list(expected_models), flush=True)
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
-        models = dict(pool.map(run_model, enumerate(CROSS_FAMILY.items())))
+        models = dict(pool.map(run_model, enumerate(expected_models.items())))
     write_json(directory / "manifest.json", {"val_only": True, "candidate_sha256": identity, "models": models})
 
 
-def attach_cross_lm(rows, directory, *, anchors=None):
+def attach_cross_lm(rows, directory, *, anchors=None, models=None):
     """Complete cross-family scores. A mismatch cannot silently reduce the scored pool."""
+    expected_models = dict(CROSS_FAMILY if models is None else models)
     manifest = json.loads((directory / "manifest.json").read_text())
     texts = sorted({t for row in rows for t in row["texts"] if t})
     words = sorted({w for t in texts for w in t.split()})
     if (
         manifest.get("val_only") is not True
-        or set(manifest["models"]) != set(CROSS_FAMILY)
+        or set(manifest["models"]) != set(expected_models)
         or manifest["candidate_sha256"] != fingerprint({"val_only": True, "texts": texts, "words": words})
     ):
-        raise ValueError("Cross-family scores have different candidates")
+        raise ValueError(
+            f"Cross-family scores have different candidates or models "
+            f"(expected models={sorted(expected_models)}, found={sorted(manifest.get('models', ()))})"
+        )
     sentence = np.zeros(len(texts))
     unigram = np.zeros(len(words))
     for name, entry in manifest["models"].items():
@@ -461,14 +654,19 @@ def attach_cross_lm(rows, directory, *, anchors=None):
         if file_sha256(path) != entry["sha256"]:
             raise ValueError("Cross-family score file changed")
         obj = json.loads(path.read_text())
+        missing_texts = len(set(texts) - set(obj.get("text_scores", ())))
+        missing_words = len(set(words) - set(obj.get("word_scores", ())))
         if (
-            obj["model_id"] != CROSS_FAMILY[name]
+            obj["model_id"] != expected_models[name]
             or obj["model_key"] != name
             or obj["batch_parity_diff"] > 0.5
             or sorted(obj["text_scores"]) != texts
             or sorted(obj["word_scores"]) != words
         ):
-            raise ValueError("Invalid cross-family score cache")
+            raise ValueError(
+                f"Invalid cross-family score cache for {name}: missing {missing_texts}/{len(texts)} texts, "
+                f"missing {missing_words}/{len(words)} words"
+            )
         if anchors and name in anchors:
             diffs = [
                 abs(obj["text_scores"][t] - score)
@@ -479,8 +677,8 @@ def attach_cross_lm(rows, directory, *, anchors=None):
                 raise ValueError("Too few shared Wave 4 scores")
             entry["shared_trial_texts"] = len(diffs)
             entry["abs_nats_p50_p95_max"] = np.percentile(diffs, [50, 95, 100]).tolist()
-        sentence += np.asarray([obj["text_scores"][t] for t in texts]) / len(CROSS_FAMILY)
-        unigram += np.asarray([obj["word_scores"][w] for w in words]) / len(CROSS_FAMILY)
+        sentence += np.asarray([obj["text_scores"][t] for t in texts]) / len(expected_models)
+        unigram += np.asarray([obj["word_scores"][w] for w in words]) / len(expected_models)
     if not np.isfinite(sentence).all() or not np.isfinite(unigram).all():
         raise ValueError("Nonfinite LM feature")
     by_word = dict(zip(words, unigram, strict=True))
@@ -1302,10 +1500,13 @@ def load_sidecar(path, d, *, kind):
     Supports both Wave 4 sparse index layouts (lm_text/scores, text_indices/norm_sub)
     and generic per-trial text/score rows. Ignore tuning, oracle and label fields.
     """
+    if kind not in ("lm", "phone", "ctc"):
+        raise ValueError(f"Unknown sidecar kind: {kind!r}")
     obj = json.loads(path.read_text())
     if obj.get("val_only") is not True or obj.get("cohort", {}).get("split", "val") != "val":
         raise ValueError(f"Expected a validation-only sidecar: {path}")
     out = defaultdict(dict)
+    default_col = str(obj.get("feature_name") or obj.get("ctc_type") or obj.get("name") or path.stem)
 
     def insert(name, key, score):
         score = float(score)
@@ -1318,13 +1519,16 @@ def load_sidecar(path, d, *, kind):
     if kind == "lm" and obj.get("text_scores"):
         for text, score in obj["text_scores"].items():
             insert(path.stem, ("*", -1, normalize(text)), score)
+    elif kind == "ctc" and obj.get("text_scores"):
+        raise ValueError(f"CTC sidecar requires per-trial (split, trial, text) scores, not global text_scores: {path}")
     for r in obj.get("rows", obj.get("trials", [])):
         split = r.get("split", "val")
         i = int(r.get("trial", r.get("id", -1)))
         if split not in ("train", "val") or i < 0 or i >= (NUM_VAL if split == "val" else 8072):
             raise ValueError("Sidecar contains an unexpected split or trial ID")
         if "text" in r and "score" in r:
-            insert(path.stem, (split, i, normalize(r["text"])), r["score"])
+            col = str(r.get("feature") or r.get("column") or (default_col if kind == "ctc" else path.stem))
+            insert(col, (split, i, normalize(r["text"])), r["score"])
             continue
         indices = r.get("lm_text", r.get("text_indices"))
         if indices is not None:
@@ -1338,9 +1542,21 @@ def load_sidecar(path, d, *, kind):
             texts = [normalize(t) for t in r["texts"]]
         else:
             continue
-        columns = r.get("scores", {}) if kind == "lm" else {"norm_sub": r.get("norm_sub")}
+        if kind == "lm":
+            columns = r.get("scores", {})
+        elif kind == "phone":
+            columns = {"norm_sub": r.get("norm_sub")}
+        else:
+            if r.get("scores") is not None:
+                columns = r["scores"]
+            elif r.get("norm_sub") is not None:
+                columns = {default_col: r["norm_sub"]}
+            elif isinstance(r.get("score"), list):
+                columns = {default_col: r["score"]}
+            else:
+                columns = {}
         if isinstance(columns, list):
-            columns = {path.stem: columns}
+            columns = {default_col if kind == "ctc" else path.stem: columns}
         for name, values in columns.items():
             if name in ("w8", "unigram_lm", "decontam_spoken_3gram") or values is None:
                 continue
@@ -1361,6 +1577,224 @@ def attach_sidecars(rows, ledgers, kind):
             if scores and None not in scores:
                 vals[text] = float(np.mean(scores))
         row[kind] = vals
+
+
+def sidecar_missing_counts(rows, field):
+    """Count missing candidate texts separately for train (_phase0_work/matched) and val (_phase0_work)."""
+    counts = {"train_missing": 0, "train_total": 0, "val_missing": 0, "val_total": 0}
+    for row in rows:
+        prefix = "train" if row["split"] == "train" else "val"
+        table = row.get(field, {})
+        for text in dict.fromkeys(row["texts"]):
+            if not text:
+                continue
+            counts[prefix + "_total"] += 1
+            if text not in table:
+                counts[prefix + "_missing"] += 1
+    counts["missing"] = counts["train_missing"] + counts["val_missing"]
+    counts["total"] = counts["train_total"] + counts["val_total"]
+    return counts
+
+
+def attach_extra_ctc(rows, columns_by_name, *, strict=True):
+    """Attach each external CTC sidecar as a distinct feature column with strict 100% coverage."""
+    coverage = {}
+    for feat_name, table in columns_by_name.items():
+        missing_train = missing_val = total_train = total_val = 0
+        sample_missing = []
+        impossible = 0
+        for row in rows:
+            is_train = row["split"] == "train"
+            vals = {}
+            for text in dict.fromkeys(row["texts"]):
+                if not text:
+                    continue
+                if is_train:
+                    total_train += 1
+                else:
+                    total_val += 1
+                key = (row["split"], row["trial"], text)
+                if key not in table:
+                    if is_train:
+                        missing_train += 1
+                    else:
+                        missing_val += 1
+                    if len(sample_missing) < 3:
+                        sample_missing.append(key)
+                else:
+                    vals[text] = float(table[key])
+            # The decoder emits -1e9 for impossible paths. Legacy ensemble
+            # averages can dilute that sentinel. Bound its within-trial contrast
+            # before computing the training-fold variance or the posterior.
+            invalid = [t for t, v in vals.items() if v <= -1e6]
+            if invalid:
+                impossible += len(invalid)
+                valid = [v for v in vals.values() if v > -1e6]
+                floor = min(valid) - 5.0 if valid else 0.0
+                vals.update(dict.fromkeys(invalid, floor))
+            row.setdefault("extra_ctc", {})[feat_name] = vals
+        missing = missing_train + missing_val
+        total = total_train + total_val
+        coverage[feat_name] = {
+            "scored": total - missing,
+            "required": total,
+            "train_missing": missing_train,
+            "train_total": total_train,
+            "val_missing": missing_val,
+            "val_total": total_val,
+        }
+        if impossible:
+            coverage[feat_name]["impossible"] = impossible
+        if strict and missing:
+            raise ValueError(
+                f"Incomplete extra CTC sidecar '{feat_name}': missing {missing}/{total} candidate texts "
+                f"(train={missing_train}/{total_train} in _phase0_work/matched, "
+                f"val={missing_val}/{total_val} in _phase0_work; sample={sample_missing})"
+            )
+    return coverage
+
+
+def load_days39_44_adapt(path, val_rows, *, arm_names=DEFAULT_ADAPT_ARMS, cross_models=None, w8_cache=None):
+    """Load days 39-44 adapted candidate pools with strict day isolation and 100% LM coverage.
+
+    Never reads reference or summary fields. Never touches days 0-38 trials.
+    """
+    obj = json.loads(path.read_text())
+    if obj.get("val_only") is not True:
+        raise ValueError(f"Expected validation-only days 39-44 adapt JSON: {path}")
+    target_days = sorted({int(day) for day in obj.get("target_days", [])})
+    if not target_days or any(day < 39 for day in target_days):
+        raise ValueError(f"days39-44 adapt target_days must be non-empty and >= 39, got {target_days}")
+    expected_days = {row["trial"]: int(row["day"]) for row in val_rows if int(row["day"]) in set(target_days)}
+    if not expected_days:
+        raise ValueError(f"No validation trials found for target_days={target_days}")
+    raw_days = {int(k): int(v) for k, v in obj.get("days", {}).items()}
+    leaked = [t for t, day in raw_days.items() if t not in expected_days or day != expected_days[t] or day < 39]
+    if leaked:
+        raise ValueError(f"Cross-day leakage or day mismatch in days39-44 adapt JSON for trials {sorted(leaked)[:5]}")
+    missing_trials = sorted(set(expected_days) - set(raw_days))
+    if missing_trials:
+        raise ValueError(
+            f"Incomplete days39-44 adapt JSON: missing {len(missing_trials)}/{len(expected_days)} target-day trials "
+            f"(sample={missing_trials[:5]})"
+        )
+    if isinstance(arm_names, str):
+        requested = tuple(a.strip() for a in arm_names.split(",") if a.strip())
+    else:
+        requested = tuple(arm_names)
+    if not requested or len(requested) != len(set(requested)):
+        raise ValueError(f"Expected non-empty unique adapted arm names, got {requested}")
+    raw_arms = obj.get("arms", {})
+    missing_arms = [name for name in requested if name not in raw_arms]
+    if missing_arms:
+        raise ValueError(f"Missing adapted arm(s) {missing_arms} in {path} (available={sorted(raw_arms)})")
+    lm_scores = obj.get("lm_scores", {})
+    primary_lm = lm_scores.get("qwen35_2b") or lm_scores.get("w8") or {}
+    cross_source = None
+    cross_keys = None
+    if cross_models:
+        if all(k in lm_scores for k in cross_models):
+            cross_keys = list(cross_models)
+            cross_source = list(cross_models)
+        elif "crossfamily_mean" in lm_scores:
+            cross_keys = ["crossfamily_mean"]
+            cross_source = ["crossfamily_mean"]
+    by_trial_val = {row["trial"]: row for row in val_rows}
+    ordered_trials = sorted(expected_days)
+    built_arms = {}
+    for arm_name in requested:
+        entries = {int(k): v for k, v in raw_arms[arm_name].items()}
+        if set(entries) != set(expected_days):
+            extra_t = sorted(set(entries) - set(expected_days))
+            miss_t = sorted(set(expected_days) - set(entries))
+            raise ValueError(
+                f"Adapted arm '{arm_name}' trial mismatch: missing {len(miss_t)} target trials, "
+                f"unexpected {len(extra_t)} non-target trials"
+            )
+        arm_rows = []
+        missing_lm = total_lm = missing_cross = 0
+        sample_missing_lm = []
+        for trial in ordered_trials:
+            entry = entries[trial]
+            paths = [tuple(p) for p in entry["tokens"]]
+            texts = [normalize(t) for t in entry["texts"]]
+            n = len(paths)
+            if not n or len(texts) != n:
+                raise ValueError(f"Empty or mismatched texts in adapted arm '{arm_name}' trial {trial}")
+            beam = {"C32": list(entry["beam_C32"]), "F8": list(entry["beam_F8"])}
+            if any(not 0 <= j < n for ids in beam.values() for j in ids):
+                raise ValueError(f"Beam index out of range in adapted arm '{arm_name}' trial {trial}")
+            lp = {
+                "C": list(entry["forced_C"]),
+                "F": list(entry["forced_F"]),
+                "bg": list(entry["forced_bg"]),
+            }
+            for col, vec in lp.items():
+                if len(vec) != n or not np.isfinite(vec).all():
+                    raise ValueError(f"Invalid {col} scores in adapted arm '{arm_name}' trial {trial}")
+            lm = {}
+            cross = {}
+            for text in dict.fromkeys(texts):
+                if not text:
+                    continue
+                total_lm += 1
+                if w8_cache and text in w8_cache:
+                    lm[text] = float(w8_cache[text]["lp"])
+                elif text in primary_lm:
+                    lm[text] = float(primary_lm[text])
+                else:
+                    missing_lm += 1
+                    if len(sample_missing_lm) < 3:
+                        sample_missing_lm.append((trial, text))
+                    continue
+                if not math.isfinite(lm[text]):
+                    raise ValueError(f"Nonfinite LM score in adapted arm '{arm_name}' trial {trial}")
+                if cross_keys is not None:
+                    vals = [lm_scores[k].get(text) for k in cross_keys]
+                    if None in vals:
+                        missing_cross += 1
+                    else:
+                        mean_val = float(np.mean(vals))
+                        if not math.isfinite(mean_val):
+                            raise ValueError(f"Nonfinite cross-family LM score in adapted arm '{arm_name}'")
+                        cross[text] = (mean_val, mean_val)
+            top_text = next((texts[j] for j in beam["C32"] if texts[j]), "")
+            surprisal = -lm[top_text] / max(1, len(top_text.split())) if top_text and top_text in lm else 0.0
+            row = {
+                "split": "val",
+                "trial": trial,
+                "day": expected_days[trial],
+                "bins": by_trial_val[trial]["bins"],
+                "paths": paths,
+                "texts": texts,
+                "beam": beam,
+                "lp": lp,
+                "ctc": {},
+                "lm": lm,
+                "surprisal": surprisal,
+            }
+            if cross_keys is not None:
+                row["cross"] = cross
+            arm_rows.append(row)
+        if missing_lm:
+            raise ValueError(
+                f"Incomplete LM coverage in days39-44 adapt arm '{arm_name}': missing {missing_lm}/{total_lm} "
+                f"candidate texts (sample={sample_missing_lm})"
+            )
+        if cross_keys is not None and missing_cross:
+            raise ValueError(
+                f"Incomplete cross-family LM coverage in days39-44 adapt arm '{arm_name}': "
+                f"missing {missing_cross}/{total_lm} candidate texts for {cross_keys}"
+            )
+        built_arms[arm_name] = arm_rows
+    return {
+        "target_days": target_days,
+        "target_trials": ordered_trials,
+        "arms": built_arms,
+        "cross_lm_source": cross_source,
+        "sha256": file_sha256(path),
+        "filename": path.name,
+    }
 
 
 def complete_external(rows):
@@ -1552,9 +1986,43 @@ def read_generation(args, d):
             tables.extend(columns.values())
         if tables:
             attach_sidecars(train + val, tables, "extra_" + kind)
+            miss = sidecar_missing_counts(train + val, "extra_" + kind)
+            if miss["missing"]:
+                print(
+                    f"WARNING: incomplete extra_{kind} sidecar: missing {miss['missing']}/{miss['total']} "
+                    f"candidate texts (train={miss['train_missing']}/{miss['train_total']}, "
+                    f"val={miss['val_missing']}/{miss['val_total']}); restricted to complete pools only",
+                    flush=True,
+                )
+    ctc_columns = load_ctc_columns(getattr(args, "extra_ctc_json", []), d, meta["sidecars"])
+    if ctc_columns:
+        meta["extra_ctc_coverage"] = attach_extra_ctc(train + val, ctc_columns, strict=True)
+        clipped = {k: v["impossible"] for k, v in meta["extra_ctc_coverage"].items() if "impossible" in v}
+        if clipped:
+            print(f"Clipped impossible CTC paths: {clipped}", flush=True)
+    cross_models = resolve_cross_family(getattr(args, "cross_family_models", None)) if args.cross_family else None
     if args.cross_family:
-        meta["sidecars"]["cross_family"] = attach_cross_lm(train + val, args.work / "crosslm", anchors=anchors)
+        meta["sidecars"]["cross_family"] = attach_cross_lm(
+            train + val, args.work / "crosslm", anchors=anchors, models=cross_models
+        )
     meta["complete_external"] = complete_external(train + val)
+    meta["extra_ctc"] = extra_ctc_names(train + val)
+    if getattr(args, "days39_44_adapt_json", None):
+        adapt = load_days39_44_adapt(
+            args.days39_44_adapt_json,
+            val,
+            arm_names=getattr(args, "days39_44_adapt_arms", DEFAULT_ADAPT_ARMS),
+            cross_models=cross_models,
+            w8_cache=cache,
+        )
+        meta["days39_44_adapt"] = adapt
+        meta["sidecars"]["days39_44_adapt"] = {
+            "filename": adapt["filename"],
+            "sha256": adapt["sha256"],
+            "target_days": adapt["target_days"],
+            "arms": list(adapt["arms"]),
+            "cross_lm_source": adapt["cross_lm_source"],
+        }
     return meta, train, val
 
 
@@ -1573,6 +2041,48 @@ def teacher_agreement(row):
                 seen.add(text)
                 votes[text] += 1.0 / rank
     return votes
+
+
+def aligned_word_support(row, lp):
+    """Average independent beam posteriors in C32 word and insertion slots."""
+    beams, texts = row["beam"], row["texts"]
+    anchor = next((texts[i] for i in beams["C32"] if texts[i]), "")
+    words = anchor.split()
+    slots = [Counter() for _ in range(2 * len(words) + 1)]
+    aligned = {}
+    for text in dict.fromkeys(texts):
+        if not text:
+            continue
+        hyp = text.split()
+        # Odd slots are words (None for deletion). Even slots are complete
+        # insertion sequences, including the empty gap, at each boundary.
+        values = [() if j % 2 == 0 else None for j in range(len(slots))]
+        boundary = 0
+        for i, j in aligned_indices(words, hyp):
+            if i is None:
+                values[2 * boundary] += (hyp[j],)
+            else:
+                values[2 * i + 1] = hyp[j] if j is not None else None
+                boundary = i + 1
+        aligned[text] = values
+    count = 0
+    for expert in ("C", "F", "T", "R", "M", *sorted(k for k in lp if k.startswith("X"))):
+        source = {"C": "C32", "F": "F8"}.get(expert, expert + "32")
+        scores = {}
+        for idx in beams.get(source, ()):
+            t = texts[idx]
+            if t:
+                scores[t] = max(scores.get(t, -math.inf), lp[expert][idx])
+        if not scores:
+            continue
+        count += 1
+        for t, prob in zip(scores, softmax(list(scores.values())), strict=True):
+            for slot, value in zip(slots, aligned[t], strict=True):
+                slot[value] += float(prob)
+    return {
+        t: sum(math.log(max(1e-4, slot[value] / count)) for slot, value in zip(slots, values, strict=True))
+        for t, values in aligned.items()
+    } if count else {t: 0.0 for t in aligned}
 
 
 @dataclass
@@ -1612,7 +2122,8 @@ class RankData:
         return np.split(x, self.row_start[1:])
 
 
-def rank_data(rows, sources, names, meta, gate_threshold, *, shuffle=False, native=False, external=()):
+def rank_data(rows, sources, names, meta, gate_threshold, *, shuffle=False, native=False, external=(),
+              support_cache=None):
     """Features have no reference indices, ID-dependent values, edit counts or oracle signals."""
     prior = meta["prior_counts"]
     den = math.log(sum(prior.values()) + 0.1 * (1 + len(prior)))
@@ -1624,6 +2135,15 @@ def rank_data(rows, sources, names, meta, gate_threshold, *, shuffle=False, nati
         if "tokens" in names:
             lp = lp | {"tokens": list(map(len, row["paths"]))}
         votes = teacher_agreement(row) if "agreement" in names else None
+        support = None
+        if "word_support" in names:
+            key = trial, native
+            if support_cache is not None and key in support_cache:
+                support = support_cache[key]
+            else:
+                support = aligned_word_support(row, lp)
+                if support_cache is not None:
+                    support_cache[key] = support
         by_text = {}
         for name in sources:
             for i in row["beam"][name]:
@@ -1665,6 +2185,10 @@ def rank_data(rows, sources, names, meta, gate_threshold, *, shuffle=False, nati
                 cross["extra_lm"] = row["extra_lm"][t] - lm
             if "extra_phone" in names:
                 cross["extra_phone"] = row["extra_phone"][t]
+            if "extra_ctc" in row:
+                for ctc_name, mapping in row["extra_ctc"].items():
+                    if ctc_name in names:
+                        cross[ctc_name] = mapping[t]
             # Fixed standalone sidecar contrasts are labeled exploratory and
             # require complete scores on their own pool, including both baselines.
             adjustment = 0.0
@@ -1681,6 +2205,7 @@ def rank_data(rows, sources, names, meta, gate_threshold, *, shuffle=False, nati
                     "gate": gate * (uni - lm),
                     "agreement": votes[t] if votes is not None else 0.0,
                     "span": masked.get(t, 0.0),
+                    "word_support": support[t] if support is not None else 0.0,
                     "words": len(words),
                     "qwen": lm,
                     **cross,
@@ -1716,7 +2241,16 @@ def listwise_objective(data, errors, active, scale, *, kl=0.04, l2=0.01):
     return objective
 
 
-def fit_weights(data, errors, active, names, *, close_weight=False):
+def _is_unfrozen_lm(names, unfreeze_lm=None):
+    if unfreeze_lm is not None:
+        return bool(unfreeze_lm)
+    return "qwen" in names and (
+        bool(set(names) & {"family", "xgate", "extra_lm"})
+        or any(n.startswith(("X", "ctc_")) for n in names)
+    )
+
+
+def fit_weights(data, errors, active, names, *, close_weight=False, unfreeze_lm=None):
     if not active.any():
         raise ValueError("Empty calibration fold")
     zeros = np.zeros(len(names))
@@ -1735,19 +2269,22 @@ def fit_weights(data, errors, active, names, *, close_weight=False):
                 if s[a] - s[b] <= 3.0 and e[a] != e[b]:
                     sample_weights[i] = 2.0
     objective = listwise_objective(data, errors, sample_weights, scale)
+    unfrozen = _is_unfrozen_lm(names, unfreeze_lm)
     bounds = []
     for name, s in zip(names, scale, strict=True):
         lo, hi = {
             "gate": (0.0, 0.6),
-            "xgate": (0.0, 0.6),
-            "family": (0.0, 0.6),
-            "extra_lm": (0.0, 0.6),
-            "qwen": (-0.4, 0.4),
+            "xgate": (0.0, 1.6 if unfrozen else 0.6),
+            "family": (0.0, 1.6 if unfrozen else 0.6),
+            "extra_lm": (0.0, 1.6 if unfrozen else 0.6),
+            "qwen": (-0.4, 1.6) if unfrozen else (-0.4, 0.4),
+            # C/F are independent offsets from the Wave-4 KL/L2 anchor.
+            "bg": (-0.22, 0.4),
             "C": (-0.75, 0.25),
             "F": (-0.25, 0.75),
             "tokens": (-1.0, 1.0),
-            "words": (-2.0, 2.0),
-        }.get(name, (0.0, 1.0))
+            "words": (-3.0, 3.0) if unfrozen else (-2.0, 2.0),
+        }.get(name, (0.0, 3.0) if name.startswith("ctc_") else (0.0, 1.0))
         if name.startswith("bg"):
             hi = 0.4
         bounds.append((lo * s, hi * s))
@@ -1770,22 +2307,35 @@ def fit_weights(data, errors, active, names, *, close_weight=False):
     }
 
 
-def fit_ranker(rows, meta, names, *, calibrate_mbr=True, close_weight=False):
+def fit_ranker(
+    rows,
+    meta,
+    names,
+    *,
+    calibrate_mbr=True,
+    sources=BASE,
+    close_weight=False,
+    max_dof=MAX_RANKER_DOF,
+    unfreeze_lm=None,
+):
     """Fit on disjoint /train lists only. Temperature and K use prompt-blocked cross-fitting."""
     if not rows or any(r["split"] != "train" for r in rows):
         raise ValueError("Only train calibration rows may enter a learned ranker")
     gated = bool(set(names) & {"gate", "xgate"})
-    if len(names) + gated + (2 if calibrate_mbr else 0) > 12 or len(names) != len(set(names)):
-        raise ValueError("At most 12 ranker parameters including MBR hyperparameters")
+    if len(names) + gated + (2 if calibrate_mbr else 0) > max_dof or len(names) != len(set(names)):
+        raise ValueError(f"At most {max_dof} ranker parameters including MBR hyperparameters")
     ids = [r["trial"] for r in rows]
     if len(ids) != len(set(ids)) or sorted(ids) != sorted(meta["calibration"]):
         raise ValueError("Expected exactly the prompt-held calibration rows")
     labels = [meta["cal_labels"][str(i)] for i in ids]
     folds = np.array([int(fingerprint(text)[:12], 16) % 3 for text in labels])
     threshold = float(np.quantile([r["surprisal"] for r in rows], 0.875))
-    data = rank_data(rows, BASE, names, meta, threshold, shuffle=True)
+    data = rank_data(rows, sources, names, meta, threshold, shuffle=True)
     errors = np.array([word_errors(ref, t)[0] for ref, ts in zip(labels, data.texts, strict=True) for t in ts])
-    fit, diag = fit_weights(data, errors, np.ones(len(rows), dtype=bool), names, close_weight=close_weight)
+    unfrozen = _is_unfrozen_lm(names, unfreeze_lm)
+    fit, diag = fit_weights(
+        data, errors, np.ones(len(rows), dtype=bool), names, close_weight=close_weight, unfreeze_lm=unfrozen
+    )
     model = {
         "names": list(names),
         "weights": fit.tolist(),
@@ -1795,14 +2345,20 @@ def fit_ranker(rows, meta, names, *, calibrate_mbr=True, close_weight=False):
         "top_k": None,
         "close_weight": close_weight,
     }
+    if sources != BASE:
+        model["fit_sources"] = list(sources)
+    if unfrozen:
+        model["unfreeze_lm"] = True
     if calibrate_mbr:
         predictions = np.empty(len(errors))
         for fold in np.unique(folds):
             hold = folds == fold
             # Both feature scaling and the observable gate location exclude this fold.
             location = float(np.quantile([r["surprisal"] for r, use in zip(rows, hold, strict=True) if not use], 0.875))
-            train_data = rank_data(rows, BASE, names, meta, location, shuffle=True) if gated else data
-            params, _ = fit_weights(train_data, errors, ~hold, names, close_weight=close_weight)
+            train_data = rank_data(rows, sources, names, meta, location, shuffle=True) if gated else data
+            params, _ = fit_weights(
+                train_data, errors, ~hold, names, close_weight=close_weight, unfreeze_lm=unfrozen
+            )
             use = hold[data.trial]
             predictions[use] = train_data.scores(params)[use]
         options = [(t, k) for t in (1.0, 0.7, 1.3, 1.6, 2.0) for k in (None, 8, 16, 32)]
@@ -1981,13 +2537,24 @@ def report_arm(refs, predictions, pools, training_counts, masks, days, standards
     }
 
 
-def fit_catalog(train, meta):
+def _assemble_multi_teacher(primary_teachers, extra_all, extra_core, extra_bgs, tail, optional=(), *, max_dof=MAX_RANKER_DOF):
+    """Include every extra teacher (and bgX* when within the regularized DOF cap)."""
+    try:
+        return _cap_features((*primary_teachers, *extra_all, *tail), optional, max_dof=max_dof)
+    except ValueError:
+        return _cap_features((*primary_teachers, *extra_core, *tail), (*extra_bgs, *optional), max_dof=max_dof)
+
+
+def fit_catalog(train, meta, *, gate_b=False, word_support=False, expanded_fit=False):
     """Predeclared fits on the same generated calibration pool. No validation IDs."""
     models = {"A": {"names": [], "weights": [], "gate_threshold": 0.0, "tau": 1.0, "top_k": None}}
-    extra = sorted(k for k in train[0]["lp"] if k.startswith("X"))
+    lp0 = train[0]["lp"]
+    extra = tuple(sorted((k for k in lp0 if k.startswith("X")), key=_extra_sort_key))
+    extra_bgs = tuple("bg" + x for x in extra if ("bg" + x) in lp0)
+    extra_all = tuple(f for x in extra for f in ((x, "bg" + x) if ("bg" + x) in lp0 else (x,)))
     experts = ("T", "R", "M", *extra)
     base = ("T", "bgT", "R", "bgR", "M", "bgM")
-    specs = {name: (name, "bg" + name) for name in experts}
+    specs = {name: ((name, "bg" + name) if ("bg" + name) in lp0 else (name,)) for name in experts}
     specs.update(
         TM=("T", "bgT", "M", "bgM"),
         TR=("T", "bgT", "R", "bgR"),
@@ -2016,18 +2583,91 @@ def fit_catalog(train, meta):
             TRMfamily=base + ("L12", "L6", "family"),
             TRMxgate=base + ("L12", "L6", "xgate"),
             mixgate=("C", "F", "T", "bgT", "R", "M", "L12", "L6", "xgate"),
+            family_scaled=base + ("L12", "L6", "family", "qwen", "words"),
         )
     if extra:
-        specs["extra"] = base + (extra[0], "bg" + extra[0], "L12", "L6")
+        # Include ALL X0..X{k-1} teachers (+ bgX* when present); cleanly allow dropping dead M/bgM.
+        specs["extra"] = _assemble_multi_teacher(
+            ("T", "bgT", "R", "bgR"), extra_all, extra, extra_bgs, ("L12", "L6"), ("M", "bgM")
+        )
+        specs["extra_nom"] = _assemble_multi_teacher(
+            ("T", "bgT", "R", "bgR"), extra_all, extra, extra_bgs, ("L12", "L6")
+        )
         if "cross" in train[0]:
-            specs["extra_gate"] = ("T", "bgT", "R", "M", extra[0], "bg" + extra[0], "L12", "L6", "xgate")
-    if complete := meta.get("complete_external"):
-        supplied = (extra[0], "bg" + extra[0]) if extra else ()
-        gate = ("xgate",) if "cross" in train[0] and "extra_lm" not in complete else ()
-        specs["integrated"] = ("T", "bgT", "R", "M", "L6", *supplied, *complete, *gate)
+            specs["extra_gate"] = _assemble_multi_teacher(
+                ("T", "bgT", "R"), extra_all, extra, extra_bgs, ("L12", "L6", "xgate"), ("M",)
+            )
+            specs["extra_family"] = _assemble_multi_teacher(
+                ("T", "bgT", "R"), extra_all, extra, extra_bgs, ("L12", "L6", "family")
+            )
+            specs["extra_scaled"] = _assemble_multi_teacher(
+                ("T", "bgT", "R"), extra_all, extra, extra_bgs, ("family", "qwen", "words"), ("L12", "L6")
+            )
+        else:
+            specs["extra_scaled"] = _assemble_multi_teacher(
+                ("T", "bgT", "R"), extra_all, extra, extra_bgs, ("qwen", "words"), ("L12", "L6")
+            )
+    complete = tuple(meta.get("complete_external", ()))
+    extra_ctc = extra_ctc_names(train)
+    if extra_ctc:
+        specs["extra_ctc"] = _cap_features(extra_ctc)
+    if complete or extra_ctc or (extra and "cross" in train[0]):
+        if complete and not extra_ctc and len(extra) <= 1 and "cross" not in train[0]:
+            specs["integrated"] = ("T", "bgT", "R", "M", "L6", *extra_all, *complete)
+        else:
+            lm_feat = ("family",) if "cross" in train[0] and "extra_lm" not in complete else ()
+            specs["integrated"] = _assemble_multi_teacher(
+                ("T", "bgT"),
+                extra_all,
+                extra,
+                extra_bgs,
+                (*complete, *extra_ctc, *lm_feat),
+                ("R", "L6", *(() if extra or extra_ctc else ("M",))),
+            )
+        lm_scaled = ("family",) if "cross" in train[0] else ()
+        specs["integrated_scaled"] = _assemble_multi_teacher(
+            ("T", "bgT"),
+            extra_all,
+            extra,
+            extra_bgs,
+            (*complete, *extra_ctc, *lm_scaled, "qwen", "words"),
+            ("R", "L6"),
+        )
     specs["close"] = specs["calibrated"]
+    gate_specs = {}
+    fit_sources = BASE
+    if gate_b or word_support or expanded_fit:
+        if expanded_fit:
+            fit_sources = (*BASE, "T32", *(x + "32" for x in extra))
+            if any(set(fit_sources) - row["beam"].keys() for row in train):
+                raise ValueError("Expanded fitting requires matched T32 and all X*32 training proposals")
+        if any(row["split"] != "train" for row in train):
+            raise ValueError("Gate B requires train calibration rows")
+        folds = {int(fingerprint(meta["cal_labels"][str(row["trial"])])[:12], 16) % 3 for row in train}
+        if len(folds) != 3:
+            raise ValueError("Gate B requires three nonempty prompt-disjoint training folds")
+        lm = ("family", "qwen", "words") if "cross" in train[0] else ("qwen", "words")
+        core = ("C", "F", "bg", "T", "bgT")
+        if "cross" in train[0]:
+            gate_specs["family_unpinned"] = _assemble_multi_teacher(
+                core, extra_all, extra, extra_bgs, lm, ("R", "bgR", "M", "bgM", "L12", "L6")
+            )
+        # Reserve a slot even when support is disabled so both fits have
+        # exactly the same other features and tie-breaking prefers the simpler fit.
+        integrated = _assemble_multi_teacher(
+            core, extra_all, extra, extra_bgs, (*complete, *extra_ctc, *lm),
+            ("R", "L6"), max_dof=MAX_RANKER_DOF - 1,
+        )
+        gate_specs["integrated_unpinned"] = integrated
+        if word_support:
+            gate_specs["integrated_unpinned_ws"] = (*integrated, "word_support")
+        specs.update(gate_specs)
     for name, features in specs.items():
-        model = fit_ranker(train, meta, features, close_weight=name == "close")
+        sources = fit_sources if name in gate_specs else BASE
+        model = fit_ranker(train, meta, features, close_weight=name == "close", sources=sources)
+        if name in gate_specs:
+            offsets = dict(zip(model["names"], model["weights"], strict=True))
+            model["effective_cf"] = {key: weight + offsets[key] for key, weight in VIEWS.items()}
         models[name] = model
         print(
             "train",
@@ -2047,14 +2687,14 @@ def fit_catalog(train, meta):
 def select_pool(train, meta, models, primary):
     """Compare generators on prompt-held training trials with their own fold's scorer.
 
-    Each fitted model here uses C32 + F8 for learning, even when the evaluated
-    generator admits extra candidates. This keeps the B/D scoring rule fixed.
+    Refit each fold on the same training sources used to choose the scorer.
+    Legacy models use C32 + F8 even when the evaluated generator is larger.
     """
     if any(row["split"] != "train" for row in train):
         raise ValueError("Generator selection requires training lists")
     labels = [meta["cal_labels"][str(row["trial"])] for row in train]
     folds = np.array([int(fingerprint(text)[:12], 16) % 3 for text in labels])
-    extras = tuple(sorted(k for k in train[0]["beam"] if k.startswith("X")))
+    extras = tuple(sorted((k for k in train[0]["beam"] if k.startswith("X")), key=_extra_sort_key))
     options = {
         "C32+F8": BASE,
         "E": ("E",),
@@ -2064,6 +2704,7 @@ def select_pool(train, meta, models, primary):
         "C32+F8+M32": (*BASE, "M32"),
         "C32+F8+F32": (*BASE, "F32"),
         **{"C32+F8+" + key: (*BASE, key) for key in extras},
+        **({"C32+F8+T32+" + "+".join(extras): (*BASE, "T32", *extras)} if extras else {}),
         "union": (*BASE, "F32", "T32", "R32", "M32", "E", *extras),
     }
     options = {key: v for key, v in options.items() if all(k in train[0]["beam"] for k in v)}
@@ -2074,9 +2715,16 @@ def select_pool(train, meta, models, primary):
     for f in np.unique(folds):
         hold = folds == f
         threshold = float(np.quantile([row["surprisal"] for row, h in zip(train, hold, strict=True) if not h], 0.875))
-        data = rank_data(train, BASE, names, meta, threshold, shuffle=True)
+        data = rank_data(train, fitted.get("fit_sources", BASE), names, meta, threshold, shuffle=True)
         errors = np.array([text_errors(ref, t) for ref, ts in zip(labels, data.texts, strict=True) for t in ts])
-        weights, _ = fit_weights(data, errors, ~hold, names, close_weight=fitted.get("close_weight", False))
+        weights, _ = fit_weights(
+            data,
+            errors,
+            ~hold,
+            names,
+            close_weight=fitted.get("close_weight", False),
+            unfreeze_lm=fitted.get("unfreeze_lm"),
+        )
         rule = fitted | {"weights": weights.tolist(), "gate_threshold": threshold}
         evaluation = PoolEvaluator([row for row, h in zip(train, hold, strict=True) if h], meta)
         refs = [ref for ref, h in zip(labels, hold, strict=True) if h]
@@ -2102,7 +2750,7 @@ def select_pool(train, meta, models, primary):
 def experiment_plan(rows, models, primary):
     """Construct proposals from available sources only, frozen independently of validation errors."""
     plans = {"A": (BASE, "A"), "native.archive": (BASE, "A"), "native.fresh": (("nativeC32", "nativeF8"), "A")}
-    extras = sorted(n for n in models if n.startswith("X"))
+    extras = sorted((n for n in models if n.startswith("X")), key=_extra_sort_key)
     for expert in ("T", "M", "R", "TM", "TR", "RM", "TRM", *extras):
         additional = (expert + "32",) if expert.startswith("X") else tuple(k + "32" for k in expert)
         plans["B." + expert] = BASE, expert
@@ -2124,7 +2772,13 @@ def experiment_plan(rows, models, primary):
         "TRMfamily",
         "TRMxgate",
         "mixgate",
+        "family_scaled",
+        "extra_nom",
         "extra_gate",
+        "extra_family",
+        "extra_scaled",
+        "extra_ctc",
+        "integrated_scaled",
     ):
         if name in models:
             plans["B." + name] = BASE, name
@@ -2146,17 +2800,28 @@ def experiment_plan(rows, models, primary):
         added += ("repair",)
     plans["union"] = BASE + added, primary
     plans["union.ctc"] = BASE + added, "TRMctc"
+    if "family_scaled" in models:
+        plans["union.family_scaled"] = BASE + added, "family_scaled"
     if "integrated" in models:
         plans["B.integrated"] = BASE, "integrated"
         plans["union.integrated"] = BASE + added, "integrated"
+    if "integrated_scaled" in models:
+        plans["union.integrated_scaled"] = BASE + added, "integrated_scaled"
+    for name in ("family_unpinned", "integrated_unpinned", "integrated_unpinned_ws"):
+        if name in models:
+            plans["B." + name] = BASE, name
+            plans["union." + name] = BASE + added, name
+            if "fit_sources" in models[name]:
+                plans["matched." + name] = tuple(models[name]["fit_sources"]), name
     if "TRMxgate" in models:
         plans["D.TRMxgate"] = plans["D.TRM"][0], "TRMxgate"
         plans["E.TRMxgate"] = ("E",), "TRMxgate"
         plans["union.TRMxgate"] = BASE + added, "TRMxgate"
     if extras:
         plans["union.extra"] = BASE + added, "extra"
-        if "extra_gate" in models:
-            plans["union.extra_gate"] = BASE + added, "extra_gate"
+        for name in ("extra_nom", "extra_gate", "extra_family", "extra_scaled"):
+            if name in models:
+                plans["union." + name] = BASE + added, name
     for k in added:
         plans["without." + k] = BASE + tuple(x for x in added if x != k), primary
     return plans
@@ -2170,6 +2835,8 @@ class PoolEvaluator:
         self.meta = meta
         self.vocab = []
         self.matrices = []
+        # Expert evidence is independent of which candidate pool is evaluated.
+        self.support_cache = {}
         for row in rows:
             texts = list(dict.fromkeys(row["texts"] + [""]))
             self.vocab.append({t: j for j, t in enumerate(texts)})
@@ -2185,6 +2852,7 @@ class PoolEvaluator:
             shuffle=bool(model["names"]),
             native=native,
             external=external,
+            support_cache=self.support_cache,
         )
         raw = data.scores(model["weights"])
         if not np.isfinite(raw).all():
@@ -2225,6 +2893,29 @@ def observable_diagnostics(train, val):
     return {"train": summary(train), "val": summary(val), "decoder_ms_p50_p95": timing}
 
 
+def adapt_arm_plans(meta, models):
+    """Describe separate days 39-44 adapted reporting rows (never modifying days 0-38)."""
+    adapt = meta.get("days39_44_adapt")
+    if not adapt:
+        return {}
+    plans = {}
+    for arm_name, arm_rows in adapt["arms"].items():
+        plans[f"adapt.{arm_name}.A"] = {
+            "arm": arm_name,
+            "rule": "A",
+            "base_arm": "A",
+            "target_days": list(adapt["target_days"]),
+        }
+        if "family" in models and arm_rows and all("cross" in r for r in arm_rows):
+            plans[f"adapt.{arm_name}.family"] = {
+                "arm": arm_name,
+                "rule": "family",
+                "base_arm": "B.family",
+                "target_days": list(adapt["target_days"]),
+            }
+    return plans
+
+
 def results_for_arms(meta, rows, refs, control, models, primary, plans):
     """Return reports and an opaque, per-trial candidate key for each decision."""
     masks = trial_strata(rows, meta["seen_ids"])
@@ -2252,13 +2943,40 @@ def results_for_arms(meta, rows, refs, control, models, primary, plans):
     for name, (pred, pool) in control.items():
         save("archive." + name, pred, pool)
     evals = PoolEvaluator(rows, meta)
+    base_decisions = {}
     for key, (sources, rule) in plans.items():
         sidecars = key.split(".")[1].split("+") if key.startswith("sidecar.") else ()
         pool, pred = evals.predict(sources, models[rule], native=key.startswith("native."), external=sidecars)
+        if key in ("A", "B.family"):
+            base_decisions[key] = (pool, pred)
         for label, choices in pred.items():
             if key == "A" and choices != control["C32_" + label][0]:
                 raise ValueError(f"Ragged scorer does not reproduce Wave 4 {label}")
             save(key + "." + label, choices, pool)
+
+    if adapt := meta.get("days39_44_adapt"):
+        adapt_plans = adapt_arm_plans(meta, models)
+        row_index = {row["trial"]: pos for pos, row in enumerate(rows)}
+        for arm_key, spec in adapt_plans.items():
+            arm_rows = adapt["arms"][spec["arm"]]
+            target_pos = {row_index[r["trial"]]: idx for idx, r in enumerate(arm_rows)}
+            arm_eval = PoolEvaluator(arm_rows, meta)
+            arm_pool, arm_pred = arm_eval.predict(BASE, models[spec["rule"]])
+            base_pool, base_pred = base_decisions[spec["base_arm"]]
+            full_pool = [arm_pool[target_pos[pos]] if pos in target_pos else base_pool[pos] for pos in range(len(rows))]
+            for label in ("MAP", "MBR"):
+                full_choices = [
+                    arm_pred[label][target_pos[pos]] if pos in target_pos else base_pred[label][pos]
+                    for pos in range(len(rows))
+                ]
+                # Enforce zero cross-day leakage: every non-target (days 0-38) decision must stay identical.
+                if any(
+                    full_choices[pos] != base_pred[label][pos]
+                    for pos in range(len(rows))
+                    if pos not in target_pos
+                ):
+                    raise ValueError(f"Cross-day leakage detected in {arm_key}.{label}")
+                save(f"{arm_key}.{label}", full_choices, full_pool)
 
     day_columns = [r["day"] for r in rows]
     for k, result in out.items():
@@ -2338,9 +3056,24 @@ def verify_results(args):
         hashes = artifact_hashes(args.work, args.wave4, matched="matched/profile.json" in frozen["artifact_sha256"])
         if hashes != frozen["artifact_sha256"]:
             raise ValueError("An input artifact changed since the training-only fit")
-    for path in [*getattr(args, "extra_lm_json", []), *getattr(args, "extra_phoneme_json", [])]:
+    for path in [
+        *getattr(args, "extra_lm_json", []),
+        *getattr(args, "extra_phoneme_json", []),
+    ]:
         if file_sha256(path) != frozen["sidecars"].get(path.name, {}).get("sha256"):
             raise ValueError(f"External score ledger changed: {path.name}")
+    for _, path, key in ctc_sources(getattr(args, "extra_ctc_json", [])):
+        if file_sha256(path) != frozen["sidecars"].get(key, {}).get("sha256"):
+            raise ValueError(f"External CTC ledger changed: {key}")
+    adapt_raw = None
+    if adapt_arms := frozen.get("adapt_arms"):
+        adapt_path = getattr(args, "days39_44_adapt_json", None)
+        adapt_meta = frozen.get("sidecars", {}).get("days39_44_adapt")
+        if adapt_path is None or not adapt_meta or file_sha256(adapt_path) != adapt_meta.get("sha256"):
+            raise ValueError("Days 39-44 adapt JSON missing or changed after fitting")
+        adapt_raw = json.loads(adapt_path.read_text())
+        if adapt_raw.get("val_only") is not True:
+            raise ValueError("Expected validation-only days 39-44 adapt JSON")
     if cross := frozen.get("sidecars", {}).get("cross_family"):
         for lm in cross["models"].values():
             if file_sha256(args.work / "crosslm" / lm["filename"]) != lm["sha256"]:
@@ -2371,6 +3104,8 @@ def verify_results(args):
             raise ValueError("Validation strata changed after fitting")
     expected = {"archive." + arm for arm in archive}
     expected.update(f"{k}.{m}" for k in frozen["plans"] for m in ("MAP", "MBR"))
+    if adapt_arms:
+        expected.update(f"{k}.{m}" for k in adapt_arms for m in ("MAP", "MBR"))
     if set(ledger["arms"]) != expected:
         raise ValueError("One or more frozen arms were skipped or added")
     for name, arm in ledger["arms"].items():
@@ -2379,6 +3114,29 @@ def verify_results(args):
             wanted, pools = archive[name.removeprefix("archive.")]
             if wanted != selections:
                 raise ValueError(f"Changed archive choices in {name}")
+        elif adapt_arms and name.rsplit(".", 1)[0] in adapt_arms:
+            spec = adapt_arms[name.rsplit(".", 1)[0]]
+            base_sources = frozen["plans"][spec["base_arm"]][0]
+            entries = {int(k): v for k, v in adapt_raw["arms"][spec["arm"]].items()}
+            pools = []
+            for i in range(NUM_VAL):
+                if i in entries:
+                    entry = entries[i]
+                    texts = [normalize(t) for t in entry["texts"]]
+                    pool = {
+                        texts[j]
+                        for bkey in ("beam_C32", "beam_F8")
+                        for j in entry[bkey]
+                        if texts[j]
+                    } or {""}
+                else:
+                    pool = {
+                        rows[i]["texts"][j]
+                        for source in base_sources
+                        for j in rows[i]["beam"][source]
+                        if rows[i]["texts"][j]
+                    } or {""}
+                pools.append(pool)
         else:
             sources = frozen["plans"][name.rsplit(".", 1)[0]][0]
             pools = [
@@ -2558,25 +3316,38 @@ def format_summary(ledger):
                 "B.mixture.MBR",
                 "B.agreement.MBR",
                 "B.consensus.MBR",
+                "B.extra_ctc.MBR",
                 "B.integrated.MBR",
+                "B.integrated_scaled.MBR",
                 "B.family.MBR",
                 "B.xgate.MBR",
                 "B.TRMfamily.MBR",
+                "B.family_scaled.MBR",
                 "B.TRMxgate.MBR",
                 "B.mixgate.MBR",
+                "B.extra_nom.MBR",
+                "B.extra_gate.MBR",
+                "B.extra_family.MBR",
+                "B.extra_scaled.MBR",
                 "D.TRMxgate.MBR",
                 "E.TRMxgate.MBR",
                 "primary.MBR",
                 "primary.E.MBR",
                 "primary.A+E.MBR",
                 *[x for x in arms if ".X" in x and x.endswith(".MBR")],
+                "union.family_scaled.MBR",
                 "union.extra.MBR",
+                "union.extra_nom.MBR",
                 "union.extra_gate.MBR",
+                "union.extra_family.MBR",
+                "union.extra_scaled.MBR",
                 "union.integrated.MBR",
+                "union.integrated_scaled.MBR",
                 "union.MBR",
                 "selected.MAP",
                 "selected.MBR",
                 "native.selected.MBR",
+                *[x for x in arms if x.startswith("adapt.") and x.endswith(".MBR")],
                 *[x for x in arms if x.startswith("sidecar.") and x.endswith(".MBR")],
                 best,
             ]
@@ -2761,20 +3532,41 @@ def format_summary(ledger):
             ),
         ]
     if "cross_family" in ledger.get("sidecars", {}):
-        lines.append(
-            "- The family feature averages Llama 3.1 8B and OPT 6.7B sentence log probabilities. "
-            "The xgate feature shifts that average toward isolated word scores as top-candidate "
-            "Qwen surprisal rises. Training folds set the strength and threshold."
-        )
+        cross_models = ledger["sidecars"]["cross_family"]["models"]
+        is_legacy_cross = set(cross_models) == set(CROSS_FAMILY)
+        if is_legacy_cross:
+            lines.append(
+                "- The family feature averages Llama 3.1 8B and OPT 6.7B sentence log probabilities. "
+                "The xgate feature shifts that average toward isolated word scores as top-candidate "
+                "Qwen surprisal rises. Training folds set the strength and threshold."
+            )
+        else:
+            model_list = ", ".join(f"{k} ({v['model_id']})" for k, v in cross_models.items())
+            lines.append(
+                f"- The family feature averages {len(cross_models)} cross-family LM sentence log probabilities: "
+                f"{model_list}. The xgate feature shifts that average toward isolated word scores as top-candidate "
+                "Qwen surprisal rises. Training folds set the strength and threshold."
+            )
         fit = ledger["models"][generator["rule"]]
         coefficients = dict(zip(fit["names"], fit["weights"], strict=True))
         if "family" in coefficients:
             lm = coefficients["family"]
-            lines.append(
-                f"- The selected sentence weights are {0.60 - lm:.4f} for Qwen and {lm / 2:.4f} each for "
-                "Llama and OPT. The family scores come from the same full-candidate run for training and validation."
-            )
-        for item in ledger["sidecars"]["cross_family"]["models"].values():
+            if is_legacy_cross and "qwen" not in coefficients:
+                lines.append(
+                    f"- The selected sentence weights are {0.60 - lm:.4f} for Qwen and {lm / 2:.4f} each for "
+                    "Llama and OPT. The family scores come from the same full-candidate run for training and validation."
+                )
+            else:
+                total_lm = 0.60 + coefficients.get("qwen", 0.0)
+                qwen_w = total_lm - lm
+                each_w = lm / max(1, len(cross_models))
+                names_str = ", ".join(cross_models)
+                lines.append(
+                    f"- The selected sentence weights are {qwen_w:.4f} for Qwen and {each_w:.4f} each for "
+                    f"{names_str} (total LM weight {total_lm:.4f}). The family scores come from the same "
+                    "full-candidate run for training and validation."
+                )
+        for item in cross_models.values():
             if "shared_trial_texts" in item:
                 _, p95, worst = item["abs_nats_p50_p95_max"]
                 lines.append(
@@ -2782,6 +3574,29 @@ def format_summary(ledger):
                     f"the absolute {item['model_id']} score difference was {p95:.5f} nats at the 95th percentile "
                     f"and {worst:.4f} at maximum."
                 )
+    if ledger.get("adapt_arms"):
+        lines += [
+            "",
+            "### Days 39–44 adaptation (zero cross-day leakage)",
+            "",
+            (
+                "Adapted rows replace only target days 39–44 with the corresponding adapted pool while leaving "
+                "days 0–38 untouched relative to their paired unadapted baseline."
+            ),
+            "",
+            "| Arm | Days 0–38 edits | Days 39–44 edits | Days 39–44 WER | Days 39–44 oracle | Days 39–44 regret | All edits |",
+            "|---|---:|---:|---:|---:|---:|---:|",
+        ]
+        adapt_rows = ["A.MBR", "selected.MBR"] + [f"{k}.MBR" for k in ledger["adapt_arms"] if f"{k}.MBR" in arms]
+        for key in dict.fromkeys(adapt_rows):
+            if key not in arms:
+                continue
+            st = arms[key]["strata"]
+            d038, d3944, dall = st["days_0_38"], st["days_39_44"], st["all"]
+            lines.append(
+                f"| `{key}` | {d038['edits']} | {d3944['edits']} | {d3944['wer_pct']:.2f}% | "
+                f"{d3944['oracle']} | {d3944['regret']} | {dall['edits']} |"
+            )
     if ledger.get("coverage"):
         if "integrated" in ledger.get("models", {}):
             lines.append(
@@ -2855,12 +3670,17 @@ def combine(args):
         for i, path in enumerate(args.extra_teacher_ckpt):
             if file_sha256(path) != supplied["X" + str(i)]:
                 raise ValueError("Extra-teacher digest mismatch")
-    models, primary = fit_catalog(train, meta)
+    if args.expanded_fit and args.calibration != "matched":
+        raise ValueError("--expanded-fit requires matched calibration")
+    models, primary = fit_catalog(
+        train, meta, gate_b=args.gate_b, word_support=args.word_support, expanded_fit=args.expanded_fit
+    )
     plans = experiment_plan(rows, models, primary)
     generator = select_pool(train, meta, models, primary)
     plans["selected"] = generator["sources"], generator["rule"]
     plans["native.selected"] = plans["selected"]
     coverage = config_for_sidecars(rows, plans, primary)
+    adapt_plans = adapt_arm_plans(meta, models)
     frozen = {
         "models": models,
         "primary": primary,
@@ -2877,6 +3697,8 @@ def combine(args):
         "initial_median_gap": meta["initial_median_gap"],
         "generator_choice": generator,
     }
+    if adapt_plans:
+        frozen["adapt_arms"] = adapt_plans
     write_json(args.work / "frozen.json", frozen, pretty=True)
     print("Training-only selection frozen", primary, fingerprint(frozen), flush=True)
     refs = [r["text"][0] for r in d["ledger"]["trials"]]

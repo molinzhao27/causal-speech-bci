@@ -78,12 +78,12 @@ PY
 )
 ```
 
-Use an existing trained T15 FETTUCCINE Small pack for `fett` or export one below. The local iPhone inputs do not include this checkpoint. If `FETTUCCINE_RUN` is unset, the commands fetch the archived project run with the configured `gdrive:` remote. They check the training checkpoint against the SHA-256 in the [Small calibration manifest](../../results/paper2/t15_small_recal/run.json).
+Use an existing trained T15 FETTUCCINE Small pack for `fett` or export one below. The local iPhone inputs do not include this checkpoint. If `FETTUCCINE_RUN` is unset, the commands fetch the archived project run with the configured `ezgh:` remote. They check the training checkpoint against the SHA-256 in the [Small calibration manifest](../../results/paper2/t15_small_recal/run.json).
 
 ```bash
 if [[ -z "${FETTUCCINE_RUN:-}" ]]; then
   FETTUCCINE_RUN="$work/fettuccine-small-s42"
-  rclone copy gdrive:BIT/checkpoints/fettuccine-small-s42/ "$FETTUCCINE_RUN" \
+  rclone copy remote:bci-storage/checkpoints/fettuccine-small-s42/ "$FETTUCCINE_RUN" \
     --include '/BEST.pt' --include '/run.json' --include '/backbone/**'
   (cd "$FETTUCCINE_RUN" && printf '%s  BEST.pt\n' \
     465b1c78fb21941507199205fc7d79497a3b25baa4922cbdf575bfa72db0f8a4 | shasum -a 256 -c -)

@@ -1,0 +1,5331 @@
+{
+  "track": "Track 3: Local Mac On-Device LM Quantization, Parity & Latency Benchmark",
+  "val_only": true,
+  "participant": "T15",
+  "split": "val",
+  "trials": 713,
+  "words": 4675,
+  "days": 41,
+  "seed": "s42",
+  "bit_test_locked": true,
+  "val_index_sha256": "bc7c6edc8f21d94bc0191062d2f3bcfe5c10c4f7b05fab462b8f3aa3b2dc10f4",
+  "lora_fold_verification": {
+    "r": 8,
+    "lora_alpha": 16.0,
+    "scale": 2.0,
+    "folded_modules": 24,
+    "untouched_tensors_sha256_verified": 608,
+    "deltanet_tensors_verified": 162,
+    "mlp_tensors_verified": 171,
+    "norm_tensors_verified": 166,
+    "embed_tensors_verified": 1,
+    "folded_module_names": [
+      "model.language_model.layers.11.self_attn.k_proj.weight",
+      "model.language_model.layers.11.self_attn.o_proj.weight",
+      "model.language_model.layers.11.self_attn.q_proj.weight",
+      "model.language_model.layers.11.self_attn.v_proj.weight",
+      "model.language_model.layers.15.self_attn.k_proj.weight",
+      "model.language_model.layers.15.self_attn.o_proj.weight",
+      "model.language_model.layers.15.self_attn.q_proj.weight",
+      "model.language_model.layers.15.self_attn.v_proj.weight",
+      "model.language_model.layers.19.self_attn.k_proj.weight",
+      "model.language_model.layers.19.self_attn.o_proj.weight",
+      "model.language_model.layers.19.self_attn.q_proj.weight",
+      "model.language_model.layers.19.self_attn.v_proj.weight",
+      "model.language_model.layers.23.self_attn.k_proj.weight",
+      "model.language_model.layers.23.self_attn.o_proj.weight",
+      "model.language_model.layers.23.self_attn.q_proj.weight",
+      "model.language_model.layers.23.self_attn.v_proj.weight",
+      "model.language_model.layers.3.self_attn.k_proj.weight",
+      "model.language_model.layers.3.self_attn.o_proj.weight",
+      "model.language_model.layers.3.self_attn.q_proj.weight",
+      "model.language_model.layers.3.self_attn.v_proj.weight",
+      "model.language_model.layers.7.self_attn.k_proj.weight",
+      "model.language_model.layers.7.self_attn.o_proj.weight",
+      "model.language_model.layers.7.self_attn.q_proj.weight",
+      "model.language_model.layers.7.self_attn.v_proj.weight"
+    ],
+    "max_delta_l2": 0.497236,
+    "mean_delta_l2": 0.231391,
+    "staged_hf_snapshot": "/private/tmp/track3_folded_hf/models--Qwen--Qwen3.5-2B-Base/snapshots/folded"
+  },
+  "qwen35_real_packs": {
+    "val_only": true,
+    "participant": "T15",
+    "split": "val",
+    "val_index_sha256": "bc7c6edc8f21d94bc0191062d2f3bcfe5c10c4f7b05fab462b8f3aa3b2dc10f4",
+    "unique_c32f8_texts": 19998,
+    "latency_50trial_meta": {
+      "n_trials": 50,
+      "trial_indices": [
+        15,
+        17,
+        22,
+        46,
+        71,
+        76,
+        82,
+        84,
+        118,
+        137,
+        144,
+        150,
+        176,
+        180,
+        222,
+        232,
+        235,
+        238,
+        246,
+        260,
+        265,
+        281,
+        340,
+        350,
+        370,
+        377,
+        384,
+        387,
+        399,
+        445,
+        449,
+        469,
+        476,
+        510,
+        511,
+        517,
+        523,
+        526,
+        529,
+        534,
+        550,
+        552,
+        554,
+        559,
+        599,
+        604,
+        615,
+        654,
+        667,
+        672
+      ],
+      "per_trial_k": 16,
+      "total_candidates": 800,
+      "min_unique_cands_per_trial": 16,
+      "mean_unique_cands_per_trial": 16.0,
+      "corpus_path": "/tmp/track3_lm_audit/qwen_work/t15_val_50trial_latency_corpus.json"
+    },
+    "bf16_spoken_qwen2b_lora": {
+      "fixed_map": {
+        "strata": {
+          "overall": {
+            "trials": 713,
+            "words": 4675,
+            "edits": 159,
+            "wer_pct": 3.401,
+            "oracle_edits": 67,
+            "regret": 92
+          },
+          "seen_in_train": {
+            "trials": 81,
+            "words": 539,
+            "edits": 13,
+            "wer_pct": 2.412,
+            "oracle_edits": 7,
+            "regret": 6
+          },
+          "unseen_sentences": {
+            "trials": 632,
+            "words": 4136,
+            "edits": 146,
+            "wer_pct": 3.53,
+            "oracle_edits": 60,
+            "regret": 86
+          },
+          "days_0_33": {
+            "trials": 535,
+            "words": 3486,
+            "edits": 109,
+            "wer_pct": 3.127,
+            "oracle_edits": 46,
+            "regret": 63
+          },
+          "days_34_38": {
+            "trials": 94,
+            "words": 623,
+            "edits": 10,
+            "wer_pct": 1.605,
+            "oracle_edits": 4,
+            "regret": 6
+          },
+          "days_39_44": {
+            "trials": 84,
+            "words": 566,
+            "edits": 40,
+            "wer_pct": 7.067,
+            "oracle_edits": 17,
+            "regret": 23
+          },
+          "day_13": {
+            "trials": 22,
+            "words": 123,
+            "edits": 18,
+            "wer_pct": 14.634,
+            "oracle_edits": 8,
+            "regret": 10
+          },
+          "day_21": {
+            "trials": 21,
+            "words": 141,
+            "edits": 3,
+            "wer_pct": 2.128,
+            "oracle_edits": 0,
+            "regret": 3
+          },
+          "high_surprisal_gt8.5": {
+            "trials": 91,
+            "words": 413,
+            "edits": 50,
+            "wer_pct": 12.107,
+            "oracle_edits": 22,
+            "regret": 28
+          },
+          "low_surprisal_le8.5": {
+            "trials": 622,
+            "words": 4262,
+            "edits": 109,
+            "wer_pct": 2.557,
+            "oracle_edits": 45,
+            "regret": 64
+          }
+        },
+        "vs_wave4_mbr_165": {
+          "delta_edits": -6,
+          "delta_wer_pp": -0.1283,
+          "trials_improved": 11,
+          "trials_worsened": 5,
+          "edits_saved": 11,
+          "edits_added": 5,
+          "sentences_fixed": 8,
+          "sentences_lost": 1,
+          "mcnemar_exact_p": 0.039062,
+          "day_boot_ci95_pp": [
+            -0.2814,
+            0.0213
+          ]
+        },
+        "vs_wave4_map_167": {
+          "delta_edits": -8,
+          "delta_wer_pp": -0.1711,
+          "trials_improved": 13,
+          "trials_worsened": 5,
+          "edits_saved": 13,
+          "edits_added": 5,
+          "sentences_fixed": 9,
+          "sentences_lost": 1,
+          "mcnemar_exact_p": 0.021484,
+          "day_boot_ci95_pp": [
+            -0.317,
+            -0.0238
+          ]
+        }
+      },
+      "fixed_mbr_T1": {
+        "strata": {
+          "overall": {
+            "trials": 713,
+            "words": 4675,
+            "edits": 158,
+            "wer_pct": 3.38,
+            "oracle_edits": 67,
+            "regret": 91
+          },
+          "seen_in_train": {
+            "trials": 81,
+            "words": 539,
+            "edits": 13,
+            "wer_pct": 2.412,
+            "oracle_edits": 7,
+            "regret": 6
+          },
+          "unseen_sentences": {
+            "trials": 632,
+            "words": 4136,
+            "edits": 145,
+            "wer_pct": 3.506,
+            "oracle_edits": 60,
+            "regret": 85
+          },
+          "days_0_33": {
+            "trials": 535,
+            "words": 3486,
+            "edits": 109,
+            "wer_pct": 3.127,
+            "oracle_edits": 46,
+            "regret": 63
+          },
+          "days_34_38": {
+            "trials": 94,
+            "words": 623,
+            "edits": 10,
+            "wer_pct": 1.605,
+            "oracle_edits": 4,
+            "regret": 6
+          },
+          "days_39_44": {
+            "trials": 84,
+            "words": 566,
+            "edits": 39,
+            "wer_pct": 6.89,
+            "oracle_edits": 17,
+            "regret": 22
+          },
+          "day_13": {
+            "trials": 22,
+            "words": 123,
+            "edits": 18,
+            "wer_pct": 14.634,
+            "oracle_edits": 8,
+            "regret": 10
+          },
+          "day_21": {
+            "trials": 21,
+            "words": 141,
+            "edits": 3,
+            "wer_pct": 2.128,
+            "oracle_edits": 0,
+            "regret": 3
+          },
+          "high_surprisal_gt8.5": {
+            "trials": 91,
+            "words": 413,
+            "edits": 50,
+            "wer_pct": 12.107,
+            "oracle_edits": 22,
+            "regret": 28
+          },
+          "low_surprisal_le8.5": {
+            "trials": 622,
+            "words": 4262,
+            "edits": 108,
+            "wer_pct": 2.534,
+            "oracle_edits": 45,
+            "regret": 63
+          }
+        },
+        "vs_wave4_mbr_165": {
+          "delta_edits": -7,
+          "delta_wer_pp": -0.1497,
+          "trials_improved": 12,
+          "trials_worsened": 6,
+          "edits_saved": 13,
+          "edits_added": 6,
+          "sentences_fixed": 8,
+          "sentences_lost": 2,
+          "mcnemar_exact_p": 0.109375,
+          "day_boot_ci95_pp": [
+            -0.3109,
+            0.0
+          ]
+        },
+        "vs_wave4_map_167": {
+          "delta_edits": -9,
+          "delta_wer_pp": -0.1925,
+          "trials_improved": 14,
+          "trials_worsened": 6,
+          "edits_saved": 15,
+          "edits_added": 6,
+          "sentences_fixed": 9,
+          "sentences_lost": 2,
+          "mcnemar_exact_p": 0.06543,
+          "day_boot_ci95_pp": [
+            -0.3489,
+            -0.0445
+          ]
+        }
+      }
+    },
+    "packs": {
+      "spoken_qwen2b_w4e8": {
+        "pack_dir": "/tmp/track3_packs/spoken_qwen2b_w4e8",
+        "schema": 2,
+        "layout": "linear",
+        "weight_bytes": 1404485632,
+        "weight_gb": 1.4045,
+        "weight_gib": 1.308,
+        "weight_sha256": "9fefca440a03d300c8315c2c68ec03e3028ba536fd38df471cbd2e9eb14214e4",
+        "full_713_vulkan_wall_sec": null,
+        "full_713_vulkan_peak_rss_mib": 1408.61,
+        "trie_vs_flat_max_abs_diff": 0.0,
+        "drift_vs_bf16_spoken": {
+          "n_texts": 19998,
+          "max_abs_diff": 15.080093,
+          "p99_abs_diff": 2.596619,
+          "p95_abs_diff": 1.846743,
+          "median_abs_diff": 0.579529,
+          "mean_abs_diff": 0.717638,
+          "mean_signed_diff": -0.260815,
+          "std_signed_diff": 0.892929,
+          "pearson_r": 0.99741866,
+          "spearman_r": 0.99675734
+        },
+        "drift_vs_archived_stock_w4": {
+          "n_texts": 19998,
+          "max_abs_diff": 14.603905,
+          "p99_abs_diff": 11.249976,
+          "p95_abs_diff": 9.493735,
+          "median_abs_diff": 5.986787,
+          "mean_abs_diff": 6.042367,
+          "mean_signed_diff": 6.042055,
+          "std_signed_diff": 2.077931,
+          "pearson_r": 0.98587823,
+          "spearman_r": 0.98206227
+        },
+        "drift_vs_archived_stock_w8": {
+          "n_texts": 19998,
+          "max_abs_diff": 14.64101,
+          "p99_abs_diff": 11.46892,
+          "p95_abs_diff": 9.917181,
+          "median_abs_diff": 6.11328,
+          "mean_abs_diff": 6.068852,
+          "mean_signed_diff": 6.062923,
+          "std_signed_diff": 2.29007,
+          "pearson_r": 0.98277415,
+          "spearman_r": 0.97824667
+        },
+        "wave4_c32f8_eval": {
+          "fixed_map": {
+            "strata": {
+              "overall": {
+                "trials": 713,
+                "words": 4675,
+                "edits": 169,
+                "wer_pct": 3.615,
+                "oracle_edits": 67,
+                "regret": 102
+              },
+              "seen_in_train": {
+                "trials": 81,
+                "words": 539,
+                "edits": 13,
+                "wer_pct": 2.412,
+                "oracle_edits": 7,
+                "regret": 6
+              },
+              "unseen_sentences": {
+                "trials": 632,
+                "words": 4136,
+                "edits": 156,
+                "wer_pct": 3.772,
+                "oracle_edits": 60,
+                "regret": 96
+              },
+              "days_0_33": {
+                "trials": 535,
+                "words": 3486,
+                "edits": 115,
+                "wer_pct": 3.299,
+                "oracle_edits": 46,
+                "regret": 69
+              },
+              "days_34_38": {
+                "trials": 94,
+                "words": 623,
+                "edits": 11,
+                "wer_pct": 1.766,
+                "oracle_edits": 4,
+                "regret": 7
+              },
+              "days_39_44": {
+                "trials": 84,
+                "words": 566,
+                "edits": 43,
+                "wer_pct": 7.597,
+                "oracle_edits": 17,
+                "regret": 26
+              },
+              "day_13": {
+                "trials": 22,
+                "words": 123,
+                "edits": 19,
+                "wer_pct": 15.447,
+                "oracle_edits": 8,
+                "regret": 11
+              },
+              "day_21": {
+                "trials": 21,
+                "words": 141,
+                "edits": 4,
+                "wer_pct": 2.837,
+                "oracle_edits": 0,
+                "regret": 4
+              },
+              "high_surprisal_gt8.5": {
+                "trials": 91,
+                "words": 413,
+                "edits": 50,
+                "wer_pct": 12.107,
+                "oracle_edits": 22,
+                "regret": 28
+              },
+              "low_surprisal_le8.5": {
+                "trials": 622,
+                "words": 4262,
+                "edits": 119,
+                "wer_pct": 2.792,
+                "oracle_edits": 45,
+                "regret": 74
+              }
+            },
+            "vs_wave4_mbr_165": {
+              "delta_edits": 4,
+              "delta_wer_pp": 0.0856,
+              "trials_improved": 11,
+              "trials_worsened": 10,
+              "edits_saved": 11,
+              "edits_added": 15,
+              "sentences_fixed": 8,
+              "sentences_lost": 3,
+              "mcnemar_exact_p": 0.226562,
+              "day_boot_ci95_pp": [
+                -0.1508,
+                0.3534
+              ]
+            },
+            "vs_wave4_map_167": {
+              "delta_edits": 2,
+              "delta_wer_pp": 0.0428,
+              "trials_improved": 13,
+              "trials_worsened": 10,
+              "edits_saved": 13,
+              "edits_added": 15,
+              "sentences_fixed": 9,
+              "sentences_lost": 3,
+              "mcnemar_exact_p": 0.145996,
+              "day_boot_ci95_pp": [
+                -0.1617,
+                0.2705
+              ]
+            }
+          },
+          "fixed_mbr_T1": {
+            "strata": {
+              "overall": {
+                "trials": 713,
+                "words": 4675,
+                "edits": 171,
+                "wer_pct": 3.658,
+                "oracle_edits": 67,
+                "regret": 104
+              },
+              "seen_in_train": {
+                "trials": 81,
+                "words": 539,
+                "edits": 13,
+                "wer_pct": 2.412,
+                "oracle_edits": 7,
+                "regret": 6
+              },
+              "unseen_sentences": {
+                "trials": 632,
+                "words": 4136,
+                "edits": 158,
+                "wer_pct": 3.82,
+                "oracle_edits": 60,
+                "regret": 98
+              },
+              "days_0_33": {
+                "trials": 535,
+                "words": 3486,
+                "edits": 118,
+                "wer_pct": 3.385,
+                "oracle_edits": 46,
+                "regret": 72
+              },
+              "days_34_38": {
+                "trials": 94,
+                "words": 623,
+                "edits": 11,
+                "wer_pct": 1.766,
+                "oracle_edits": 4,
+                "regret": 7
+              },
+              "days_39_44": {
+                "trials": 84,
+                "words": 566,
+                "edits": 42,
+                "wer_pct": 7.42,
+                "oracle_edits": 17,
+                "regret": 25
+              },
+              "day_13": {
+                "trials": 22,
+                "words": 123,
+                "edits": 19,
+                "wer_pct": 15.447,
+                "oracle_edits": 8,
+                "regret": 11
+              },
+              "day_21": {
+                "trials": 21,
+                "words": 141,
+                "edits": 5,
+                "wer_pct": 3.546,
+                "oracle_edits": 0,
+                "regret": 5
+              },
+              "high_surprisal_gt8.5": {
+                "trials": 91,
+                "words": 413,
+                "edits": 52,
+                "wer_pct": 12.591,
+                "oracle_edits": 22,
+                "regret": 30
+              },
+              "low_surprisal_le8.5": {
+                "trials": 622,
+                "words": 4262,
+                "edits": 119,
+                "wer_pct": 2.792,
+                "oracle_edits": 45,
+                "regret": 74
+              }
+            },
+            "vs_wave4_mbr_165": {
+              "delta_edits": 6,
+              "delta_wer_pp": 0.1283,
+              "trials_improved": 11,
+              "trials_worsened": 13,
+              "edits_saved": 11,
+              "edits_added": 17,
+              "sentences_fixed": 9,
+              "sentences_lost": 4,
+              "mcnemar_exact_p": 0.266846,
+              "day_boot_ci95_pp": [
+                -0.1252,
+                0.4005
+              ]
+            },
+            "vs_wave4_map_167": {
+              "delta_edits": 4,
+              "delta_wer_pp": 0.0856,
+              "trials_improved": 13,
+              "trials_worsened": 13,
+              "edits_saved": 13,
+              "edits_added": 17,
+              "sentences_fixed": 10,
+              "sentences_lost": 4,
+              "mcnemar_exact_p": 0.179565,
+              "day_boot_ci95_pp": [
+                -0.1291,
+                0.3133
+              ]
+            }
+          }
+        },
+        "latency_50trial_vulkan": {
+          "wall_sec": null,
+          "peak_rss_mib": 1406.52,
+          "peak_footprint_mib": null,
+          "timings": {
+            "backend": "vulkan",
+            "weight_bytes": 1404485632,
+            "vm_hwm_bytes": 1474838528,
+            "vm_rss_bytes": 1474838528,
+            "modes": {
+              "flat": {
+                "all": {
+                  "count": 50,
+                  "p50_ms": 499.544,
+                  "p95_ms": 707.998,
+                  "mean_ms": 495.303,
+                  "max_ms": 731.011
+                },
+                "warm": {
+                  "count": 49,
+                  "p50_ms": 499.98,
+                  "p95_ms": 708.105,
+                  "mean_ms": 495.225,
+                  "max_ms": 731.011
+                },
+                "reported_latency_ms": {
+                  "max": 731.0112919999992,
+                  "p50": 499.5440619999972,
+                  "p95": 707.9984688999979,
+                  "p99": 725.841546510002
+                }
+              },
+              "incremental": {
+                "all": {
+                  "count": 50,
+                  "p50_ms": 195.345,
+                  "p95_ms": 401.147,
+                  "mean_ms": 226.982,
+                  "max_ms": 403.011
+                },
+                "warm": {
+                  "count": 49,
+                  "p50_ms": 195.617,
+                  "p95_ms": 401.16,
+                  "mean_ms": 229.536,
+                  "max_ms": 403.011
+                },
+                "reported_latency_ms": {
+                  "max": 403.0111250000009,
+                  "p50": 195.34479149999925,
+                  "p95": 401.14680364999975,
+                  "p99": 402.6936456700017
+                }
+              },
+              "prefill": {
+                "all": {
+                  "count": 50,
+                  "p50_ms": 49.822,
+                  "p95_ms": 88.99,
+                  "mean_ms": 60.123,
+                  "max_ms": 92.069
+                },
+                "warm": {
+                  "count": 49,
+                  "p50_ms": 49.808,
+                  "p95_ms": 88.998,
+                  "mean_ms": 59.746,
+                  "max_ms": 92.069
+                },
+                "reported_latency_ms": {
+                  "max": 92.06908300000214,
+                  "p50": 49.82218750000038,
+                  "p95": 88.98951234999886,
+                  "p99": 91.88557849000146
+                }
+              },
+              "trie": {
+                "all": {
+                  "count": 50,
+                  "p50_ms": 194.896,
+                  "p95_ms": 402.078,
+                  "mean_ms": 232.58,
+                  "max_ms": 403.465
+                },
+                "warm": {
+                  "count": 49,
+                  "p50_ms": 195.317,
+                  "p95_ms": 402.083,
+                  "mean_ms": 234.838,
+                  "max_ms": 403.465
+                },
+                "reported_latency_ms": {
+                  "max": 403.4649589999972,
+                  "p50": 194.89577100000042,
+                  "p95": 402.077981550001,
+                  "p99": 403.2201422599986
+                }
+              }
+            },
+            "incremental_lm_ms_all": {
+              "count": 50,
+              "p50_ms": 195.345,
+              "p95_ms": 401.147,
+              "mean_ms": 226.982,
+              "max_ms": 403.011
+            },
+            "incremental_lm_ms_warm": {
+              "count": 49,
+              "p50_ms": 195.617,
+              "p95_ms": 401.16,
+              "mean_ms": 229.536,
+              "max_ms": 403.011
+            },
+            "mean_cache_hit_tokens": 2.8,
+            "incremental_sentence_max_abs": 0.0,
+            "incremental_token_max_abs": 0.0
+          }
+        },
+        "latency_50trial_cpu_4t": {
+          "wall_sec": null,
+          "peak_rss_mib": 1439.52,
+          "peak_footprint_mib": null,
+          "timings": {
+            "backend": "cpu",
+            "weight_bytes": 1404485632,
+            "vm_hwm_bytes": 1509441536,
+            "vm_rss_bytes": 1481768960,
+            "modes": {
+              "flat": {
+                "all": {
+                  "count": 50,
+                  "p50_ms": 975.807,
+                  "p95_ms": 1379.516,
+                  "mean_ms": 1013.589,
+                  "max_ms": 1495.413
+                },
+                "warm": {
+                  "count": 49,
+                  "p50_ms": 978.559,
+                  "p95_ms": 1379.63,
+                  "mean_ms": 1014.416,
+                  "max_ms": 1495.413
+                },
+                "reported_latency_ms": {
+                  "max": 1495.4126670000114,
+                  "p50": 975.8071040000068,
+                  "p95": 1379.5162812500032,
+                  "p99": 1488.2723051700086
+                }
+              },
+              "incremental": {
+                "all": {
+                  "count": 50,
+                  "p50_ms": 493.241,
+                  "p95_ms": 793.131,
+                  "mean_ms": 509.026,
+                  "max_ms": 805.702
+                },
+                "warm": {
+                  "count": 49,
+                  "p50_ms": 494.548,
+                  "p95_ms": 793.197,
+                  "mean_ms": 513.302,
+                  "max_ms": 805.702
+                },
+                "reported_latency_ms": {
+                  "max": 805.7024999999994,
+                  "p50": 493.24104099999977,
+                  "p95": 793.1314828500026,
+                  "p99": 799.9638850899967
+                }
+              },
+              "prefill": {
+                "all": {
+                  "count": 50,
+                  "p50_ms": 136.239,
+                  "p95_ms": 178.183,
+                  "mean_ms": 148.502,
+                  "max_ms": 178.523
+                },
+                "warm": {
+                  "count": 49,
+                  "p50_ms": 136.236,
+                  "p95_ms": 178.054,
+                  "mean_ms": 147.889,
+                  "max_ms": 178.502
+                },
+                "reported_latency_ms": {
+                  "max": 178.52270799999997,
+                  "p50": 136.23927050000202,
+                  "p95": 178.1832395500005,
+                  "p99": 178.51233665999996
+                }
+              },
+              "trie": {
+                "all": {
+                  "count": 50,
+                  "p50_ms": 495.02,
+                  "p95_ms": 788.209,
+                  "mean_ms": 514.662,
+                  "max_ms": 865.877
+                },
+                "warm": {
+                  "count": 49,
+                  "p50_ms": 495.695,
+                  "p95_ms": 788.279,
+                  "mean_ms": 518.923,
+                  "max_ms": 865.877
+                },
+                "reported_latency_ms": {
+                  "max": 865.8773749999964,
+                  "p50": 495.0196665000003,
+                  "p95": 788.2088001499978,
+                  "p99": 829.1924631699978
+                }
+              }
+            },
+            "incremental_lm_ms_all": {
+              "count": 50,
+              "p50_ms": 493.241,
+              "p95_ms": 793.131,
+              "mean_ms": 509.026,
+              "max_ms": 805.702
+            },
+            "incremental_lm_ms_warm": {
+              "count": 49,
+              "p50_ms": 494.548,
+              "p95_ms": 793.197,
+              "mean_ms": 513.302,
+              "max_ms": 805.702
+            },
+            "mean_cache_hit_tokens": 2.8,
+            "incremental_sentence_max_abs": 0.0,
+            "incremental_token_max_abs": 0.0
+          }
+        },
+        "scores_cache_path": "/tmp/track3_lm_audit/qwen_work/scores_spoken_qwen2b_w4e8.json"
+      },
+      "spoken_qwen2b_w8": {
+        "pack_dir": "/tmp/track3_packs/spoken_qwen2b_w8",
+        "schema": 2,
+        "layout": "linear",
+        "weight_bytes": 2004533248,
+        "weight_gb": 2.0045,
+        "weight_gib": 1.8669,
+        "weight_sha256": "713b44df466ddc0285786fd2540cd1e5036fa59960873fdcf2b9fd3bc358a745",
+        "full_713_vulkan_wall_sec": 948.577,
+        "full_713_vulkan_peak_rss_mib": 1981.23,
+        "trie_vs_flat_max_abs_diff": 0.0,
+        "drift_vs_bf16_spoken": {
+          "n_texts": 19998,
+          "max_abs_diff": 0.654017,
+          "p99_abs_diff": 0.294975,
+          "p95_abs_diff": 0.216357,
+          "median_abs_diff": 0.073379,
+          "mean_abs_diff": 0.087619,
+          "mean_signed_diff": 0.002832,
+          "std_signed_diff": 0.110705,
+          "pearson_r": 0.9999596,
+          "spearman_r": 0.99994757
+        },
+        "drift_vs_archived_stock_w4": {
+          "n_texts": 19998,
+          "max_abs_diff": 17.359941,
+          "p99_abs_diff": 11.714474,
+          "p95_abs_diff": 9.825528,
+          "median_abs_diff": 6.244752,
+          "mean_abs_diff": 6.30599,
+          "mean_signed_diff": 6.305702,
+          "std_signed_diff": 2.158181,
+          "pearson_r": 0.98465058,
+          "spearman_r": 0.98058568
+        },
+        "drift_vs_archived_stock_w8": {
+          "n_texts": 19998,
+          "max_abs_diff": 15.455194,
+          "p99_abs_diff": 11.174463,
+          "p95_abs_diff": 9.583257,
+          "median_abs_diff": 6.384486,
+          "mean_abs_diff": 6.326684,
+          "mean_signed_diff": 6.32657,
+          "std_signed_diff": 1.998416,
+          "pearson_r": 0.98673975,
+          "spearman_r": 0.98328695
+        },
+        "wave4_c32f8_eval": {
+          "fixed_map": {
+            "strata": {
+              "overall": {
+                "trials": 713,
+                "words": 4675,
+                "edits": 161,
+                "wer_pct": 3.444,
+                "oracle_edits": 67,
+                "regret": 94
+              },
+              "seen_in_train": {
+                "trials": 81,
+                "words": 539,
+                "edits": 13,
+                "wer_pct": 2.412,
+                "oracle_edits": 7,
+                "regret": 6
+              },
+              "unseen_sentences": {
+                "trials": 632,
+                "words": 4136,
+                "edits": 148,
+                "wer_pct": 3.578,
+                "oracle_edits": 60,
+                "regret": 88
+              },
+              "days_0_33": {
+                "trials": 535,
+                "words": 3486,
+                "edits": 111,
+                "wer_pct": 3.184,
+                "oracle_edits": 46,
+                "regret": 65
+              },
+              "days_34_38": {
+                "trials": 94,
+                "words": 623,
+                "edits": 10,
+                "wer_pct": 1.605,
+                "oracle_edits": 4,
+                "regret": 6
+              },
+              "days_39_44": {
+                "trials": 84,
+                "words": 566,
+                "edits": 40,
+                "wer_pct": 7.067,
+                "oracle_edits": 17,
+                "regret": 23
+              },
+              "day_13": {
+                "trials": 22,
+                "words": 123,
+                "edits": 18,
+                "wer_pct": 14.634,
+                "oracle_edits": 8,
+                "regret": 10
+              },
+              "day_21": {
+                "trials": 21,
+                "words": 141,
+                "edits": 4,
+                "wer_pct": 2.837,
+                "oracle_edits": 0,
+                "regret": 4
+              },
+              "high_surprisal_gt8.5": {
+                "trials": 91,
+                "words": 413,
+                "edits": 51,
+                "wer_pct": 12.349,
+                "oracle_edits": 22,
+                "regret": 29
+              },
+              "low_surprisal_le8.5": {
+                "trials": 622,
+                "words": 4262,
+                "edits": 110,
+                "wer_pct": 2.581,
+                "oracle_edits": 45,
+                "regret": 65
+              }
+            },
+            "vs_wave4_mbr_165": {
+              "delta_edits": -4,
+              "delta_wer_pp": -0.0856,
+              "trials_improved": 10,
+              "trials_worsened": 6,
+              "edits_saved": 10,
+              "edits_added": 6,
+              "sentences_fixed": 7,
+              "sentences_lost": 1,
+              "mcnemar_exact_p": 0.070312,
+              "day_boot_ci95_pp": [
+                -0.2429,
+                0.0652
+              ]
+            },
+            "vs_wave4_map_167": {
+              "delta_edits": -6,
+              "delta_wer_pp": -0.1283,
+              "trials_improved": 11,
+              "trials_worsened": 5,
+              "edits_saved": 11,
+              "edits_added": 5,
+              "sentences_fixed": 8,
+              "sentences_lost": 1,
+              "mcnemar_exact_p": 0.039062,
+              "day_boot_ci95_pp": [
+                -0.2719,
+                0.0
+              ]
+            }
+          },
+          "fixed_mbr_T1": {
+            "strata": {
+              "overall": {
+                "trials": 713,
+                "words": 4675,
+                "edits": 158,
+                "wer_pct": 3.38,
+                "oracle_edits": 67,
+                "regret": 91
+              },
+              "seen_in_train": {
+                "trials": 81,
+                "words": 539,
+                "edits": 13,
+                "wer_pct": 2.412,
+                "oracle_edits": 7,
+                "regret": 6
+              },
+              "unseen_sentences": {
+                "trials": 632,
+                "words": 4136,
+                "edits": 145,
+                "wer_pct": 3.506,
+                "oracle_edits": 60,
+                "regret": 85
+              },
+              "days_0_33": {
+                "trials": 535,
+                "words": 3486,
+                "edits": 109,
+                "wer_pct": 3.127,
+                "oracle_edits": 46,
+                "regret": 63
+              },
+              "days_34_38": {
+                "trials": 94,
+                "words": 623,
+                "edits": 10,
+                "wer_pct": 1.605,
+                "oracle_edits": 4,
+                "regret": 6
+              },
+              "days_39_44": {
+                "trials": 84,
+                "words": 566,
+                "edits": 39,
+                "wer_pct": 6.89,
+                "oracle_edits": 17,
+                "regret": 22
+              },
+              "day_13": {
+                "trials": 22,
+                "words": 123,
+                "edits": 18,
+                "wer_pct": 14.634,
+                "oracle_edits": 8,
+                "regret": 10
+              },
+              "day_21": {
+                "trials": 21,
+                "words": 141,
+                "edits": 3,
+                "wer_pct": 2.128,
+                "oracle_edits": 0,
+                "regret": 3
+              },
+              "high_surprisal_gt8.5": {
+                "trials": 91,
+                "words": 413,
+                "edits": 50,
+                "wer_pct": 12.107,
+                "oracle_edits": 22,
+                "regret": 28
+              },
+              "low_surprisal_le8.5": {
+                "trials": 622,
+                "words": 4262,
+                "edits": 108,
+                "wer_pct": 2.534,
+                "oracle_edits": 45,
+                "regret": 63
+              }
+            },
+            "vs_wave4_mbr_165": {
+              "delta_edits": -7,
+              "delta_wer_pp": -0.1497,
+              "trials_improved": 12,
+              "trials_worsened": 6,
+              "edits_saved": 13,
+              "edits_added": 6,
+              "sentences_fixed": 8,
+              "sentences_lost": 2,
+              "mcnemar_exact_p": 0.109375,
+              "day_boot_ci95_pp": [
+                -0.3109,
+                0.0
+              ]
+            },
+            "vs_wave4_map_167": {
+              "delta_edits": -9,
+              "delta_wer_pp": -0.1925,
+              "trials_improved": 14,
+              "trials_worsened": 6,
+              "edits_saved": 15,
+              "edits_added": 6,
+              "sentences_fixed": 9,
+              "sentences_lost": 2,
+              "mcnemar_exact_p": 0.06543,
+              "day_boot_ci95_pp": [
+                -0.3489,
+                -0.0445
+              ]
+            }
+          }
+        },
+        "latency_50trial_vulkan": {
+          "wall_sec": 55.432,
+          "peak_rss_mib": 1978.84,
+          "peak_footprint_mib": 2032.91,
+          "timings": {
+            "backend": "vulkan",
+            "weight_bytes": 2004533248,
+            "vm_hwm_bytes": 2074951680,
+            "vm_rss_bytes": 2074951680,
+            "modes": {
+              "flat": {
+                "all": {
+                  "count": 50,
+                  "p50_ms": 506.181,
+                  "p95_ms": 717.783,
+                  "mean_ms": 501.6,
+                  "max_ms": 743.369
+                },
+                "warm": {
+                  "count": 49,
+                  "p50_ms": 506.576,
+                  "p95_ms": 717.792,
+                  "mean_ms": 501.515,
+                  "max_ms": 743.369
+                },
+                "reported_latency_ms": {
+                  "max": 743.3692090000004,
+                  "p50": 506.18052100000205,
+                  "p95": 717.7832292000008,
+                  "p99": 736.7372422600018
+                }
+              },
+              "incremental": {
+                "all": {
+                  "count": 50,
+                  "p50_ms": 197.835,
+                  "p95_ms": 405.071,
+                  "mean_ms": 229.839,
+                  "max_ms": 407.13
+                },
+                "warm": {
+                  "count": 49,
+                  "p50_ms": 197.932,
+                  "p95_ms": 405.121,
+                  "mean_ms": 232.41,
+                  "max_ms": 407.13
+                },
+                "reported_latency_ms": {
+                  "max": 407.13025000000016,
+                  "p50": 197.83500000000095,
+                  "p95": 405.07130640000184,
+                  "p99": 406.4307955800001
+                }
+              },
+              "prefill": {
+                "all": {
+                  "count": 50,
+                  "p50_ms": 54.92,
+                  "p95_ms": 97.548,
+                  "mean_ms": 65.652,
+                  "max_ms": 99.135
+                },
+                "warm": {
+                  "count": 49,
+                  "p50_ms": 54.808,
+                  "p95_ms": 97.685,
+                  "mean_ms": 65.217,
+                  "max_ms": 99.135
+                },
+                "reported_latency_ms": {
+                  "max": 99.13462500000242,
+                  "p50": 54.91968749999796,
+                  "p95": 97.54812310000008,
+                  "p99": 99.03727866000052
+                }
+              },
+              "trie": {
+                "all": {
+                  "count": 50,
+                  "p50_ms": 198.34,
+                  "p95_ms": 405.509,
+                  "mean_ms": 235.548,
+                  "max_ms": 409.543
+                },
+                "warm": {
+                  "count": 49,
+                  "p50_ms": 198.34,
+                  "p95_ms": 405.688,
+                  "mean_ms": 237.841,
+                  "max_ms": 409.543
+                },
+                "reported_latency_ms": {
+                  "max": 409.54312500000015,
+                  "p50": 198.34020800000008,
+                  "p95": 405.5093518999998,
+                  "p99": 408.75640941999956
+                }
+              }
+            },
+            "incremental_lm_ms_all": {
+              "count": 50,
+              "p50_ms": 197.835,
+              "p95_ms": 405.071,
+              "mean_ms": 229.839,
+              "max_ms": 407.13
+            },
+            "incremental_lm_ms_warm": {
+              "count": 49,
+              "p50_ms": 197.932,
+              "p95_ms": 405.121,
+              "mean_ms": 232.41,
+              "max_ms": 407.13
+            },
+            "mean_cache_hit_tokens": 2.8,
+            "incremental_sentence_max_abs": 0.0,
+            "incremental_token_max_abs": 0.0
+          }
+        },
+        "latency_50trial_cpu_4t": {
+          "wall_sec": 108.162,
+          "peak_rss_mib": 2018.88,
+          "peak_footprint_mib": 101.16,
+          "timings": {
+            "backend": "cpu",
+            "weight_bytes": 2004533248,
+            "vm_hwm_bytes": 2116943872,
+            "vm_rss_bytes": 2093318144,
+            "modes": {
+              "flat": {
+                "all": {
+                  "count": 50,
+                  "p50_ms": 943.819,
+                  "p95_ms": 1361.961,
+                  "mean_ms": 991.781,
+                  "max_ms": 1494.085
+                },
+                "warm": {
+                  "count": 49,
+                  "p50_ms": 943.878,
+                  "p95_ms": 1362.059,
+                  "mean_ms": 992.806,
+                  "max_ms": 1494.085
+                },
+                "reported_latency_ms": {
+                  "max": 1494.0853329999954,
+                  "p50": 943.8192495000039,
+                  "p95": 1361.9612579999964,
+                  "p99": 1481.8042179999934
+                }
+              },
+              "incremental": {
+                "all": {
+                  "count": 50,
+                  "p50_ms": 463.096,
+                  "p95_ms": 766.352,
+                  "mean_ms": 480.699,
+                  "max_ms": 773.713
+                },
+                "warm": {
+                  "count": 49,
+                  "p50_ms": 464.192,
+                  "p95_ms": 766.431,
+                  "mean_ms": 484.765,
+                  "max_ms": 773.713
+                },
+                "reported_latency_ms": {
+                  "max": 773.7130000000034,
+                  "p50": 463.09554150000076,
+                  "p95": 766.3515872,
+                  "p99": 770.587453170003
+                }
+              },
+              "prefill": {
+                "all": {
+                  "count": 50,
+                  "p50_ms": 115.221,
+                  "p95_ms": 155.98,
+                  "mean_ms": 127.022,
+                  "max_ms": 159.599
+                },
+                "warm": {
+                  "count": 49,
+                  "p50_ms": 115.218,
+                  "p95_ms": 155.982,
+                  "mean_ms": 126.471,
+                  "max_ms": 159.599
+                },
+                "reported_latency_ms": {
+                  "max": 159.59866600000532,
+                  "p50": 115.22127100000034,
+                  "p95": 155.98006904999994,
+                  "p99": 158.04652975000283
+                }
+              },
+              "trie": {
+                "all": {
+                  "count": 50,
+                  "p50_ms": 465.218,
+                  "p95_ms": 766.712,
+                  "mean_ms": 489.823,
+                  "max_ms": 837.941
+                },
+                "warm": {
+                  "count": 49,
+                  "p50_ms": 465.704,
+                  "p95_ms": 766.741,
+                  "mean_ms": 493.565,
+                  "max_ms": 837.941
+                },
+                "reported_latency_ms": {
+                  "max": 837.9412499999962,
+                  "p50": 465.2177084999985,
+                  "p95": 766.7121287999978,
+                  "p99": 803.4593580799976
+                }
+              }
+            },
+            "incremental_lm_ms_all": {
+              "count": 50,
+              "p50_ms": 463.096,
+              "p95_ms": 766.352,
+              "mean_ms": 480.699,
+              "max_ms": 773.713
+            },
+            "incremental_lm_ms_warm": {
+              "count": 49,
+              "p50_ms": 464.192,
+              "p95_ms": 766.431,
+              "mean_ms": 484.765,
+              "max_ms": 773.713
+            },
+            "mean_cache_hit_tokens": 2.8,
+            "incremental_sentence_max_abs": 0.0,
+            "incremental_token_max_abs": 0.0
+          }
+        },
+        "scores_cache_path": "/tmp/track3_lm_audit/qwen_work/scores_spoken_qwen2b_w8.json"
+      },
+      "stock_qwen2b_w4e8": {
+        "pack_dir": "/tmp/track3_packs/stock_qwen2b_w4e8",
+        "mode": "latency_and_50trial_parity_control",
+        "schema": 2,
+        "layout": "linear",
+        "weight_bytes": 1404485632,
+        "weight_gb": 1.4045,
+        "weight_gib": 1.308,
+        "weight_sha256": "d703f15f7b9263fe1b47ab1b4a95b49d5325c829c1a1e5a73d5b2b82bff38704",
+        "parity_50trial_vs_archived_stock_w4": {
+          "n_texts": 800,
+          "max_abs_diff": 0.015049,
+          "p99_abs_diff": 0.011829,
+          "p95_abs_diff": 0.00897,
+          "median_abs_diff": 0.003204,
+          "mean_abs_diff": 0.003824,
+          "mean_signed_diff": 0.000984,
+          "std_signed_diff": 0.004642,
+          "pearson_r": 0.99999993,
+          "spearman_r": 0.99999909
+        },
+        "parity_50trial_cpu_vs_vulkan": {
+          "n_texts": 800,
+          "max_abs_diff": 0.015079,
+          "p99_abs_diff": 0.013081,
+          "p95_abs_diff": 0.0102,
+          "median_abs_diff": 0.004403,
+          "mean_abs_diff": 0.00475,
+          "mean_signed_diff": -0.00374,
+          "std_signed_diff": 0.004236,
+          "pearson_r": 0.99999994,
+          "spearman_r": 0.99999913
+        },
+        "latency_50trial_vulkan": {
+          "wall_sec": 53.426,
+          "peak_rss_mib": 1406.66,
+          "peak_footprint_mib": 1460.47,
+          "timings": {
+            "backend": "vulkan",
+            "weight_bytes": 1404485632,
+            "vm_hwm_bytes": 1474969600,
+            "vm_rss_bytes": 1474969600,
+            "modes": {
+              "flat": {
+                "all": {
+                  "count": 50,
+                  "p50_ms": 497.467,
+                  "p95_ms": 708.073,
+                  "mean_ms": 494.393,
+                  "max_ms": 731.087
+                },
+                "warm": {
+                  "count": 49,
+                  "p50_ms": 496.669,
+                  "p95_ms": 708.095,
+                  "mean_ms": 494.314,
+                  "max_ms": 731.087
+                },
+                "reported_latency_ms": {
+                  "max": 731.0870419999992,
+                  "p50": 497.46664549999696,
+                  "p95": 708.0734338500009,
+                  "p99": 725.1735789199975
+                }
+              },
+              "incremental": {
+                "all": {
+                  "count": 50,
+                  "p50_ms": 195.245,
+                  "p95_ms": 401.313,
+                  "mean_ms": 227.083,
+                  "max_ms": 402.011
+                },
+                "warm": {
+                  "count": 49,
+                  "p50_ms": 195.268,
+                  "p95_ms": 401.335,
+                  "mean_ms": 229.619,
+                  "max_ms": 402.011
+                },
+                "reported_latency_ms": {
+                  "max": 402.0112500000032,
+                  "p50": 195.24483350000037,
+                  "p95": 401.3134286499988,
+                  "p99": 401.93844433000044
+                }
+              },
+              "prefill": {
+                "all": {
+                  "count": 50,
+                  "p50_ms": 49.721,
+                  "p95_ms": 88.837,
+                  "mean_ms": 60.09,
+                  "max_ms": 91.848
+                },
+                "warm": {
+                  "count": 49,
+                  "p50_ms": 49.701,
+                  "p95_ms": 88.839,
+                  "mean_ms": 59.678,
+                  "max_ms": 91.848
+                },
+                "reported_latency_ms": {
+                  "max": 91.84770799999751,
+                  "p50": 49.72133349999967,
+                  "p95": 88.8366725500008,
+                  "p99": 91.726249739999
+                }
+              },
+              "trie": {
+                "all": {
+                  "count": 50,
+                  "p50_ms": 194.997,
+                  "p95_ms": 401.809,
+                  "mean_ms": 232.514,
+                  "max_ms": 403.131
+                },
+                "warm": {
+                  "count": 49,
+                  "p50_ms": 195.139,
+                  "p95_ms": 401.827,
+                  "mean_ms": 234.76,
+                  "max_ms": 403.131
+                },
+                "reported_latency_ms": {
+                  "max": 403.13079200000357,
+                  "p50": 194.99691649999932,
+                  "p95": 401.80878125,
+                  "p99": 402.77976825000223
+                }
+              }
+            },
+            "incremental_lm_ms_all": {
+              "count": 50,
+              "p50_ms": 195.245,
+              "p95_ms": 401.313,
+              "mean_ms": 227.083,
+              "max_ms": 402.011
+            },
+            "incremental_lm_ms_warm": {
+              "count": 49,
+              "p50_ms": 195.268,
+              "p95_ms": 401.335,
+              "mean_ms": 229.619,
+              "max_ms": 402.011
+            },
+            "mean_cache_hit_tokens": 2.8,
+            "incremental_sentence_max_abs": 0.0,
+            "incremental_token_max_abs": 0.0
+          }
+        },
+        "latency_50trial_cpu_4t": {
+          "wall_sec": 111.433,
+          "peak_rss_mib": 1432.44,
+          "peak_footprint_mib": 83.17,
+          "timings": {
+            "backend": "cpu",
+            "weight_bytes": 1404485632,
+            "vm_hwm_bytes": 1502019584,
+            "vm_rss_bytes": 1481261056,
+            "modes": {
+              "flat": {
+                "all": {
+                  "count": 50,
+                  "p50_ms": 966.894,
+                  "p95_ms": 1377.467,
+                  "mean_ms": 1010.516,
+                  "max_ms": 1486.952
+                },
+                "warm": {
+                  "count": 49,
+                  "p50_ms": 967.667,
+                  "p95_ms": 1377.555,
+                  "mean_ms": 1011.485,
+                  "max_ms": 1486.952
+                },
+                "reported_latency_ms": {
+                  "max": 1486.9515419999952,
+                  "p50": 966.8937079999996,
+                  "p95": 1377.4670208000014,
+                  "p99": 1486.6061733399933
+                }
+              },
+              "incremental": {
+                "all": {
+                  "count": 50,
+                  "p50_ms": 493.273,
+                  "p95_ms": 792.078,
+                  "mean_ms": 507.956,
+                  "max_ms": 802.712
+                },
+                "warm": {
+                  "count": 49,
+                  "p50_ms": 493.635,
+                  "p95_ms": 792.146,
+                  "mean_ms": 512.2,
+                  "max_ms": 802.712
+                },
+                "reported_latency_ms": {
+                  "max": 802.7124160000021,
+                  "p50": 493.27264549999927,
+                  "p95": 792.0781785000038,
+                  "p99": 798.6229377399992
+                }
+              },
+              "prefill": {
+                "all": {
+                  "count": 50,
+                  "p50_ms": 135.298,
+                  "p95_ms": 177.549,
+                  "mean_ms": 147.47,
+                  "max_ms": 179.278
+                },
+                "warm": {
+                  "count": 49,
+                  "p50_ms": 135.293,
+                  "p95_ms": 177.325,
+                  "mean_ms": 146.86,
+                  "max_ms": 179.278
+                },
+                "reported_latency_ms": {
+                  "max": 179.27824999999575,
+                  "p50": 135.2980835000035,
+                  "p95": 177.54883545000033,
+                  "p99": 178.6634631699988
+                }
+              },
+              "trie": {
+                "all": {
+                  "count": 50,
+                  "p50_ms": 491.836,
+                  "p95_ms": 789.186,
+                  "mean_ms": 512.884,
+                  "max_ms": 867.042
+                },
+                "warm": {
+                  "count": 49,
+                  "p50_ms": 491.968,
+                  "p95_ms": 789.24,
+                  "mean_ms": 517.129,
+                  "max_ms": 867.042
+                },
+                "reported_latency_ms": {
+                  "max": 867.0420410000006,
+                  "p50": 491.8358124999977,
+                  "p95": 789.1858998499996,
+                  "p99": 831.1227953300017
+                }
+              }
+            },
+            "incremental_lm_ms_all": {
+              "count": 50,
+              "p50_ms": 493.273,
+              "p95_ms": 792.078,
+              "mean_ms": 507.956,
+              "max_ms": 802.712
+            },
+            "incremental_lm_ms_warm": {
+              "count": 49,
+              "p50_ms": 493.635,
+              "p95_ms": 792.146,
+              "mean_ms": 512.2,
+              "max_ms": 802.712
+            },
+            "mean_cache_hit_tokens": 2.8,
+            "incremental_sentence_max_abs": 0.0,
+            "incremental_token_max_abs": 0.0
+          }
+        }
+      }
+    },
+    "archived_stock_w8": {
+      "fixed_map": {
+        "strata": {
+          "overall": {
+            "trials": 713,
+            "words": 4675,
+            "edits": 167,
+            "wer_pct": 3.572,
+            "oracle_edits": 67,
+            "regret": 100
+          },
+          "seen_in_train": {
+            "trials": 81,
+            "words": 539,
+            "edits": 12,
+            "wer_pct": 2.226,
+            "oracle_edits": 7,
+            "regret": 5
+          },
+          "unseen_sentences": {
+            "trials": 632,
+            "words": 4136,
+            "edits": 155,
+            "wer_pct": 3.748,
+            "oracle_edits": 60,
+            "regret": 95
+          },
+          "days_0_33": {
+            "trials": 535,
+            "words": 3486,
+            "edits": 116,
+            "wer_pct": 3.328,
+            "oracle_edits": 46,
+            "regret": 70
+          },
+          "days_34_38": {
+            "trials": 94,
+            "words": 623,
+            "edits": 11,
+            "wer_pct": 1.766,
+            "oracle_edits": 4,
+            "regret": 7
+          },
+          "days_39_44": {
+            "trials": 84,
+            "words": 566,
+            "edits": 40,
+            "wer_pct": 7.067,
+            "oracle_edits": 17,
+            "regret": 23
+          },
+          "day_13": {
+            "trials": 22,
+            "words": 123,
+            "edits": 18,
+            "wer_pct": 14.634,
+            "oracle_edits": 8,
+            "regret": 10
+          },
+          "day_21": {
+            "trials": 21,
+            "words": 141,
+            "edits": 4,
+            "wer_pct": 2.837,
+            "oracle_edits": 0,
+            "regret": 4
+          },
+          "high_surprisal_gt8.5": {
+            "trials": 91,
+            "words": 413,
+            "edits": 54,
+            "wer_pct": 13.075,
+            "oracle_edits": 22,
+            "regret": 32
+          },
+          "low_surprisal_le8.5": {
+            "trials": 622,
+            "words": 4262,
+            "edits": 113,
+            "wer_pct": 2.651,
+            "oracle_edits": 45,
+            "regret": 68
+          }
+        },
+        "vs_wave4_mbr_165": {
+          "delta_edits": 2,
+          "delta_wer_pp": 0.0428,
+          "trials_improved": 1,
+          "trials_worsened": 3,
+          "edits_saved": 1,
+          "edits_added": 3,
+          "sentences_fixed": 0,
+          "sentences_lost": 1,
+          "mcnemar_exact_p": 1.0,
+          "day_boot_ci95_pp": [
+            -0.0411,
+            0.1302
+          ]
+        },
+        "vs_wave4_map_167": {
+          "delta_edits": 0,
+          "delta_wer_pp": 0.0,
+          "trials_improved": 0,
+          "trials_worsened": 0,
+          "edits_saved": 0,
+          "edits_added": 0,
+          "sentences_fixed": 0,
+          "sentences_lost": 0,
+          "mcnemar_exact_p": 1.0,
+          "day_boot_ci95_pp": [
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "fixed_mbr_T1": {
+        "strata": {
+          "overall": {
+            "trials": 713,
+            "words": 4675,
+            "edits": 165,
+            "wer_pct": 3.529,
+            "oracle_edits": 67,
+            "regret": 98
+          },
+          "seen_in_train": {
+            "trials": 81,
+            "words": 539,
+            "edits": 12,
+            "wer_pct": 2.226,
+            "oracle_edits": 7,
+            "regret": 5
+          },
+          "unseen_sentences": {
+            "trials": 632,
+            "words": 4136,
+            "edits": 153,
+            "wer_pct": 3.699,
+            "oracle_edits": 60,
+            "regret": 93
+          },
+          "days_0_33": {
+            "trials": 535,
+            "words": 3486,
+            "edits": 115,
+            "wer_pct": 3.299,
+            "oracle_edits": 46,
+            "regret": 69
+          },
+          "days_34_38": {
+            "trials": 94,
+            "words": 623,
+            "edits": 11,
+            "wer_pct": 1.766,
+            "oracle_edits": 4,
+            "regret": 7
+          },
+          "days_39_44": {
+            "trials": 84,
+            "words": 566,
+            "edits": 39,
+            "wer_pct": 6.89,
+            "oracle_edits": 17,
+            "regret": 22
+          },
+          "day_13": {
+            "trials": 22,
+            "words": 123,
+            "edits": 17,
+            "wer_pct": 13.821,
+            "oracle_edits": 8,
+            "regret": 9
+          },
+          "day_21": {
+            "trials": 21,
+            "words": 141,
+            "edits": 4,
+            "wer_pct": 2.837,
+            "oracle_edits": 0,
+            "regret": 4
+          },
+          "high_surprisal_gt8.5": {
+            "trials": 91,
+            "words": 413,
+            "edits": 53,
+            "wer_pct": 12.833,
+            "oracle_edits": 22,
+            "regret": 31
+          },
+          "low_surprisal_le8.5": {
+            "trials": 622,
+            "words": 4262,
+            "edits": 112,
+            "wer_pct": 2.628,
+            "oracle_edits": 45,
+            "regret": 67
+          }
+        },
+        "vs_wave4_mbr_165": {
+          "delta_edits": 0,
+          "delta_wer_pp": 0.0,
+          "trials_improved": 0,
+          "trials_worsened": 0,
+          "edits_saved": 0,
+          "edits_added": 0,
+          "sentences_fixed": 0,
+          "sentences_lost": 0,
+          "mcnemar_exact_p": 1.0,
+          "day_boot_ci95_pp": [
+            0.0,
+            0.0
+          ]
+        },
+        "vs_wave4_map_167": {
+          "delta_edits": -2,
+          "delta_wer_pp": -0.0428,
+          "trials_improved": 3,
+          "trials_worsened": 1,
+          "edits_saved": 3,
+          "edits_added": 1,
+          "sentences_fixed": 1,
+          "sentences_lost": 0,
+          "mcnemar_exact_p": 1.0,
+          "day_boot_ci95_pp": [
+            -0.1302,
+            0.0411
+          ]
+        }
+      }
+    },
+    "archived_stock_w4": {
+      "fixed_map": {
+        "strata": {
+          "overall": {
+            "trials": 713,
+            "words": 4675,
+            "edits": 175,
+            "wer_pct": 3.743,
+            "oracle_edits": 67,
+            "regret": 108
+          },
+          "seen_in_train": {
+            "trials": 81,
+            "words": 539,
+            "edits": 13,
+            "wer_pct": 2.412,
+            "oracle_edits": 7,
+            "regret": 6
+          },
+          "unseen_sentences": {
+            "trials": 632,
+            "words": 4136,
+            "edits": 162,
+            "wer_pct": 3.917,
+            "oracle_edits": 60,
+            "regret": 102
+          },
+          "days_0_33": {
+            "trials": 535,
+            "words": 3486,
+            "edits": 120,
+            "wer_pct": 3.442,
+            "oracle_edits": 46,
+            "regret": 74
+          },
+          "days_34_38": {
+            "trials": 94,
+            "words": 623,
+            "edits": 11,
+            "wer_pct": 1.766,
+            "oracle_edits": 4,
+            "regret": 7
+          },
+          "days_39_44": {
+            "trials": 84,
+            "words": 566,
+            "edits": 44,
+            "wer_pct": 7.774,
+            "oracle_edits": 17,
+            "regret": 27
+          },
+          "day_13": {
+            "trials": 22,
+            "words": 123,
+            "edits": 18,
+            "wer_pct": 14.634,
+            "oracle_edits": 8,
+            "regret": 10
+          },
+          "day_21": {
+            "trials": 21,
+            "words": 141,
+            "edits": 4,
+            "wer_pct": 2.837,
+            "oracle_edits": 0,
+            "regret": 4
+          },
+          "high_surprisal_gt8.5": {
+            "trials": 91,
+            "words": 413,
+            "edits": 55,
+            "wer_pct": 13.317,
+            "oracle_edits": 22,
+            "regret": 33
+          },
+          "low_surprisal_le8.5": {
+            "trials": 622,
+            "words": 4262,
+            "edits": 120,
+            "wer_pct": 2.816,
+            "oracle_edits": 45,
+            "regret": 75
+          }
+        },
+        "vs_wave4_mbr_165": {
+          "delta_edits": 10,
+          "delta_wer_pp": 0.2139,
+          "trials_improved": 5,
+          "trials_worsened": 12,
+          "edits_saved": 5,
+          "edits_added": 15,
+          "sentences_fixed": 3,
+          "sentences_lost": 8,
+          "mcnemar_exact_p": 0.226562,
+          "day_boot_ci95_pp": [
+            0.0408,
+            0.4515
+          ]
+        },
+        "vs_wave4_map_167": {
+          "delta_edits": 8,
+          "delta_wer_pp": 0.1711,
+          "trials_improved": 5,
+          "trials_worsened": 10,
+          "edits_saved": 5,
+          "edits_added": 13,
+          "sentences_fixed": 3,
+          "sentences_lost": 7,
+          "mcnemar_exact_p": 0.34375,
+          "day_boot_ci95_pp": [
+            0.0394,
+            0.3571
+          ]
+        }
+      },
+      "fixed_mbr_T1": {
+        "strata": {
+          "overall": {
+            "trials": 713,
+            "words": 4675,
+            "edits": 174,
+            "wer_pct": 3.722,
+            "oracle_edits": 67,
+            "regret": 107
+          },
+          "seen_in_train": {
+            "trials": 81,
+            "words": 539,
+            "edits": 13,
+            "wer_pct": 2.412,
+            "oracle_edits": 7,
+            "regret": 6
+          },
+          "unseen_sentences": {
+            "trials": 632,
+            "words": 4136,
+            "edits": 161,
+            "wer_pct": 3.893,
+            "oracle_edits": 60,
+            "regret": 101
+          },
+          "days_0_33": {
+            "trials": 535,
+            "words": 3486,
+            "edits": 123,
+            "wer_pct": 3.528,
+            "oracle_edits": 46,
+            "regret": 77
+          },
+          "days_34_38": {
+            "trials": 94,
+            "words": 623,
+            "edits": 11,
+            "wer_pct": 1.766,
+            "oracle_edits": 4,
+            "regret": 7
+          },
+          "days_39_44": {
+            "trials": 84,
+            "words": 566,
+            "edits": 40,
+            "wer_pct": 7.067,
+            "oracle_edits": 17,
+            "regret": 23
+          },
+          "day_13": {
+            "trials": 22,
+            "words": 123,
+            "edits": 18,
+            "wer_pct": 14.634,
+            "oracle_edits": 8,
+            "regret": 10
+          },
+          "day_21": {
+            "trials": 21,
+            "words": 141,
+            "edits": 4,
+            "wer_pct": 2.837,
+            "oracle_edits": 0,
+            "regret": 4
+          },
+          "high_surprisal_gt8.5": {
+            "trials": 91,
+            "words": 413,
+            "edits": 54,
+            "wer_pct": 13.075,
+            "oracle_edits": 22,
+            "regret": 32
+          },
+          "low_surprisal_le8.5": {
+            "trials": 622,
+            "words": 4262,
+            "edits": 120,
+            "wer_pct": 2.816,
+            "oracle_edits": 45,
+            "regret": 75
+          }
+        },
+        "vs_wave4_mbr_165": {
+          "delta_edits": 9,
+          "delta_wer_pp": 0.1925,
+          "trials_improved": 6,
+          "trials_worsened": 13,
+          "edits_saved": 6,
+          "edits_added": 15,
+          "sentences_fixed": 4,
+          "sentences_lost": 7,
+          "mcnemar_exact_p": 0.548828,
+          "day_boot_ci95_pp": [
+            0.0669,
+            0.329
+          ]
+        },
+        "vs_wave4_map_167": {
+          "delta_edits": 7,
+          "delta_wer_pp": 0.1497,
+          "trials_improved": 7,
+          "trials_worsened": 12,
+          "edits_saved": 7,
+          "edits_added": 14,
+          "sentences_fixed": 5,
+          "sentences_lost": 7,
+          "mcnemar_exact_p": 0.774414,
+          "day_boot_ci95_pp": [
+            0.0405,
+            0.2826
+          ]
+        }
+      }
+    }
+  },
+  "olmo2_1b_audit": {
+    "val_only": true,
+    "participant": "T15",
+    "split": "val",
+    "model_id": "allenai/OLMo-2-0425-1B",
+    "device": "mps",
+    "compute_dtype": "torch.bfloat16",
+    "n_trials_evaluated": 713,
+    "n_unique_texts": 19998,
+    "sent_prefix_ids": [
+      100257
+    ],
+    "arch_audit": {
+      "model_type": "olmo2",
+      "architectures": [
+        "Olmo2ForCausalLM"
+      ],
+      "num_hidden_layers": 16,
+      "hidden_size": 2048,
+      "intermediate_size": 8192,
+      "num_attention_heads": 16,
+      "num_key_value_heads": 16,
+      "head_dim": 128,
+      "vocab_size": 100352,
+      "rms_norm_eps": 1e-06,
+      "rope_theta": 500000.0,
+      "tie_word_embeddings_config": false,
+      "embed_and_lm_head_share_storage": false,
+      "total_params_including_aliases": 1484916736,
+      "unique_params": 1484916736,
+      "arch_verification": {
+        "full_projection_qk_norm": true,
+        "q_norm_weight_shape": [
+          2048
+        ],
+        "k_norm_weight_shape": [
+          2048
+        ],
+        "has_pre_input_layernorm": false,
+        "post_norm_rmsnorm": true,
+        "un_offset_rmsnorm_means": {
+          "layer0_post_attention_norm_mean": 0.1105,
+          "layer0_post_feedforward_norm_mean": 0.1726,
+          "final_norm_mean": 2.2644
+        },
+        "attention_bias": false,
+        "mlp_bias": false
+      },
+      "projected_pack_bytes": {
+        "schema2_g32_w8_actual": 1578123264,
+        "schema2_g32_w8_actual_gb": 1.5781,
+        "schema2_g32_w8_actual_gib": 1.4697,
+        "schema2_g32_w4e8_actual": 1108361216,
+        "schema2_g32_w4e8_actual_gb": 1.1084,
+        "schema2_g32_w4e8_actual_gib": 1.0322,
+        "schema2_g32_w8_if_tied": 1359757312,
+        "schema2_g32_w8_if_tied_gb": 1.3598,
+        "schema2_g32_w4e8_if_tied": 889995264,
+        "schema2_g32_w4e8_if_tied_gb": 0.89,
+        "per_row_w8_actual": 1486569472,
+        "per_row_w8_actual_gb": 1.4866,
+        "sym_g32_w4_per_row_e8_actual": 1015955456,
+        "sym_g32_w4_per_row_e8_actual_gb": 1.016
+      }
+    },
+    "bf16_local_vs_franklin_sample64": {
+      "n_texts": 64,
+      "max_abs_diff": 0.198325,
+      "p99_abs_diff": 0.188982,
+      "p95_abs_diff": 0.143778,
+      "median_abs_diff": 0.071917,
+      "mean_abs_diff": 0.073655,
+      "mean_signed_diff": 0.041821,
+      "std_signed_diff": 0.077986,
+      "pearson_r": 0.99998049,
+      "spearman_r": 0.99981685
+    },
+    "bf16_cached_eval": {
+      "fixed_map": {
+        "strata": {
+          "overall": {
+            "trials": 713,
+            "words": 4675,
+            "edits": 161,
+            "wer_pct": 3.444,
+            "oracle_edits": 67,
+            "regret": 94
+          },
+          "seen_in_train": {
+            "trials": 81,
+            "words": 539,
+            "edits": 13,
+            "wer_pct": 2.412,
+            "oracle_edits": 7,
+            "regret": 6
+          },
+          "unseen_sentences": {
+            "trials": 632,
+            "words": 4136,
+            "edits": 148,
+            "wer_pct": 3.578,
+            "oracle_edits": 60,
+            "regret": 88
+          },
+          "days_0_33": {
+            "trials": 535,
+            "words": 3486,
+            "edits": 111,
+            "wer_pct": 3.184,
+            "oracle_edits": 46,
+            "regret": 65
+          },
+          "days_34_38": {
+            "trials": 94,
+            "words": 623,
+            "edits": 9,
+            "wer_pct": 1.445,
+            "oracle_edits": 4,
+            "regret": 5
+          },
+          "days_39_44": {
+            "trials": 84,
+            "words": 566,
+            "edits": 41,
+            "wer_pct": 7.244,
+            "oracle_edits": 17,
+            "regret": 24
+          },
+          "day_13": {
+            "trials": 22,
+            "words": 123,
+            "edits": 14,
+            "wer_pct": 11.382,
+            "oracle_edits": 8,
+            "regret": 6
+          },
+          "day_21": {
+            "trials": 21,
+            "words": 141,
+            "edits": 4,
+            "wer_pct": 2.837,
+            "oracle_edits": 0,
+            "regret": 4
+          },
+          "high_surprisal_gt8.5": {
+            "trials": 91,
+            "words": 413,
+            "edits": 45,
+            "wer_pct": 10.896,
+            "oracle_edits": 22,
+            "regret": 23
+          },
+          "low_surprisal_le8.5": {
+            "trials": 622,
+            "words": 4262,
+            "edits": 116,
+            "wer_pct": 2.722,
+            "oracle_edits": 45,
+            "regret": 71
+          }
+        },
+        "vs_wave4_mbr_165": {
+          "delta_edits": -4,
+          "delta_wer_pp": -0.0856,
+          "trials_improved": 22,
+          "trials_worsened": 16,
+          "edits_saved": 24,
+          "edits_added": 20,
+          "sentences_fixed": 13,
+          "sentences_lost": 10,
+          "mcnemar_exact_p": 0.677639,
+          "day_boot_ci95_pp": [
+            -0.3401,
+            0.1659
+          ]
+        },
+        "vs_wave4_map_167": {
+          "delta_edits": -6,
+          "delta_wer_pp": -0.1283,
+          "trials_improved": 24,
+          "trials_worsened": 16,
+          "edits_saved": 26,
+          "edits_added": 20,
+          "sentences_fixed": 14,
+          "sentences_lost": 10,
+          "mcnemar_exact_p": 0.541256,
+          "day_boot_ci95_pp": [
+            -0.4016,
+            0.1121
+          ]
+        }
+      },
+      "fixed_mbr_T1": {
+        "strata": {
+          "overall": {
+            "trials": 713,
+            "words": 4675,
+            "edits": 158,
+            "wer_pct": 3.38,
+            "oracle_edits": 67,
+            "regret": 91
+          },
+          "seen_in_train": {
+            "trials": 81,
+            "words": 539,
+            "edits": 13,
+            "wer_pct": 2.412,
+            "oracle_edits": 7,
+            "regret": 6
+          },
+          "unseen_sentences": {
+            "trials": 632,
+            "words": 4136,
+            "edits": 145,
+            "wer_pct": 3.506,
+            "oracle_edits": 60,
+            "regret": 85
+          },
+          "days_0_33": {
+            "trials": 535,
+            "words": 3486,
+            "edits": 110,
+            "wer_pct": 3.155,
+            "oracle_edits": 46,
+            "regret": 64
+          },
+          "days_34_38": {
+            "trials": 94,
+            "words": 623,
+            "edits": 9,
+            "wer_pct": 1.445,
+            "oracle_edits": 4,
+            "regret": 5
+          },
+          "days_39_44": {
+            "trials": 84,
+            "words": 566,
+            "edits": 39,
+            "wer_pct": 6.89,
+            "oracle_edits": 17,
+            "regret": 22
+          },
+          "day_13": {
+            "trials": 22,
+            "words": 123,
+            "edits": 14,
+            "wer_pct": 11.382,
+            "oracle_edits": 8,
+            "regret": 6
+          },
+          "day_21": {
+            "trials": 21,
+            "words": 141,
+            "edits": 4,
+            "wer_pct": 2.837,
+            "oracle_edits": 0,
+            "regret": 4
+          },
+          "high_surprisal_gt8.5": {
+            "trials": 91,
+            "words": 413,
+            "edits": 44,
+            "wer_pct": 10.654,
+            "oracle_edits": 22,
+            "regret": 22
+          },
+          "low_surprisal_le8.5": {
+            "trials": 622,
+            "words": 4262,
+            "edits": 114,
+            "wer_pct": 2.675,
+            "oracle_edits": 45,
+            "regret": 69
+          }
+        },
+        "vs_wave4_mbr_165": {
+          "delta_edits": -7,
+          "delta_wer_pp": -0.1497,
+          "trials_improved": 24,
+          "trials_worsened": 17,
+          "edits_saved": 27,
+          "edits_added": 20,
+          "sentences_fixed": 13,
+          "sentences_lost": 10,
+          "mcnemar_exact_p": 0.677639,
+          "day_boot_ci95_pp": [
+            -0.4296,
+            0.1189
+          ]
+        },
+        "vs_wave4_map_167": {
+          "delta_edits": -9,
+          "delta_wer_pp": -0.1925,
+          "trials_improved": 26,
+          "trials_worsened": 17,
+          "edits_saved": 29,
+          "edits_added": 20,
+          "sentences_fixed": 14,
+          "sentences_lost": 10,
+          "mcnemar_exact_p": 0.541256,
+          "day_boot_ci95_pp": [
+            -0.4907,
+            0.0695
+          ]
+        }
+      }
+    },
+    "quant_modes": {
+      "schema2_w8": {
+        "quant_counts": {
+          "linear_quantized": 112,
+          "embed_quantized": 2,
+          "fp_kept": 65
+        },
+        "quantize_sec": 4.55,
+        "score_sec": 155.74,
+        "drift_vs_bf16": {
+          "n_texts": 19998,
+          "max_abs_diff": 1.624101,
+          "p99_abs_diff": 0.566941,
+          "p95_abs_diff": 0.375602,
+          "median_abs_diff": 0.109229,
+          "mean_abs_diff": 0.13926,
+          "mean_signed_diff": 0.037891,
+          "std_signed_diff": 0.180683,
+          "pearson_r": 0.99988685,
+          "spearman_r": 0.99986114
+        },
+        "wave4_c32f8_eval": {
+          "fixed_map": {
+            "strata": {
+              "overall": {
+                "trials": 713,
+                "words": 4675,
+                "edits": 164,
+                "wer_pct": 3.508,
+                "oracle_edits": 67,
+                "regret": 97
+              },
+              "seen_in_train": {
+                "trials": 81,
+                "words": 539,
+                "edits": 13,
+                "wer_pct": 2.412,
+                "oracle_edits": 7,
+                "regret": 6
+              },
+              "unseen_sentences": {
+                "trials": 632,
+                "words": 4136,
+                "edits": 151,
+                "wer_pct": 3.651,
+                "oracle_edits": 60,
+                "regret": 91
+              },
+              "days_0_33": {
+                "trials": 535,
+                "words": 3486,
+                "edits": 114,
+                "wer_pct": 3.27,
+                "oracle_edits": 46,
+                "regret": 68
+              },
+              "days_34_38": {
+                "trials": 94,
+                "words": 623,
+                "edits": 9,
+                "wer_pct": 1.445,
+                "oracle_edits": 4,
+                "regret": 5
+              },
+              "days_39_44": {
+                "trials": 84,
+                "words": 566,
+                "edits": 41,
+                "wer_pct": 7.244,
+                "oracle_edits": 17,
+                "regret": 24
+              },
+              "day_13": {
+                "trials": 22,
+                "words": 123,
+                "edits": 15,
+                "wer_pct": 12.195,
+                "oracle_edits": 8,
+                "regret": 7
+              },
+              "day_21": {
+                "trials": 21,
+                "words": 141,
+                "edits": 4,
+                "wer_pct": 2.837,
+                "oracle_edits": 0,
+                "regret": 4
+              },
+              "high_surprisal_gt8.5": {
+                "trials": 91,
+                "words": 413,
+                "edits": 46,
+                "wer_pct": 11.138,
+                "oracle_edits": 22,
+                "regret": 24
+              },
+              "low_surprisal_le8.5": {
+                "trials": 622,
+                "words": 4262,
+                "edits": 118,
+                "wer_pct": 2.769,
+                "oracle_edits": 45,
+                "regret": 73
+              }
+            },
+            "vs_wave4_mbr_165": {
+              "delta_edits": -1,
+              "delta_wer_pp": -0.0214,
+              "trials_improved": 21,
+              "trials_worsened": 18,
+              "edits_saved": 23,
+              "edits_added": 22,
+              "sentences_fixed": 12,
+              "sentences_lost": 11,
+              "mcnemar_exact_p": 1.0,
+              "day_boot_ci95_pp": [
+                -0.2547,
+                0.2105
+              ]
+            },
+            "vs_wave4_map_167": {
+              "delta_edits": -3,
+              "delta_wer_pp": -0.0642,
+              "trials_improved": 23,
+              "trials_worsened": 18,
+              "edits_saved": 25,
+              "edits_added": 22,
+              "sentences_fixed": 13,
+              "sentences_lost": 11,
+              "mcnemar_exact_p": 0.83882,
+              "day_boot_ci95_pp": [
+                -0.3094,
+                0.1579
+              ]
+            }
+          },
+          "fixed_mbr_T1": {
+            "strata": {
+              "overall": {
+                "trials": 713,
+                "words": 4675,
+                "edits": 160,
+                "wer_pct": 3.422,
+                "oracle_edits": 67,
+                "regret": 93
+              },
+              "seen_in_train": {
+                "trials": 81,
+                "words": 539,
+                "edits": 13,
+                "wer_pct": 2.412,
+                "oracle_edits": 7,
+                "regret": 6
+              },
+              "unseen_sentences": {
+                "trials": 632,
+                "words": 4136,
+                "edits": 147,
+                "wer_pct": 3.554,
+                "oracle_edits": 60,
+                "regret": 87
+              },
+              "days_0_33": {
+                "trials": 535,
+                "words": 3486,
+                "edits": 112,
+                "wer_pct": 3.213,
+                "oracle_edits": 46,
+                "regret": 66
+              },
+              "days_34_38": {
+                "trials": 94,
+                "words": 623,
+                "edits": 9,
+                "wer_pct": 1.445,
+                "oracle_edits": 4,
+                "regret": 5
+              },
+              "days_39_44": {
+                "trials": 84,
+                "words": 566,
+                "edits": 39,
+                "wer_pct": 6.89,
+                "oracle_edits": 17,
+                "regret": 22
+              },
+              "day_13": {
+                "trials": 22,
+                "words": 123,
+                "edits": 15,
+                "wer_pct": 12.195,
+                "oracle_edits": 8,
+                "regret": 7
+              },
+              "day_21": {
+                "trials": 21,
+                "words": 141,
+                "edits": 4,
+                "wer_pct": 2.837,
+                "oracle_edits": 0,
+                "regret": 4
+              },
+              "high_surprisal_gt8.5": {
+                "trials": 91,
+                "words": 413,
+                "edits": 45,
+                "wer_pct": 10.896,
+                "oracle_edits": 22,
+                "regret": 23
+              },
+              "low_surprisal_le8.5": {
+                "trials": 622,
+                "words": 4262,
+                "edits": 115,
+                "wer_pct": 2.698,
+                "oracle_edits": 45,
+                "regret": 70
+              }
+            },
+            "vs_wave4_mbr_165": {
+              "delta_edits": -5,
+              "delta_wer_pp": -0.107,
+              "trials_improved": 23,
+              "trials_worsened": 18,
+              "edits_saved": 26,
+              "edits_added": 21,
+              "sentences_fixed": 12,
+              "sentences_lost": 11,
+              "mcnemar_exact_p": 1.0,
+              "day_boot_ci95_pp": [
+                -0.3656,
+                0.1429
+              ]
+            },
+            "vs_wave4_map_167": {
+              "delta_edits": -7,
+              "delta_wer_pp": -0.1497,
+              "trials_improved": 25,
+              "trials_worsened": 18,
+              "edits_saved": 28,
+              "edits_added": 21,
+              "sentences_fixed": 13,
+              "sentences_lost": 11,
+              "mcnemar_exact_p": 0.83882,
+              "day_boot_ci95_pp": [
+                -0.4166,
+                0.0916
+              ]
+            }
+          }
+        },
+        "scores_cache_path": "/tmp/track3_lm_audit/olmo2_work/scores_olmo2_schema2_w8.json"
+      },
+      "schema2_w4e8": {
+        "quant_counts": {
+          "linear_quantized": 112,
+          "embed_quantized": 2,
+          "fp_kept": 65
+        },
+        "quantize_sec": 9.66,
+        "score_sec": 155.49,
+        "drift_vs_bf16": {
+          "n_texts": 19998,
+          "max_abs_diff": 9.854924,
+          "p99_abs_diff": 6.183048,
+          "p95_abs_diff": 4.270874,
+          "median_abs_diff": 0.980214,
+          "mean_abs_diff": 1.364908,
+          "mean_signed_diff": -0.108216,
+          "std_signed_diff": 1.89211,
+          "pearson_r": 0.98782238,
+          "spearman_r": 0.98438193
+        },
+        "wave4_c32f8_eval": {
+          "fixed_map": {
+            "strata": {
+              "overall": {
+                "trials": 713,
+                "words": 4675,
+                "edits": 166,
+                "wer_pct": 3.551,
+                "oracle_edits": 67,
+                "regret": 99
+              },
+              "seen_in_train": {
+                "trials": 81,
+                "words": 539,
+                "edits": 13,
+                "wer_pct": 2.412,
+                "oracle_edits": 7,
+                "regret": 6
+              },
+              "unseen_sentences": {
+                "trials": 632,
+                "words": 4136,
+                "edits": 153,
+                "wer_pct": 3.699,
+                "oracle_edits": 60,
+                "regret": 93
+              },
+              "days_0_33": {
+                "trials": 535,
+                "words": 3486,
+                "edits": 119,
+                "wer_pct": 3.414,
+                "oracle_edits": 46,
+                "regret": 73
+              },
+              "days_34_38": {
+                "trials": 94,
+                "words": 623,
+                "edits": 8,
+                "wer_pct": 1.284,
+                "oracle_edits": 4,
+                "regret": 4
+              },
+              "days_39_44": {
+                "trials": 84,
+                "words": 566,
+                "edits": 39,
+                "wer_pct": 6.89,
+                "oracle_edits": 17,
+                "regret": 22
+              },
+              "day_13": {
+                "trials": 22,
+                "words": 123,
+                "edits": 15,
+                "wer_pct": 12.195,
+                "oracle_edits": 8,
+                "regret": 7
+              },
+              "day_21": {
+                "trials": 21,
+                "words": 141,
+                "edits": 4,
+                "wer_pct": 2.837,
+                "oracle_edits": 0,
+                "regret": 4
+              },
+              "high_surprisal_gt8.5": {
+                "trials": 91,
+                "words": 413,
+                "edits": 49,
+                "wer_pct": 11.864,
+                "oracle_edits": 22,
+                "regret": 27
+              },
+              "low_surprisal_le8.5": {
+                "trials": 622,
+                "words": 4262,
+                "edits": 117,
+                "wer_pct": 2.745,
+                "oracle_edits": 45,
+                "regret": 72
+              }
+            },
+            "vs_wave4_mbr_165": {
+              "delta_edits": 1,
+              "delta_wer_pp": 0.0214,
+              "trials_improved": 22,
+              "trials_worsened": 22,
+              "edits_saved": 25,
+              "edits_added": 26,
+              "sentences_fixed": 13,
+              "sentences_lost": 15,
+              "mcnemar_exact_p": 0.850554,
+              "day_boot_ci95_pp": [
+                -0.296,
+                0.342
+              ]
+            },
+            "vs_wave4_map_167": {
+              "delta_edits": -1,
+              "delta_wer_pp": -0.0214,
+              "trials_improved": 22,
+              "trials_worsened": 20,
+              "edits_saved": 25,
+              "edits_added": 24,
+              "sentences_fixed": 13,
+              "sentences_lost": 14,
+              "mcnemar_exact_p": 1.0,
+              "day_boot_ci95_pp": [
+                -0.3405,
+                0.2791
+              ]
+            }
+          },
+          "fixed_mbr_T1": {
+            "strata": {
+              "overall": {
+                "trials": 713,
+                "words": 4675,
+                "edits": 164,
+                "wer_pct": 3.508,
+                "oracle_edits": 67,
+                "regret": 97
+              },
+              "seen_in_train": {
+                "trials": 81,
+                "words": 539,
+                "edits": 13,
+                "wer_pct": 2.412,
+                "oracle_edits": 7,
+                "regret": 6
+              },
+              "unseen_sentences": {
+                "trials": 632,
+                "words": 4136,
+                "edits": 151,
+                "wer_pct": 3.651,
+                "oracle_edits": 60,
+                "regret": 91
+              },
+              "days_0_33": {
+                "trials": 535,
+                "words": 3486,
+                "edits": 118,
+                "wer_pct": 3.385,
+                "oracle_edits": 46,
+                "regret": 72
+              },
+              "days_34_38": {
+                "trials": 94,
+                "words": 623,
+                "edits": 9,
+                "wer_pct": 1.445,
+                "oracle_edits": 4,
+                "regret": 5
+              },
+              "days_39_44": {
+                "trials": 84,
+                "words": 566,
+                "edits": 37,
+                "wer_pct": 6.537,
+                "oracle_edits": 17,
+                "regret": 20
+              },
+              "day_13": {
+                "trials": 22,
+                "words": 123,
+                "edits": 15,
+                "wer_pct": 12.195,
+                "oracle_edits": 8,
+                "regret": 7
+              },
+              "day_21": {
+                "trials": 21,
+                "words": 141,
+                "edits": 4,
+                "wer_pct": 2.837,
+                "oracle_edits": 0,
+                "regret": 4
+              },
+              "high_surprisal_gt8.5": {
+                "trials": 91,
+                "words": 413,
+                "edits": 47,
+                "wer_pct": 11.38,
+                "oracle_edits": 22,
+                "regret": 25
+              },
+              "low_surprisal_le8.5": {
+                "trials": 622,
+                "words": 4262,
+                "edits": 117,
+                "wer_pct": 2.745,
+                "oracle_edits": 45,
+                "regret": 72
+              }
+            },
+            "vs_wave4_mbr_165": {
+              "delta_edits": -1,
+              "delta_wer_pp": -0.0214,
+              "trials_improved": 23,
+              "trials_worsened": 23,
+              "edits_saved": 27,
+              "edits_added": 26,
+              "sentences_fixed": 13,
+              "sentences_lost": 16,
+              "mcnemar_exact_p": 0.711071,
+              "day_boot_ci95_pp": [
+                -0.3365,
+                0.3038
+              ]
+            },
+            "vs_wave4_map_167": {
+              "delta_edits": -3,
+              "delta_wer_pp": -0.0642,
+              "trials_improved": 23,
+              "trials_worsened": 21,
+              "edits_saved": 27,
+              "edits_added": 24,
+              "sentences_fixed": 13,
+              "sentences_lost": 15,
+              "mcnemar_exact_p": 0.850554,
+              "day_boot_ci95_pp": [
+                -0.3817,
+                0.239
+              ]
+            }
+          }
+        },
+        "scores_cache_path": "/tmp/track3_lm_audit/olmo2_work/scores_olmo2_schema2_w4e8.json"
+      },
+      "per_row_w8": {
+        "quant_counts": {
+          "linear_quantized": 112,
+          "embed_quantized": 2,
+          "fp_kept": 65
+        },
+        "quantize_sec": 8.73,
+        "score_sec": 155.5,
+        "drift_vs_bf16": {
+          "n_texts": 19998,
+          "max_abs_diff": 2.169332,
+          "p99_abs_diff": 0.963141,
+          "p95_abs_diff": 0.609642,
+          "median_abs_diff": 0.171335,
+          "mean_abs_diff": 0.224664,
+          "mean_signed_diff": 0.036285,
+          "std_signed_diff": 0.303183,
+          "pearson_r": 0.9996813,
+          "spearman_r": 0.99961733
+        },
+        "wave4_c32f8_eval": {
+          "fixed_map": {
+            "strata": {
+              "overall": {
+                "trials": 713,
+                "words": 4675,
+                "edits": 164,
+                "wer_pct": 3.508,
+                "oracle_edits": 67,
+                "regret": 97
+              },
+              "seen_in_train": {
+                "trials": 81,
+                "words": 539,
+                "edits": 13,
+                "wer_pct": 2.412,
+                "oracle_edits": 7,
+                "regret": 6
+              },
+              "unseen_sentences": {
+                "trials": 632,
+                "words": 4136,
+                "edits": 151,
+                "wer_pct": 3.651,
+                "oracle_edits": 60,
+                "regret": 91
+              },
+              "days_0_33": {
+                "trials": 535,
+                "words": 3486,
+                "edits": 114,
+                "wer_pct": 3.27,
+                "oracle_edits": 46,
+                "regret": 68
+              },
+              "days_34_38": {
+                "trials": 94,
+                "words": 623,
+                "edits": 9,
+                "wer_pct": 1.445,
+                "oracle_edits": 4,
+                "regret": 5
+              },
+              "days_39_44": {
+                "trials": 84,
+                "words": 566,
+                "edits": 41,
+                "wer_pct": 7.244,
+                "oracle_edits": 17,
+                "regret": 24
+              },
+              "day_13": {
+                "trials": 22,
+                "words": 123,
+                "edits": 14,
+                "wer_pct": 11.382,
+                "oracle_edits": 8,
+                "regret": 6
+              },
+              "day_21": {
+                "trials": 21,
+                "words": 141,
+                "edits": 4,
+                "wer_pct": 2.837,
+                "oracle_edits": 0,
+                "regret": 4
+              },
+              "high_surprisal_gt8.5": {
+                "trials": 91,
+                "words": 413,
+                "edits": 46,
+                "wer_pct": 11.138,
+                "oracle_edits": 22,
+                "regret": 24
+              },
+              "low_surprisal_le8.5": {
+                "trials": 622,
+                "words": 4262,
+                "edits": 118,
+                "wer_pct": 2.769,
+                "oracle_edits": 45,
+                "regret": 73
+              }
+            },
+            "vs_wave4_mbr_165": {
+              "delta_edits": -1,
+              "delta_wer_pp": -0.0214,
+              "trials_improved": 21,
+              "trials_worsened": 18,
+              "edits_saved": 23,
+              "edits_added": 22,
+              "sentences_fixed": 12,
+              "sentences_lost": 11,
+              "mcnemar_exact_p": 1.0,
+              "day_boot_ci95_pp": [
+                -0.2947,
+                0.2552
+              ]
+            },
+            "vs_wave4_map_167": {
+              "delta_edits": -3,
+              "delta_wer_pp": -0.0642,
+              "trials_improved": 23,
+              "trials_worsened": 18,
+              "edits_saved": 25,
+              "edits_added": 22,
+              "sentences_fixed": 13,
+              "sentences_lost": 11,
+              "mcnemar_exact_p": 0.83882,
+              "day_boot_ci95_pp": [
+                -0.3549,
+                0.1973
+              ]
+            }
+          },
+          "fixed_mbr_T1": {
+            "strata": {
+              "overall": {
+                "trials": 713,
+                "words": 4675,
+                "edits": 159,
+                "wer_pct": 3.401,
+                "oracle_edits": 67,
+                "regret": 92
+              },
+              "seen_in_train": {
+                "trials": 81,
+                "words": 539,
+                "edits": 13,
+                "wer_pct": 2.412,
+                "oracle_edits": 7,
+                "regret": 6
+              },
+              "unseen_sentences": {
+                "trials": 632,
+                "words": 4136,
+                "edits": 146,
+                "wer_pct": 3.53,
+                "oracle_edits": 60,
+                "regret": 86
+              },
+              "days_0_33": {
+                "trials": 535,
+                "words": 3486,
+                "edits": 111,
+                "wer_pct": 3.184,
+                "oracle_edits": 46,
+                "regret": 65
+              },
+              "days_34_38": {
+                "trials": 94,
+                "words": 623,
+                "edits": 9,
+                "wer_pct": 1.445,
+                "oracle_edits": 4,
+                "regret": 5
+              },
+              "days_39_44": {
+                "trials": 84,
+                "words": 566,
+                "edits": 39,
+                "wer_pct": 6.89,
+                "oracle_edits": 17,
+                "regret": 22
+              },
+              "day_13": {
+                "trials": 22,
+                "words": 123,
+                "edits": 14,
+                "wer_pct": 11.382,
+                "oracle_edits": 8,
+                "regret": 6
+              },
+              "day_21": {
+                "trials": 21,
+                "words": 141,
+                "edits": 4,
+                "wer_pct": 2.837,
+                "oracle_edits": 0,
+                "regret": 4
+              },
+              "high_surprisal_gt8.5": {
+                "trials": 91,
+                "words": 413,
+                "edits": 45,
+                "wer_pct": 10.896,
+                "oracle_edits": 22,
+                "regret": 23
+              },
+              "low_surprisal_le8.5": {
+                "trials": 622,
+                "words": 4262,
+                "edits": 114,
+                "wer_pct": 2.675,
+                "oracle_edits": 45,
+                "regret": 69
+              }
+            },
+            "vs_wave4_mbr_165": {
+              "delta_edits": -6,
+              "delta_wer_pp": -0.1283,
+              "trials_improved": 24,
+              "trials_worsened": 18,
+              "edits_saved": 27,
+              "edits_added": 21,
+              "sentences_fixed": 13,
+              "sentences_lost": 11,
+              "mcnemar_exact_p": 0.83882,
+              "day_boot_ci95_pp": [
+                -0.4084,
+                0.1329
+              ]
+            },
+            "vs_wave4_map_167": {
+              "delta_edits": -8,
+              "delta_wer_pp": -0.1711,
+              "trials_improved": 26,
+              "trials_worsened": 18,
+              "edits_saved": 29,
+              "edits_added": 21,
+              "sentences_fixed": 14,
+              "sentences_lost": 11,
+              "mcnemar_exact_p": 0.690038,
+              "day_boot_ci95_pp": [
+                -0.4721,
+                0.0838
+              ]
+            }
+          }
+        },
+        "scores_cache_path": "/tmp/track3_lm_audit/olmo2_work/scores_olmo2_per_row_w8.json"
+      },
+      "sym_g32_w4_per_row_e8": {
+        "quant_counts": {
+          "linear_quantized": 112,
+          "embed_quantized": 2,
+          "fp_kept": 65
+        },
+        "quantize_sec": 7.3,
+        "score_sec": 156.56,
+        "drift_vs_bf16": {
+          "n_texts": 19998,
+          "max_abs_diff": 35.486229,
+          "p99_abs_diff": 6.714413,
+          "p95_abs_diff": 4.701118,
+          "median_abs_diff": 1.242065,
+          "mean_abs_diff": 1.649735,
+          "mean_signed_diff": -0.901245,
+          "std_signed_diff": 2.049758,
+          "pearson_r": 0.98568224,
+          "spearman_r": 0.9820415
+        },
+        "wave4_c32f8_eval": {
+          "fixed_map": {
+            "strata": {
+              "overall": {
+                "trials": 713,
+                "words": 4675,
+                "edits": 163,
+                "wer_pct": 3.487,
+                "oracle_edits": 67,
+                "regret": 96
+              },
+              "seen_in_train": {
+                "trials": 81,
+                "words": 539,
+                "edits": 12,
+                "wer_pct": 2.226,
+                "oracle_edits": 7,
+                "regret": 5
+              },
+              "unseen_sentences": {
+                "trials": 632,
+                "words": 4136,
+                "edits": 151,
+                "wer_pct": 3.651,
+                "oracle_edits": 60,
+                "regret": 91
+              },
+              "days_0_33": {
+                "trials": 535,
+                "words": 3486,
+                "edits": 114,
+                "wer_pct": 3.27,
+                "oracle_edits": 46,
+                "regret": 68
+              },
+              "days_34_38": {
+                "trials": 94,
+                "words": 623,
+                "edits": 9,
+                "wer_pct": 1.445,
+                "oracle_edits": 4,
+                "regret": 5
+              },
+              "days_39_44": {
+                "trials": 84,
+                "words": 566,
+                "edits": 40,
+                "wer_pct": 7.067,
+                "oracle_edits": 17,
+                "regret": 23
+              },
+              "day_13": {
+                "trials": 22,
+                "words": 123,
+                "edits": 14,
+                "wer_pct": 11.382,
+                "oracle_edits": 8,
+                "regret": 6
+              },
+              "day_21": {
+                "trials": 21,
+                "words": 141,
+                "edits": 4,
+                "wer_pct": 2.837,
+                "oracle_edits": 0,
+                "regret": 4
+              },
+              "high_surprisal_gt8.5": {
+                "trials": 91,
+                "words": 413,
+                "edits": 44,
+                "wer_pct": 10.654,
+                "oracle_edits": 22,
+                "regret": 22
+              },
+              "low_surprisal_le8.5": {
+                "trials": 622,
+                "words": 4262,
+                "edits": 119,
+                "wer_pct": 2.792,
+                "oracle_edits": 45,
+                "regret": 74
+              }
+            },
+            "vs_wave4_mbr_165": {
+              "delta_edits": -2,
+              "delta_wer_pp": -0.0428,
+              "trials_improved": 21,
+              "trials_worsened": 20,
+              "edits_saved": 25,
+              "edits_added": 23,
+              "sentences_fixed": 11,
+              "sentences_lost": 14,
+              "mcnemar_exact_p": 0.690038,
+              "day_boot_ci95_pp": [
+                -0.3948,
+                0.3524
+              ]
+            },
+            "vs_wave4_map_167": {
+              "delta_edits": -4,
+              "delta_wer_pp": -0.0856,
+              "trials_improved": 22,
+              "trials_worsened": 19,
+              "edits_saved": 26,
+              "edits_added": 22,
+              "sentences_fixed": 11,
+              "sentences_lost": 13,
+              "mcnemar_exact_p": 0.83882,
+              "day_boot_ci95_pp": [
+                -0.4404,
+                0.2813
+              ]
+            }
+          },
+          "fixed_mbr_T1": {
+            "strata": {
+              "overall": {
+                "trials": 713,
+                "words": 4675,
+                "edits": 160,
+                "wer_pct": 3.422,
+                "oracle_edits": 67,
+                "regret": 93
+              },
+              "seen_in_train": {
+                "trials": 81,
+                "words": 539,
+                "edits": 12,
+                "wer_pct": 2.226,
+                "oracle_edits": 7,
+                "regret": 5
+              },
+              "unseen_sentences": {
+                "trials": 632,
+                "words": 4136,
+                "edits": 148,
+                "wer_pct": 3.578,
+                "oracle_edits": 60,
+                "regret": 88
+              },
+              "days_0_33": {
+                "trials": 535,
+                "words": 3486,
+                "edits": 112,
+                "wer_pct": 3.213,
+                "oracle_edits": 46,
+                "regret": 66
+              },
+              "days_34_38": {
+                "trials": 94,
+                "words": 623,
+                "edits": 10,
+                "wer_pct": 1.605,
+                "oracle_edits": 4,
+                "regret": 6
+              },
+              "days_39_44": {
+                "trials": 84,
+                "words": 566,
+                "edits": 38,
+                "wer_pct": 6.714,
+                "oracle_edits": 17,
+                "regret": 21
+              },
+              "day_13": {
+                "trials": 22,
+                "words": 123,
+                "edits": 14,
+                "wer_pct": 11.382,
+                "oracle_edits": 8,
+                "regret": 6
+              },
+              "day_21": {
+                "trials": 21,
+                "words": 141,
+                "edits": 4,
+                "wer_pct": 2.837,
+                "oracle_edits": 0,
+                "regret": 4
+              },
+              "high_surprisal_gt8.5": {
+                "trials": 91,
+                "words": 413,
+                "edits": 46,
+                "wer_pct": 11.138,
+                "oracle_edits": 22,
+                "regret": 24
+              },
+              "low_surprisal_le8.5": {
+                "trials": 622,
+                "words": 4262,
+                "edits": 114,
+                "wer_pct": 2.675,
+                "oracle_edits": 45,
+                "regret": 69
+              }
+            },
+            "vs_wave4_mbr_165": {
+              "delta_edits": -5,
+              "delta_wer_pp": -0.107,
+              "trials_improved": 21,
+              "trials_worsened": 18,
+              "edits_saved": 25,
+              "edits_added": 20,
+              "sentences_fixed": 13,
+              "sentences_lost": 13,
+              "mcnemar_exact_p": 1.0,
+              "day_boot_ci95_pp": [
+                -0.3935,
+                0.1692
+              ]
+            },
+            "vs_wave4_map_167": {
+              "delta_edits": -7,
+              "delta_wer_pp": -0.1497,
+              "trials_improved": 24,
+              "trials_worsened": 19,
+              "edits_saved": 28,
+              "edits_added": 21,
+              "sentences_fixed": 14,
+              "sentences_lost": 13,
+              "mcnemar_exact_p": 1.0,
+              "day_boot_ci95_pp": [
+                -0.4512,
+                0.1131
+              ]
+            }
+          }
+        },
+        "scores_cache_path": "/tmp/track3_lm_audit/olmo2_work/scores_olmo2_sym_g32_w4_per_row_e8.json"
+      }
+    }
+  },
+  "w4_length_bias_and_beta_oof": {
+    "bf16_spoken_qwen2b (ref)": {
+      "length_bias_nats_per_word": 0.0,
+      "length_bias_pearson_r": 0.0,
+      "mean_signed_short_le5w": 0.0,
+      "mean_signed_long_ge10w": 0.0,
+      "fixed_beta_neg1_map_edits": 159,
+      "fixed_beta_neg1_mbr_edits": 158,
+      "parity_cv_betas": {
+        "fold_0": {
+          "map_beta": -0.25,
+          "mbr_beta": 0.0
+        },
+        "fold_1": {
+          "map_beta": -0.75,
+          "mbr_beta": -1.0
+        }
+      },
+      "parity_cv_map_edits": 155,
+      "parity_cv_map_wer_pct": 3.316,
+      "parity_cv_map_vs_165": {
+        "delta_edits": -10,
+        "delta_wer_pp": -0.2139,
+        "trials_improved": 15,
+        "trials_worsened": 6,
+        "edits_saved": 17,
+        "edits_added": 7,
+        "sentences_fixed": 10,
+        "sentences_lost": 1,
+        "mcnemar_exact_p": 0.011719,
+        "day_boot_ci95_pp": [
+          -0.4357,
+          0.0
+        ]
+      },
+      "parity_cv_mbr_edits": 159,
+      "parity_cv_mbr_wer_pct": 3.401,
+      "parity_cv_mbr_vs_165": {
+        "delta_edits": -6,
+        "delta_wer_pp": -0.1283,
+        "trials_improved": 14,
+        "trials_worsened": 8,
+        "edits_saved": 15,
+        "edits_added": 9,
+        "sentences_fixed": 10,
+        "sentences_lost": 3,
+        "mcnemar_exact_p": 0.092285,
+        "day_boot_ci95_pp": [
+          -0.3148,
+          0.0663
+        ]
+      },
+      "lodo_map_edits": 157,
+      "lodo_map_wer_pct": 3.358,
+      "lodo_mbr_edits": 159,
+      "lodo_mbr_wer_pct": 3.401
+    },
+    "spoken_qwen2b_w8": {
+      "length_bias_nats_per_word": -0.00226,
+      "length_bias_pearson_r": -0.0441,
+      "mean_signed_short_le5w": 0.0009,
+      "mean_signed_long_ge10w": -0.0317,
+      "fixed_beta_neg1_map_edits": 161,
+      "fixed_beta_neg1_mbr_edits": 158,
+      "parity_cv_betas": {
+        "fold_0": {
+          "map_beta": -0.25,
+          "mbr_beta": 0.0
+        },
+        "fold_1": {
+          "map_beta": -0.75,
+          "mbr_beta": -1.0
+        }
+      },
+      "parity_cv_map_edits": 156,
+      "parity_cv_map_wer_pct": 3.337,
+      "parity_cv_map_vs_165": {
+        "delta_edits": -9,
+        "delta_wer_pp": -0.1925,
+        "trials_improved": 14,
+        "trials_worsened": 6,
+        "edits_saved": 16,
+        "edits_added": 7,
+        "sentences_fixed": 9,
+        "sentences_lost": 1,
+        "mcnemar_exact_p": 0.021484,
+        "day_boot_ci95_pp": [
+          -0.4135,
+          0.0215
+        ]
+      },
+      "parity_cv_mbr_edits": 158,
+      "parity_cv_mbr_wer_pct": 3.38,
+      "parity_cv_mbr_vs_165": {
+        "delta_edits": -7,
+        "delta_wer_pp": -0.1497,
+        "trials_improved": 14,
+        "trials_worsened": 7,
+        "edits_saved": 15,
+        "edits_added": 8,
+        "sentences_fixed": 10,
+        "sentences_lost": 2,
+        "mcnemar_exact_p": 0.038574,
+        "day_boot_ci95_pp": [
+          -0.3316,
+          0.0427
+        ]
+      },
+      "lodo_map_edits": 158,
+      "lodo_map_wer_pct": 3.38,
+      "lodo_mbr_edits": 158,
+      "lodo_mbr_wer_pct": 3.38
+    },
+    "spoken_qwen2b_w4e8": {
+      "length_bias_nats_per_word": -0.04391,
+      "length_bias_pearson_r": -0.1065,
+      "mean_signed_short_le5w": -0.161,
+      "mean_signed_long_ge10w": -0.4332,
+      "fixed_beta_neg1_map_edits": 169,
+      "fixed_beta_neg1_mbr_edits": 171,
+      "parity_cv_betas": {
+        "fold_0": {
+          "map_beta": 0.25,
+          "mbr_beta": -0.5
+        },
+        "fold_1": {
+          "map_beta": -0.25,
+          "mbr_beta": 0.0
+        }
+      },
+      "parity_cv_map_edits": 158,
+      "parity_cv_map_wer_pct": 3.38,
+      "parity_cv_map_vs_165": {
+        "delta_edits": -7,
+        "delta_wer_pp": -0.1497,
+        "trials_improved": 16,
+        "trials_worsened": 8,
+        "edits_saved": 18,
+        "edits_added": 11,
+        "sentences_fixed": 11,
+        "sentences_lost": 2,
+        "mcnemar_exact_p": 0.022461,
+        "day_boot_ci95_pp": [
+          -0.4106,
+          0.1196
+        ]
+      },
+      "parity_cv_mbr_edits": 162,
+      "parity_cv_mbr_wer_pct": 3.465,
+      "parity_cv_mbr_vs_165": {
+        "delta_edits": -3,
+        "delta_wer_pp": -0.0642,
+        "trials_improved": 14,
+        "trials_worsened": 11,
+        "edits_saved": 16,
+        "edits_added": 13,
+        "sentences_fixed": 10,
+        "sentences_lost": 3,
+        "mcnemar_exact_p": 0.092285,
+        "day_boot_ci95_pp": [
+          -0.3358,
+          0.2073
+        ]
+      },
+      "lodo_map_edits": 158,
+      "lodo_map_wer_pct": 3.38,
+      "lodo_mbr_edits": 161,
+      "lodo_mbr_wer_pct": 3.444
+    },
+    "bf16_olmo2_1b (ref)": {
+      "length_bias_nats_per_word": 0.0,
+      "length_bias_pearson_r": 0.0,
+      "mean_signed_short_le5w": 0.0,
+      "mean_signed_long_ge10w": 0.0,
+      "fixed_beta_neg1_map_edits": 161,
+      "fixed_beta_neg1_mbr_edits": 158,
+      "parity_cv_betas": {
+        "fold_0": {
+          "map_beta": 0.25,
+          "mbr_beta": 0.0
+        },
+        "fold_1": {
+          "map_beta": -0.5,
+          "mbr_beta": -0.5
+        }
+      },
+      "parity_cv_map_edits": 156,
+      "parity_cv_map_wer_pct": 3.337,
+      "parity_cv_map_vs_165": {
+        "delta_edits": -9,
+        "delta_wer_pp": -0.1925,
+        "trials_improved": 25,
+        "trials_worsened": 17,
+        "edits_saved": 29,
+        "edits_added": 20,
+        "sentences_fixed": 14,
+        "sentences_lost": 9,
+        "mcnemar_exact_p": 0.404873,
+        "day_boot_ci95_pp": [
+          -0.4932,
+          0.0896
+        ]
+      },
+      "parity_cv_mbr_edits": 151,
+      "parity_cv_mbr_wer_pct": 3.23,
+      "parity_cv_mbr_vs_165": {
+        "delta_edits": -14,
+        "delta_wer_pp": -0.2995,
+        "trials_improved": 27,
+        "trials_worsened": 15,
+        "edits_saved": 31,
+        "edits_added": 17,
+        "sentences_fixed": 15,
+        "sentences_lost": 9,
+        "mcnemar_exact_p": 0.307456,
+        "day_boot_ci95_pp": [
+          -0.6233,
+          0.0
+        ]
+      },
+      "lodo_map_edits": 152,
+      "lodo_map_wer_pct": 3.251,
+      "lodo_mbr_edits": 151,
+      "lodo_mbr_wer_pct": 3.23
+    },
+    "olmo2_1b_schema2_w8": {
+      "length_bias_nats_per_word": 0.01235,
+      "length_bias_pearson_r": 0.1481,
+      "mean_signed_short_le5w": 0.0034,
+      "mean_signed_long_ge10w": 0.0743,
+      "fixed_beta_neg1_map_edits": 164,
+      "fixed_beta_neg1_mbr_edits": 160,
+      "parity_cv_betas": {
+        "fold_0": {
+          "map_beta": 0.0,
+          "mbr_beta": 0.0
+        },
+        "fold_1": {
+          "map_beta": -0.75,
+          "mbr_beta": -0.75
+        }
+      },
+      "parity_cv_map_edits": 158,
+      "parity_cv_map_wer_pct": 3.38,
+      "parity_cv_map_vs_165": {
+        "delta_edits": -7,
+        "delta_wer_pp": -0.1497,
+        "trials_improved": 24,
+        "trials_worsened": 18,
+        "edits_saved": 28,
+        "edits_added": 21,
+        "sentences_fixed": 13,
+        "sentences_lost": 10,
+        "mcnemar_exact_p": 0.677639,
+        "day_boot_ci95_pp": [
+          -0.454,
+          0.1327
+        ]
+      },
+      "parity_cv_mbr_edits": 155,
+      "parity_cv_mbr_wer_pct": 3.316,
+      "parity_cv_mbr_vs_165": {
+        "delta_edits": -10,
+        "delta_wer_pp": -0.2139,
+        "trials_improved": 25,
+        "trials_worsened": 17,
+        "edits_saved": 29,
+        "edits_added": 19,
+        "sentences_fixed": 13,
+        "sentences_lost": 10,
+        "mcnemar_exact_p": 0.677639,
+        "day_boot_ci95_pp": [
+          -0.5228,
+          0.0667
+        ]
+      },
+      "lodo_map_edits": 157,
+      "lodo_map_wer_pct": 3.358,
+      "lodo_mbr_edits": 155,
+      "lodo_mbr_wer_pct": 3.316
+    },
+    "olmo2_1b_schema2_w4e8": {
+      "length_bias_nats_per_word": -0.09696,
+      "length_bias_pearson_r": -0.111,
+      "mean_signed_short_le5w": 0.0841,
+      "mean_signed_long_ge10w": -0.3494,
+      "fixed_beta_neg1_map_edits": 166,
+      "fixed_beta_neg1_mbr_edits": 164,
+      "parity_cv_betas": {
+        "fold_0": {
+          "map_beta": 0.25,
+          "mbr_beta": 0.0
+        },
+        "fold_1": {
+          "map_beta": -0.25,
+          "mbr_beta": -0.25
+        }
+      },
+      "parity_cv_map_edits": 159,
+      "parity_cv_map_wer_pct": 3.401,
+      "parity_cv_map_vs_165": {
+        "delta_edits": -6,
+        "delta_wer_pp": -0.1283,
+        "trials_improved": 25,
+        "trials_worsened": 21,
+        "edits_saved": 29,
+        "edits_added": 23,
+        "sentences_fixed": 14,
+        "sentences_lost": 13,
+        "mcnemar_exact_p": 1.0,
+        "day_boot_ci95_pp": [
+          -0.4436,
+          0.1573
+        ]
+      },
+      "parity_cv_mbr_edits": 156,
+      "parity_cv_mbr_wer_pct": 3.337,
+      "parity_cv_mbr_vs_165": {
+        "delta_edits": -9,
+        "delta_wer_pp": -0.1925,
+        "trials_improved": 27,
+        "trials_worsened": 21,
+        "edits_saved": 32,
+        "edits_added": 23,
+        "sentences_fixed": 14,
+        "sentences_lost": 14,
+        "mcnemar_exact_p": 1.0,
+        "day_boot_ci95_pp": [
+          -0.5272,
+          0.1283
+        ]
+      },
+      "lodo_map_edits": 159,
+      "lodo_map_wer_pct": 3.401,
+      "lodo_mbr_edits": 153,
+      "lodo_mbr_wer_pct": 3.273
+    },
+    "olmo2_1b_per_row_w8": {
+      "length_bias_nats_per_word": 0.00581,
+      "length_bias_pearson_r": 0.0415,
+      "mean_signed_short_le5w": 0.0151,
+      "mean_signed_long_ge10w": 0.0385,
+      "fixed_beta_neg1_map_edits": 164,
+      "fixed_beta_neg1_mbr_edits": 159,
+      "parity_cv_betas": {
+        "fold_0": {
+          "map_beta": 0.0,
+          "mbr_beta": -0.25
+        },
+        "fold_1": {
+          "map_beta": -0.5,
+          "mbr_beta": 0.0
+        }
+      },
+      "parity_cv_map_edits": 158,
+      "parity_cv_map_wer_pct": 3.38,
+      "parity_cv_map_vs_165": {
+        "delta_edits": -7,
+        "delta_wer_pp": -0.1497,
+        "trials_improved": 24,
+        "trials_worsened": 18,
+        "edits_saved": 28,
+        "edits_added": 21,
+        "sentences_fixed": 13,
+        "sentences_lost": 10,
+        "mcnemar_exact_p": 0.677639,
+        "day_boot_ci95_pp": [
+          -0.469,
+          0.1603
+        ]
+      },
+      "parity_cv_mbr_edits": 152,
+      "parity_cv_mbr_wer_pct": 3.251,
+      "parity_cv_mbr_vs_165": {
+        "delta_edits": -13,
+        "delta_wer_pp": -0.2781,
+        "trials_improved": 27,
+        "trials_worsened": 17,
+        "edits_saved": 32,
+        "edits_added": 19,
+        "sentences_fixed": 15,
+        "sentences_lost": 10,
+        "mcnemar_exact_p": 0.424356,
+        "day_boot_ci95_pp": [
+          -0.6132,
+          0.0384
+        ]
+      },
+      "lodo_map_edits": 155,
+      "lodo_map_wer_pct": 3.316,
+      "lodo_mbr_edits": 152,
+      "lodo_mbr_wer_pct": 3.251
+    },
+    "olmo2_1b_sym_g32_w4_per_row_e8": {
+      "length_bias_nats_per_word": -0.10857,
+      "length_bias_pearson_r": -0.1148,
+      "mean_signed_short_le5w": -0.6408,
+      "mean_signed_long_ge10w": -1.0827,
+      "fixed_beta_neg1_map_edits": 163,
+      "fixed_beta_neg1_mbr_edits": 160,
+      "parity_cv_betas": {
+        "fold_0": {
+          "map_beta": 0.0,
+          "mbr_beta": -0.25
+        },
+        "fold_1": {
+          "map_beta": 0.25,
+          "mbr_beta": 0.0
+        }
+      },
+      "parity_cv_map_edits": 158,
+      "parity_cv_map_wer_pct": 3.38,
+      "parity_cv_map_vs_165": {
+        "delta_edits": -7,
+        "delta_wer_pp": -0.1497,
+        "trials_improved": 24,
+        "trials_worsened": 19,
+        "edits_saved": 29,
+        "edits_added": 22,
+        "sentences_fixed": 13,
+        "sentences_lost": 12,
+        "mcnemar_exact_p": 1.0,
+        "day_boot_ci95_pp": [
+          -0.4749,
+          0.2093
+        ]
+      },
+      "parity_cv_mbr_edits": 154,
+      "parity_cv_mbr_wer_pct": 3.294,
+      "parity_cv_mbr_vs_165": {
+        "delta_edits": -11,
+        "delta_wer_pp": -0.2353,
+        "trials_improved": 24,
+        "trials_worsened": 16,
+        "edits_saved": 29,
+        "edits_added": 18,
+        "sentences_fixed": 14,
+        "sentences_lost": 11,
+        "mcnemar_exact_p": 0.690038,
+        "day_boot_ci95_pp": [
+          -0.5387,
+          0.0623
+        ]
+      },
+      "lodo_map_edits": 158,
+      "lodo_map_wer_pct": 3.38,
+      "lodo_mbr_edits": 154,
+      "lodo_mbr_wer_pct": 3.294
+    },
+    "bf16_spoken_qwen2b_plus_olmo2_1b_eq (ref)": {
+      "length_bias_nats_per_word": 0.0,
+      "length_bias_pearson_r": 0.0,
+      "mean_signed_short_le5w": 0.0,
+      "mean_signed_long_ge10w": 0.0,
+      "fixed_beta_neg1_map_edits": 161,
+      "fixed_beta_neg1_mbr_edits": 154,
+      "parity_cv_betas": {
+        "fold_0": {
+          "map_beta": -0.25,
+          "mbr_beta": -0.5
+        },
+        "fold_1": {
+          "map_beta": -0.5,
+          "mbr_beta": -1.25
+        }
+      },
+      "parity_cv_map_edits": 155,
+      "parity_cv_map_wer_pct": 3.316,
+      "parity_cv_map_vs_165": {
+        "delta_edits": -10,
+        "delta_wer_pp": -0.2139,
+        "trials_improved": 20,
+        "trials_worsened": 10,
+        "edits_saved": 22,
+        "edits_added": 12,
+        "sentences_fixed": 13,
+        "sentences_lost": 4,
+        "mcnemar_exact_p": 0.049042,
+        "day_boot_ci95_pp": [
+          -0.4618,
+          0.0227
+        ]
+      },
+      "parity_cv_mbr_edits": 156,
+      "parity_cv_mbr_wer_pct": 3.337,
+      "parity_cv_mbr_vs_165": {
+        "delta_edits": -9,
+        "delta_wer_pp": -0.1925,
+        "trials_improved": 20,
+        "trials_worsened": 10,
+        "edits_saved": 20,
+        "edits_added": 11,
+        "sentences_fixed": 14,
+        "sentences_lost": 4,
+        "mcnemar_exact_p": 0.030884,
+        "day_boot_ci95_pp": [
+          -0.3984,
+          0.0215
+        ]
+      },
+      "lodo_map_edits": 152,
+      "lodo_map_wer_pct": 3.251,
+      "lodo_mbr_edits": 151,
+      "lodo_mbr_wer_pct": 3.23
+    },
+    "w8_spoken_qwen2b_plus_olmo2_1b_schema2_w8_eq": {
+      "length_bias_nats_per_word": 0.00505,
+      "length_bias_pearson_r": 0.1031,
+      "mean_signed_short_le5w": 0.0022,
+      "mean_signed_long_ge10w": 0.0213,
+      "fixed_beta_neg1_map_edits": 161,
+      "fixed_beta_neg1_mbr_edits": 154,
+      "parity_cv_betas": {
+        "fold_0": {
+          "map_beta": 0.0,
+          "mbr_beta": 0.25
+        },
+        "fold_1": {
+          "map_beta": -0.5,
+          "mbr_beta": -1.25
+        }
+      },
+      "parity_cv_map_edits": 155,
+      "parity_cv_map_wer_pct": 3.316,
+      "parity_cv_map_vs_165": {
+        "delta_edits": -10,
+        "delta_wer_pp": -0.2139,
+        "trials_improved": 20,
+        "trials_worsened": 10,
+        "edits_saved": 22,
+        "edits_added": 12,
+        "sentences_fixed": 13,
+        "sentences_lost": 4,
+        "mcnemar_exact_p": 0.049042,
+        "day_boot_ci95_pp": [
+          -0.4618,
+          0.0227
+        ]
+      },
+      "parity_cv_mbr_edits": 156,
+      "parity_cv_mbr_wer_pct": 3.337,
+      "parity_cv_mbr_vs_165": {
+        "delta_edits": -9,
+        "delta_wer_pp": -0.1925,
+        "trials_improved": 21,
+        "trials_worsened": 11,
+        "edits_saved": 21,
+        "edits_added": 12,
+        "sentences_fixed": 15,
+        "sentences_lost": 4,
+        "mcnemar_exact_p": 0.019211,
+        "day_boot_ci95_pp": [
+          -0.3927,
+          0.0197
+        ]
+      },
+      "lodo_map_edits": 152,
+      "lodo_map_wer_pct": 3.251,
+      "lodo_mbr_edits": 149,
+      "lodo_mbr_wer_pct": 3.187
+    },
+    "w8_spoken_qwen2b_plus_olmo2_1b_schema2_w4e8_eq": {
+      "length_bias_nats_per_word": -0.04961,
+      "length_bias_pearson_r": -0.1137,
+      "mean_signed_short_le5w": 0.0425,
+      "mean_signed_long_ge10w": -0.1905,
+      "fixed_beta_neg1_map_edits": 166,
+      "fixed_beta_neg1_mbr_edits": 160,
+      "parity_cv_betas": {
+        "fold_0": {
+          "map_beta": 0.25,
+          "mbr_beta": 0.25
+        },
+        "fold_1": {
+          "map_beta": -1.25,
+          "mbr_beta": -1.25
+        }
+      },
+      "parity_cv_map_edits": 167,
+      "parity_cv_map_wer_pct": 3.572,
+      "parity_cv_map_vs_165": {
+        "delta_edits": 2,
+        "delta_wer_pp": 0.0428,
+        "trials_improved": 19,
+        "trials_worsened": 17,
+        "edits_saved": 19,
+        "edits_added": 21,
+        "sentences_fixed": 13,
+        "sentences_lost": 9,
+        "mcnemar_exact_p": 0.523467,
+        "day_boot_ci95_pp": [
+          -0.2234,
+          0.3229
+        ]
+      },
+      "parity_cv_mbr_edits": 164,
+      "parity_cv_mbr_wer_pct": 3.508,
+      "parity_cv_mbr_vs_165": {
+        "delta_edits": -1,
+        "delta_wer_pp": -0.0214,
+        "trials_improved": 19,
+        "trials_worsened": 16,
+        "edits_saved": 19,
+        "edits_added": 18,
+        "sentences_fixed": 13,
+        "sentences_lost": 8,
+        "mcnemar_exact_p": 0.38331,
+        "day_boot_ci95_pp": [
+          -0.2518,
+          0.2065
+        ]
+      },
+      "lodo_map_edits": 161,
+      "lodo_map_wer_pct": 3.444,
+      "lodo_mbr_edits": 157,
+      "lodo_mbr_wer_pct": 3.358
+    },
+    "w4e8_spoken_qwen2b_plus_olmo2_1b_schema2_w4e8_eq": {
+      "length_bias_nats_per_word": -0.07043,
+      "length_bias_pearson_r": -0.1473,
+      "mean_signed_short_le5w": -0.0384,
+      "mean_signed_long_ge10w": -0.3913,
+      "fixed_beta_neg1_map_edits": 165,
+      "fixed_beta_neg1_mbr_edits": 161,
+      "parity_cv_betas": {
+        "fold_0": {
+          "map_beta": 0.25,
+          "mbr_beta": 0.25
+        },
+        "fold_1": {
+          "map_beta": -0.25,
+          "mbr_beta": -0.75
+        }
+      },
+      "parity_cv_map_edits": 159,
+      "parity_cv_map_wer_pct": 3.401,
+      "parity_cv_map_vs_165": {
+        "delta_edits": -6,
+        "delta_wer_pp": -0.1283,
+        "trials_improved": 19,
+        "trials_worsened": 13,
+        "edits_saved": 21,
+        "edits_added": 15,
+        "sentences_fixed": 13,
+        "sentences_lost": 8,
+        "mcnemar_exact_p": 0.38331,
+        "day_boot_ci95_pp": [
+          -0.3637,
+          0.1097
+        ]
+      },
+      "parity_cv_mbr_edits": 158,
+      "parity_cv_mbr_wer_pct": 3.38,
+      "parity_cv_mbr_vs_165": {
+        "delta_edits": -7,
+        "delta_wer_pp": -0.1497,
+        "trials_improved": 20,
+        "trials_worsened": 13,
+        "edits_saved": 21,
+        "edits_added": 14,
+        "sentences_fixed": 13,
+        "sentences_lost": 7,
+        "mcnemar_exact_p": 0.263176,
+        "day_boot_ci95_pp": [
+          -0.3766,
+          0.0753
+        ]
+      },
+      "lodo_map_edits": 158,
+      "lodo_map_wer_pct": 3.38,
+      "lodo_mbr_edits": 158,
+      "lodo_mbr_wer_pct": 3.38
+    },
+    "w4e8_spoken_qwen2b_plus_olmo2_1b_schema2_w8_eq": {
+      "length_bias_nats_per_word": -0.01578,
+      "length_bias_pearson_r": -0.075,
+      "mean_signed_short_le5w": -0.0788,
+      "mean_signed_long_ge10w": -0.1795,
+      "fixed_beta_neg1_map_edits": 159,
+      "fixed_beta_neg1_mbr_edits": 161,
+      "parity_cv_betas": {
+        "fold_0": {
+          "map_beta": 0.0,
+          "mbr_beta": 0.25
+        },
+        "fold_1": {
+          "map_beta": 0.0,
+          "mbr_beta": -0.5
+        }
+      },
+      "parity_cv_map_edits": 151,
+      "parity_cv_map_wer_pct": 3.23,
+      "parity_cv_map_vs_165": {
+        "delta_edits": -14,
+        "delta_wer_pp": -0.2995,
+        "trials_improved": 22,
+        "trials_worsened": 10,
+        "edits_saved": 25,
+        "edits_added": 11,
+        "sentences_fixed": 15,
+        "sentences_lost": 5,
+        "mcnemar_exact_p": 0.041389,
+        "day_boot_ci95_pp": [
+          -0.5551,
+          -0.0628
+        ]
+      },
+      "parity_cv_mbr_edits": 155,
+      "parity_cv_mbr_wer_pct": 3.316,
+      "parity_cv_mbr_vs_165": {
+        "delta_edits": -10,
+        "delta_wer_pp": -0.2139,
+        "trials_improved": 22,
+        "trials_worsened": 12,
+        "edits_saved": 24,
+        "edits_added": 14,
+        "sentences_fixed": 15,
+        "sentences_lost": 5,
+        "mcnemar_exact_p": 0.041389,
+        "day_boot_ci95_pp": [
+          -0.4832,
+          0.0414
+        ]
+      },
+      "lodo_map_edits": 151,
+      "lodo_map_wer_pct": 3.23,
+      "lodo_mbr_edits": 156,
+      "lodo_mbr_wer_pct": 3.337
+    }
+  },
+  "quantized_2fam_combos": {
+    "bf16_spoken_qwen2b_plus_olmo2_1b_eq": {
+      "n_trials": 713,
+      "total_pack_gb": null,
+      "eval": {
+        "fixed_map": {
+          "strata": {
+            "overall": {
+              "trials": 713,
+              "words": 4675,
+              "edits": 161,
+              "wer_pct": 3.444,
+              "oracle_edits": 67,
+              "regret": 94
+            },
+            "seen_in_train": {
+              "trials": 81,
+              "words": 539,
+              "edits": 13,
+              "wer_pct": 2.412,
+              "oracle_edits": 7,
+              "regret": 6
+            },
+            "unseen_sentences": {
+              "trials": 632,
+              "words": 4136,
+              "edits": 148,
+              "wer_pct": 3.578,
+              "oracle_edits": 60,
+              "regret": 88
+            },
+            "days_0_33": {
+              "trials": 535,
+              "words": 3486,
+              "edits": 109,
+              "wer_pct": 3.127,
+              "oracle_edits": 46,
+              "regret": 63
+            },
+            "days_34_38": {
+              "trials": 94,
+              "words": 623,
+              "edits": 10,
+              "wer_pct": 1.605,
+              "oracle_edits": 4,
+              "regret": 6
+            },
+            "days_39_44": {
+              "trials": 84,
+              "words": 566,
+              "edits": 42,
+              "wer_pct": 7.42,
+              "oracle_edits": 17,
+              "regret": 25
+            },
+            "day_13": {
+              "trials": 22,
+              "words": 123,
+              "edits": 18,
+              "wer_pct": 14.634,
+              "oracle_edits": 8,
+              "regret": 10
+            },
+            "day_21": {
+              "trials": 21,
+              "words": 141,
+              "edits": 4,
+              "wer_pct": 2.837,
+              "oracle_edits": 0,
+              "regret": 4
+            },
+            "high_surprisal_gt8.5": {
+              "trials": 91,
+              "words": 413,
+              "edits": 50,
+              "wer_pct": 12.107,
+              "oracle_edits": 22,
+              "regret": 28
+            },
+            "low_surprisal_le8.5": {
+              "trials": 622,
+              "words": 4262,
+              "edits": 111,
+              "wer_pct": 2.604,
+              "oracle_edits": 45,
+              "regret": 66
+            }
+          },
+          "vs_wave4_mbr_165": {
+            "delta_edits": -4,
+            "delta_wer_pp": -0.0856,
+            "trials_improved": 17,
+            "trials_worsened": 11,
+            "edits_saved": 17,
+            "edits_added": 13,
+            "sentences_fixed": 12,
+            "sentences_lost": 5,
+            "mcnemar_exact_p": 0.143463,
+            "day_boot_ci95_pp": [
+              -0.2879,
+              0.127
+            ]
+          },
+          "vs_wave4_map_167": {
+            "delta_edits": -6,
+            "delta_wer_pp": -0.1283,
+            "trials_improved": 19,
+            "trials_worsened": 11,
+            "edits_saved": 19,
+            "edits_added": 13,
+            "sentences_fixed": 13,
+            "sentences_lost": 5,
+            "mcnemar_exact_p": 0.096252,
+            "day_boot_ci95_pp": [
+              -0.3229,
+              0.0642
+            ]
+          }
+        },
+        "fixed_mbr_T1": {
+          "strata": {
+            "overall": {
+              "trials": 713,
+              "words": 4675,
+              "edits": 154,
+              "wer_pct": 3.294,
+              "oracle_edits": 67,
+              "regret": 87
+            },
+            "seen_in_train": {
+              "trials": 81,
+              "words": 539,
+              "edits": 13,
+              "wer_pct": 2.412,
+              "oracle_edits": 7,
+              "regret": 6
+            },
+            "unseen_sentences": {
+              "trials": 632,
+              "words": 4136,
+              "edits": 141,
+              "wer_pct": 3.409,
+              "oracle_edits": 60,
+              "regret": 81
+            },
+            "days_0_33": {
+              "trials": 535,
+              "words": 3486,
+              "edits": 105,
+              "wer_pct": 3.012,
+              "oracle_edits": 46,
+              "regret": 59
+            },
+            "days_34_38": {
+              "trials": 94,
+              "words": 623,
+              "edits": 9,
+              "wer_pct": 1.445,
+              "oracle_edits": 4,
+              "regret": 5
+            },
+            "days_39_44": {
+              "trials": 84,
+              "words": 566,
+              "edits": 40,
+              "wer_pct": 7.067,
+              "oracle_edits": 17,
+              "regret": 23
+            },
+            "day_13": {
+              "trials": 22,
+              "words": 123,
+              "edits": 15,
+              "wer_pct": 12.195,
+              "oracle_edits": 8,
+              "regret": 7
+            },
+            "day_21": {
+              "trials": 21,
+              "words": 141,
+              "edits": 4,
+              "wer_pct": 2.837,
+              "oracle_edits": 0,
+              "regret": 4
+            },
+            "high_surprisal_gt8.5": {
+              "trials": 91,
+              "words": 413,
+              "edits": 46,
+              "wer_pct": 11.138,
+              "oracle_edits": 22,
+              "regret": 24
+            },
+            "low_surprisal_le8.5": {
+              "trials": 622,
+              "words": 4262,
+              "edits": 108,
+              "wer_pct": 2.534,
+              "oracle_edits": 45,
+              "regret": 63
+            }
+          },
+          "vs_wave4_mbr_165": {
+            "delta_edits": -11,
+            "delta_wer_pp": -0.2353,
+            "trials_improved": 21,
+            "trials_worsened": 11,
+            "edits_saved": 23,
+            "edits_added": 12,
+            "sentences_fixed": 13,
+            "sentences_lost": 5,
+            "mcnemar_exact_p": 0.096252,
+            "day_boot_ci95_pp": [
+              -0.4679,
+              0.0
+            ]
+          },
+          "vs_wave4_map_167": {
+            "delta_edits": -13,
+            "delta_wer_pp": -0.2781,
+            "trials_improved": 23,
+            "trials_worsened": 11,
+            "edits_saved": 25,
+            "edits_added": 12,
+            "sentences_fixed": 14,
+            "sentences_lost": 5,
+            "mcnemar_exact_p": 0.063568,
+            "day_boot_ci95_pp": [
+              -0.5292,
+              -0.0429
+            ]
+          }
+        }
+      }
+    },
+    "w8_spoken_qwen2b_plus_olmo2_1b_schema2_w8_eq": {
+      "n_trials": 713,
+      "total_pack_gb": 3.5826,
+      "eval": {
+        "fixed_map": {
+          "strata": {
+            "overall": {
+              "trials": 713,
+              "words": 4675,
+              "edits": 161,
+              "wer_pct": 3.444,
+              "oracle_edits": 67,
+              "regret": 94
+            },
+            "seen_in_train": {
+              "trials": 81,
+              "words": 539,
+              "edits": 13,
+              "wer_pct": 2.412,
+              "oracle_edits": 7,
+              "regret": 6
+            },
+            "unseen_sentences": {
+              "trials": 632,
+              "words": 4136,
+              "edits": 148,
+              "wer_pct": 3.578,
+              "oracle_edits": 60,
+              "regret": 88
+            },
+            "days_0_33": {
+              "trials": 535,
+              "words": 3486,
+              "edits": 109,
+              "wer_pct": 3.127,
+              "oracle_edits": 46,
+              "regret": 63
+            },
+            "days_34_38": {
+              "trials": 94,
+              "words": 623,
+              "edits": 10,
+              "wer_pct": 1.605,
+              "oracle_edits": 4,
+              "regret": 6
+            },
+            "days_39_44": {
+              "trials": 84,
+              "words": 566,
+              "edits": 42,
+              "wer_pct": 7.42,
+              "oracle_edits": 17,
+              "regret": 25
+            },
+            "day_13": {
+              "trials": 22,
+              "words": 123,
+              "edits": 18,
+              "wer_pct": 14.634,
+              "oracle_edits": 8,
+              "regret": 10
+            },
+            "day_21": {
+              "trials": 21,
+              "words": 141,
+              "edits": 4,
+              "wer_pct": 2.837,
+              "oracle_edits": 0,
+              "regret": 4
+            },
+            "high_surprisal_gt8.5": {
+              "trials": 91,
+              "words": 413,
+              "edits": 50,
+              "wer_pct": 12.107,
+              "oracle_edits": 22,
+              "regret": 28
+            },
+            "low_surprisal_le8.5": {
+              "trials": 622,
+              "words": 4262,
+              "edits": 111,
+              "wer_pct": 2.604,
+              "oracle_edits": 45,
+              "regret": 66
+            }
+          },
+          "vs_wave4_mbr_165": {
+            "delta_edits": -4,
+            "delta_wer_pp": -0.0856,
+            "trials_improved": 17,
+            "trials_worsened": 11,
+            "edits_saved": 17,
+            "edits_added": 13,
+            "sentences_fixed": 12,
+            "sentences_lost": 5,
+            "mcnemar_exact_p": 0.143463,
+            "day_boot_ci95_pp": [
+              -0.2879,
+              0.127
+            ]
+          },
+          "vs_wave4_map_167": {
+            "delta_edits": -6,
+            "delta_wer_pp": -0.1283,
+            "trials_improved": 19,
+            "trials_worsened": 11,
+            "edits_saved": 19,
+            "edits_added": 13,
+            "sentences_fixed": 13,
+            "sentences_lost": 5,
+            "mcnemar_exact_p": 0.096252,
+            "day_boot_ci95_pp": [
+              -0.3229,
+              0.0642
+            ]
+          }
+        },
+        "fixed_mbr_T1": {
+          "strata": {
+            "overall": {
+              "trials": 713,
+              "words": 4675,
+              "edits": 154,
+              "wer_pct": 3.294,
+              "oracle_edits": 67,
+              "regret": 87
+            },
+            "seen_in_train": {
+              "trials": 81,
+              "words": 539,
+              "edits": 13,
+              "wer_pct": 2.412,
+              "oracle_edits": 7,
+              "regret": 6
+            },
+            "unseen_sentences": {
+              "trials": 632,
+              "words": 4136,
+              "edits": 141,
+              "wer_pct": 3.409,
+              "oracle_edits": 60,
+              "regret": 81
+            },
+            "days_0_33": {
+              "trials": 535,
+              "words": 3486,
+              "edits": 105,
+              "wer_pct": 3.012,
+              "oracle_edits": 46,
+              "regret": 59
+            },
+            "days_34_38": {
+              "trials": 94,
+              "words": 623,
+              "edits": 9,
+              "wer_pct": 1.445,
+              "oracle_edits": 4,
+              "regret": 5
+            },
+            "days_39_44": {
+              "trials": 84,
+              "words": 566,
+              "edits": 40,
+              "wer_pct": 7.067,
+              "oracle_edits": 17,
+              "regret": 23
+            },
+            "day_13": {
+              "trials": 22,
+              "words": 123,
+              "edits": 15,
+              "wer_pct": 12.195,
+              "oracle_edits": 8,
+              "regret": 7
+            },
+            "day_21": {
+              "trials": 21,
+              "words": 141,
+              "edits": 4,
+              "wer_pct": 2.837,
+              "oracle_edits": 0,
+              "regret": 4
+            },
+            "high_surprisal_gt8.5": {
+              "trials": 91,
+              "words": 413,
+              "edits": 46,
+              "wer_pct": 11.138,
+              "oracle_edits": 22,
+              "regret": 24
+            },
+            "low_surprisal_le8.5": {
+              "trials": 622,
+              "words": 4262,
+              "edits": 108,
+              "wer_pct": 2.534,
+              "oracle_edits": 45,
+              "regret": 63
+            }
+          },
+          "vs_wave4_mbr_165": {
+            "delta_edits": -11,
+            "delta_wer_pp": -0.2353,
+            "trials_improved": 21,
+            "trials_worsened": 11,
+            "edits_saved": 23,
+            "edits_added": 12,
+            "sentences_fixed": 13,
+            "sentences_lost": 5,
+            "mcnemar_exact_p": 0.096252,
+            "day_boot_ci95_pp": [
+              -0.4679,
+              0.0
+            ]
+          },
+          "vs_wave4_map_167": {
+            "delta_edits": -13,
+            "delta_wer_pp": -0.2781,
+            "trials_improved": 23,
+            "trials_worsened": 11,
+            "edits_saved": 25,
+            "edits_added": 12,
+            "sentences_fixed": 14,
+            "sentences_lost": 5,
+            "mcnemar_exact_p": 0.063568,
+            "day_boot_ci95_pp": [
+              -0.5292,
+              -0.0429
+            ]
+          }
+        }
+      }
+    },
+    "w8_spoken_qwen2b_plus_olmo2_1b_schema2_w4e8_eq": {
+      "n_trials": 713,
+      "total_pack_gb": 3.1129,
+      "eval": {
+        "fixed_map": {
+          "strata": {
+            "overall": {
+              "trials": 713,
+              "words": 4675,
+              "edits": 166,
+              "wer_pct": 3.551,
+              "oracle_edits": 67,
+              "regret": 99
+            },
+            "seen_in_train": {
+              "trials": 81,
+              "words": 539,
+              "edits": 12,
+              "wer_pct": 2.226,
+              "oracle_edits": 7,
+              "regret": 5
+            },
+            "unseen_sentences": {
+              "trials": 632,
+              "words": 4136,
+              "edits": 154,
+              "wer_pct": 3.723,
+              "oracle_edits": 60,
+              "regret": 94
+            },
+            "days_0_33": {
+              "trials": 535,
+              "words": 3486,
+              "edits": 113,
+              "wer_pct": 3.242,
+              "oracle_edits": 46,
+              "regret": 67
+            },
+            "days_34_38": {
+              "trials": 94,
+              "words": 623,
+              "edits": 10,
+              "wer_pct": 1.605,
+              "oracle_edits": 4,
+              "regret": 6
+            },
+            "days_39_44": {
+              "trials": 84,
+              "words": 566,
+              "edits": 43,
+              "wer_pct": 7.597,
+              "oracle_edits": 17,
+              "regret": 26
+            },
+            "day_13": {
+              "trials": 22,
+              "words": 123,
+              "edits": 17,
+              "wer_pct": 13.821,
+              "oracle_edits": 8,
+              "regret": 9
+            },
+            "day_21": {
+              "trials": 21,
+              "words": 141,
+              "edits": 4,
+              "wer_pct": 2.837,
+              "oracle_edits": 0,
+              "regret": 4
+            },
+            "high_surprisal_gt8.5": {
+              "trials": 91,
+              "words": 413,
+              "edits": 48,
+              "wer_pct": 11.622,
+              "oracle_edits": 22,
+              "regret": 26
+            },
+            "low_surprisal_le8.5": {
+              "trials": 622,
+              "words": 4262,
+              "edits": 118,
+              "wer_pct": 2.769,
+              "oracle_edits": 45,
+              "regret": 73
+            }
+          },
+          "vs_wave4_mbr_165": {
+            "delta_edits": 1,
+            "delta_wer_pp": 0.0214,
+            "trials_improved": 17,
+            "trials_worsened": 16,
+            "edits_saved": 17,
+            "edits_added": 18,
+            "sentences_fixed": 12,
+            "sentences_lost": 10,
+            "mcnemar_exact_p": 0.831812,
+            "day_boot_ci95_pp": [
+              -0.2093,
+              0.2578
+            ]
+          },
+          "vs_wave4_map_167": {
+            "delta_edits": -1,
+            "delta_wer_pp": -0.0214,
+            "trials_improved": 17,
+            "trials_worsened": 14,
+            "edits_saved": 17,
+            "edits_added": 16,
+            "sentences_fixed": 12,
+            "sentences_lost": 9,
+            "mcnemar_exact_p": 0.663624,
+            "day_boot_ci95_pp": [
+              -0.2279,
+              0.179
+            ]
+          }
+        },
+        "fixed_mbr_T1": {
+          "strata": {
+            "overall": {
+              "trials": 713,
+              "words": 4675,
+              "edits": 160,
+              "wer_pct": 3.422,
+              "oracle_edits": 67,
+              "regret": 93
+            },
+            "seen_in_train": {
+              "trials": 81,
+              "words": 539,
+              "edits": 12,
+              "wer_pct": 2.226,
+              "oracle_edits": 7,
+              "regret": 5
+            },
+            "unseen_sentences": {
+              "trials": 632,
+              "words": 4136,
+              "edits": 148,
+              "wer_pct": 3.578,
+              "oracle_edits": 60,
+              "regret": 88
+            },
+            "days_0_33": {
+              "trials": 535,
+              "words": 3486,
+              "edits": 112,
+              "wer_pct": 3.213,
+              "oracle_edits": 46,
+              "regret": 66
+            },
+            "days_34_38": {
+              "trials": 94,
+              "words": 623,
+              "edits": 10,
+              "wer_pct": 1.605,
+              "oracle_edits": 4,
+              "regret": 6
+            },
+            "days_39_44": {
+              "trials": 84,
+              "words": 566,
+              "edits": 38,
+              "wer_pct": 6.714,
+              "oracle_edits": 17,
+              "regret": 21
+            },
+            "day_13": {
+              "trials": 22,
+              "words": 123,
+              "edits": 15,
+              "wer_pct": 12.195,
+              "oracle_edits": 8,
+              "regret": 7
+            },
+            "day_21": {
+              "trials": 21,
+              "words": 141,
+              "edits": 4,
+              "wer_pct": 2.837,
+              "oracle_edits": 0,
+              "regret": 4
+            },
+            "high_surprisal_gt8.5": {
+              "trials": 91,
+              "words": 413,
+              "edits": 46,
+              "wer_pct": 11.138,
+              "oracle_edits": 22,
+              "regret": 24
+            },
+            "low_surprisal_le8.5": {
+              "trials": 622,
+              "words": 4262,
+              "edits": 114,
+              "wer_pct": 2.675,
+              "oracle_edits": 45,
+              "regret": 69
+            }
+          },
+          "vs_wave4_mbr_165": {
+            "delta_edits": -5,
+            "delta_wer_pp": -0.107,
+            "trials_improved": 19,
+            "trials_worsened": 15,
+            "edits_saved": 21,
+            "edits_added": 16,
+            "sentences_fixed": 12,
+            "sentences_lost": 9,
+            "mcnemar_exact_p": 0.663624,
+            "day_boot_ci95_pp": [
+              -0.327,
+              0.1064
+            ]
+          },
+          "vs_wave4_map_167": {
+            "delta_edits": -7,
+            "delta_wer_pp": -0.1497,
+            "trials_improved": 20,
+            "trials_worsened": 14,
+            "edits_saved": 22,
+            "edits_added": 15,
+            "sentences_fixed": 13,
+            "sentences_lost": 9,
+            "mcnemar_exact_p": 0.523467,
+            "day_boot_ci95_pp": [
+              -0.3848,
+              0.0633
+            ]
+          }
+        }
+      }
+    },
+    "w4e8_spoken_qwen2b_plus_olmo2_1b_schema2_w4e8_eq": {
+      "n_trials": 713,
+      "total_pack_gb": 2.5129,
+      "eval": {
+        "fixed_map": {
+          "strata": {
+            "overall": {
+              "trials": 713,
+              "words": 4675,
+              "edits": 165,
+              "wer_pct": 3.529,
+              "oracle_edits": 67,
+              "regret": 98
+            },
+            "seen_in_train": {
+              "trials": 81,
+              "words": 539,
+              "edits": 12,
+              "wer_pct": 2.226,
+              "oracle_edits": 7,
+              "regret": 5
+            },
+            "unseen_sentences": {
+              "trials": 632,
+              "words": 4136,
+              "edits": 153,
+              "wer_pct": 3.699,
+              "oracle_edits": 60,
+              "regret": 93
+            },
+            "days_0_33": {
+              "trials": 535,
+              "words": 3486,
+              "edits": 111,
+              "wer_pct": 3.184,
+              "oracle_edits": 46,
+              "regret": 65
+            },
+            "days_34_38": {
+              "trials": 94,
+              "words": 623,
+              "edits": 11,
+              "wer_pct": 1.766,
+              "oracle_edits": 4,
+              "regret": 7
+            },
+            "days_39_44": {
+              "trials": 84,
+              "words": 566,
+              "edits": 43,
+              "wer_pct": 7.597,
+              "oracle_edits": 17,
+              "regret": 26
+            },
+            "day_13": {
+              "trials": 22,
+              "words": 123,
+              "edits": 15,
+              "wer_pct": 12.195,
+              "oracle_edits": 8,
+              "regret": 7
+            },
+            "day_21": {
+              "trials": 21,
+              "words": 141,
+              "edits": 4,
+              "wer_pct": 2.837,
+              "oracle_edits": 0,
+              "regret": 4
+            },
+            "high_surprisal_gt8.5": {
+              "trials": 91,
+              "words": 413,
+              "edits": 48,
+              "wer_pct": 11.622,
+              "oracle_edits": 22,
+              "regret": 26
+            },
+            "low_surprisal_le8.5": {
+              "trials": 622,
+              "words": 4262,
+              "edits": 117,
+              "wer_pct": 2.745,
+              "oracle_edits": 45,
+              "regret": 72
+            }
+          },
+          "vs_wave4_mbr_165": {
+            "delta_edits": 0,
+            "delta_wer_pp": 0.0,
+            "trials_improved": 17,
+            "trials_worsened": 15,
+            "edits_saved": 18,
+            "edits_added": 18,
+            "sentences_fixed": 12,
+            "sentences_lost": 9,
+            "mcnemar_exact_p": 0.663624,
+            "day_boot_ci95_pp": [
+              -0.2727,
+              0.2934
+            ]
+          },
+          "vs_wave4_map_167": {
+            "delta_edits": -2,
+            "delta_wer_pp": -0.0428,
+            "trials_improved": 17,
+            "trials_worsened": 13,
+            "edits_saved": 18,
+            "edits_added": 16,
+            "sentences_fixed": 12,
+            "sentences_lost": 8,
+            "mcnemar_exact_p": 0.503445,
+            "day_boot_ci95_pp": [
+              -0.3068,
+              0.2114
+            ]
+          }
+        },
+        "fixed_mbr_T1": {
+          "strata": {
+            "overall": {
+              "trials": 713,
+              "words": 4675,
+              "edits": 161,
+              "wer_pct": 3.444,
+              "oracle_edits": 67,
+              "regret": 94
+            },
+            "seen_in_train": {
+              "trials": 81,
+              "words": 539,
+              "edits": 12,
+              "wer_pct": 2.226,
+              "oracle_edits": 7,
+              "regret": 5
+            },
+            "unseen_sentences": {
+              "trials": 632,
+              "words": 4136,
+              "edits": 149,
+              "wer_pct": 3.603,
+              "oracle_edits": 60,
+              "regret": 89
+            },
+            "days_0_33": {
+              "trials": 535,
+              "words": 3486,
+              "edits": 109,
+              "wer_pct": 3.127,
+              "oracle_edits": 46,
+              "regret": 63
+            },
+            "days_34_38": {
+              "trials": 94,
+              "words": 623,
+              "edits": 10,
+              "wer_pct": 1.605,
+              "oracle_edits": 4,
+              "regret": 6
+            },
+            "days_39_44": {
+              "trials": 84,
+              "words": 566,
+              "edits": 42,
+              "wer_pct": 7.42,
+              "oracle_edits": 17,
+              "regret": 25
+            },
+            "day_13": {
+              "trials": 22,
+              "words": 123,
+              "edits": 15,
+              "wer_pct": 12.195,
+              "oracle_edits": 8,
+              "regret": 7
+            },
+            "day_21": {
+              "trials": 21,
+              "words": 141,
+              "edits": 4,
+              "wer_pct": 2.837,
+              "oracle_edits": 0,
+              "regret": 4
+            },
+            "high_surprisal_gt8.5": {
+              "trials": 91,
+              "words": 413,
+              "edits": 46,
+              "wer_pct": 11.138,
+              "oracle_edits": 22,
+              "regret": 24
+            },
+            "low_surprisal_le8.5": {
+              "trials": 622,
+              "words": 4262,
+              "edits": 115,
+              "wer_pct": 2.698,
+              "oracle_edits": 45,
+              "regret": 70
+            }
+          },
+          "vs_wave4_mbr_165": {
+            "delta_edits": -4,
+            "delta_wer_pp": -0.0856,
+            "trials_improved": 18,
+            "trials_worsened": 14,
+            "edits_saved": 19,
+            "edits_added": 15,
+            "sentences_fixed": 12,
+            "sentences_lost": 8,
+            "mcnemar_exact_p": 0.503445,
+            "day_boot_ci95_pp": [
+              -0.3328,
+              0.1696
+            ]
+          },
+          "vs_wave4_map_167": {
+            "delta_edits": -6,
+            "delta_wer_pp": -0.1283,
+            "trials_improved": 19,
+            "trials_worsened": 13,
+            "edits_saved": 20,
+            "edits_added": 14,
+            "sentences_fixed": 13,
+            "sentences_lost": 8,
+            "mcnemar_exact_p": 0.38331,
+            "day_boot_ci95_pp": [
+              -0.3732,
+              0.0989
+            ]
+          }
+        }
+      }
+    },
+    "w4e8_spoken_qwen2b_plus_olmo2_1b_schema2_w8_eq": {
+      "n_trials": 713,
+      "total_pack_gb": 2.9826,
+      "eval": {
+        "fixed_map": {
+          "strata": {
+            "overall": {
+              "trials": 713,
+              "words": 4675,
+              "edits": 159,
+              "wer_pct": 3.401,
+              "oracle_edits": 67,
+              "regret": 92
+            },
+            "seen_in_train": {
+              "trials": 81,
+              "words": 539,
+              "edits": 13,
+              "wer_pct": 2.412,
+              "oracle_edits": 7,
+              "regret": 6
+            },
+            "unseen_sentences": {
+              "trials": 632,
+              "words": 4136,
+              "edits": 146,
+              "wer_pct": 3.53,
+              "oracle_edits": 60,
+              "regret": 86
+            },
+            "days_0_33": {
+              "trials": 535,
+              "words": 3486,
+              "edits": 107,
+              "wer_pct": 3.069,
+              "oracle_edits": 46,
+              "regret": 61
+            },
+            "days_34_38": {
+              "trials": 94,
+              "words": 623,
+              "edits": 10,
+              "wer_pct": 1.605,
+              "oracle_edits": 4,
+              "regret": 6
+            },
+            "days_39_44": {
+              "trials": 84,
+              "words": 566,
+              "edits": 42,
+              "wer_pct": 7.42,
+              "oracle_edits": 17,
+              "regret": 25
+            },
+            "day_13": {
+              "trials": 22,
+              "words": 123,
+              "edits": 15,
+              "wer_pct": 12.195,
+              "oracle_edits": 8,
+              "regret": 7
+            },
+            "day_21": {
+              "trials": 21,
+              "words": 141,
+              "edits": 4,
+              "wer_pct": 2.837,
+              "oracle_edits": 0,
+              "regret": 4
+            },
+            "high_surprisal_gt8.5": {
+              "trials": 91,
+              "words": 413,
+              "edits": 47,
+              "wer_pct": 11.38,
+              "oracle_edits": 22,
+              "regret": 25
+            },
+            "low_surprisal_le8.5": {
+              "trials": 622,
+              "words": 4262,
+              "edits": 112,
+              "wer_pct": 2.628,
+              "oracle_edits": 45,
+              "regret": 67
+            }
+          },
+          "vs_wave4_mbr_165": {
+            "delta_edits": -6,
+            "delta_wer_pp": -0.1283,
+            "trials_improved": 19,
+            "trials_worsened": 12,
+            "edits_saved": 20,
+            "edits_added": 14,
+            "sentences_fixed": 13,
+            "sentences_lost": 6,
+            "mcnemar_exact_p": 0.167068,
+            "day_boot_ci95_pp": [
+              -0.3373,
+              0.0851
+            ]
+          },
+          "vs_wave4_map_167": {
+            "delta_edits": -8,
+            "delta_wer_pp": -0.1711,
+            "trials_improved": 21,
+            "trials_worsened": 12,
+            "edits_saved": 22,
+            "edits_added": 14,
+            "sentences_fixed": 14,
+            "sentences_lost": 6,
+            "mcnemar_exact_p": 0.115318,
+            "day_boot_ci95_pp": [
+              -0.3906,
+              0.0412
+            ]
+          }
+        },
+        "fixed_mbr_T1": {
+          "strata": {
+            "overall": {
+              "trials": 713,
+              "words": 4675,
+              "edits": 161,
+              "wer_pct": 3.444,
+              "oracle_edits": 67,
+              "regret": 94
+            },
+            "seen_in_train": {
+              "trials": 81,
+              "words": 539,
+              "edits": 13,
+              "wer_pct": 2.412,
+              "oracle_edits": 7,
+              "regret": 6
+            },
+            "unseen_sentences": {
+              "trials": 632,
+              "words": 4136,
+              "edits": 148,
+              "wer_pct": 3.578,
+              "oracle_edits": 60,
+              "regret": 88
+            },
+            "days_0_33": {
+              "trials": 535,
+              "words": 3486,
+              "edits": 109,
+              "wer_pct": 3.127,
+              "oracle_edits": 46,
+              "regret": 63
+            },
+            "days_34_38": {
+              "trials": 94,
+              "words": 623,
+              "edits": 10,
+              "wer_pct": 1.605,
+              "oracle_edits": 4,
+              "regret": 6
+            },
+            "days_39_44": {
+              "trials": 84,
+              "words": 566,
+              "edits": 42,
+              "wer_pct": 7.42,
+              "oracle_edits": 17,
+              "regret": 25
+            },
+            "day_13": {
+              "trials": 22,
+              "words": 123,
+              "edits": 15,
+              "wer_pct": 12.195,
+              "oracle_edits": 8,
+              "regret": 7
+            },
+            "day_21": {
+              "trials": 21,
+              "words": 141,
+              "edits": 4,
+              "wer_pct": 2.837,
+              "oracle_edits": 0,
+              "regret": 4
+            },
+            "high_surprisal_gt8.5": {
+              "trials": 91,
+              "words": 413,
+              "edits": 47,
+              "wer_pct": 11.38,
+              "oracle_edits": 22,
+              "regret": 25
+            },
+            "low_surprisal_le8.5": {
+              "trials": 622,
+              "words": 4262,
+              "edits": 114,
+              "wer_pct": 2.675,
+              "oracle_edits": 45,
+              "regret": 69
+            }
+          },
+          "vs_wave4_mbr_165": {
+            "delta_edits": -4,
+            "delta_wer_pp": -0.0856,
+            "trials_improved": 19,
+            "trials_worsened": 14,
+            "edits_saved": 20,
+            "edits_added": 16,
+            "sentences_fixed": 13,
+            "sentences_lost": 6,
+            "mcnemar_exact_p": 0.167068,
+            "day_boot_ci95_pp": [
+              -0.3321,
+              0.1676
+            ]
+          },
+          "vs_wave4_map_167": {
+            "delta_edits": -6,
+            "delta_wer_pp": -0.1283,
+            "trials_improved": 21,
+            "trials_worsened": 14,
+            "edits_saved": 22,
+            "edits_added": 16,
+            "sentences_fixed": 14,
+            "sentences_lost": 6,
+            "mcnemar_exact_p": 0.115318,
+            "day_boot_ci95_pp": [
+              -0.3752,
+              0.1009
+            ]
+          }
+        }
+      }
+    }
+  }
+}

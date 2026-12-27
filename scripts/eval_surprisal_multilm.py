@@ -60,6 +60,37 @@ WAVE4_LAMBDA_LM = 0.60
 WAVE4_BETA_WORD = -1.0
 HIGH_SURPRISAL_THRESHOLD = 8.5
 
+# Estimated W4 / packed on-device weight footprints (GB) for compact shippable LMs
+COMPACT_FOOTPRINT_GB: dict[str, float] = {
+    "sm": 0.77,
+    "w4": 1.34,
+    "w8": 1.91,
+    "spoken_qwen2b_lora": 1.34,
+    "olmo2_1b": 0.60,
+    "opt_1_3b": 0.68,
+    "opt_2_7b": 1.40,
+    "llama32_1b": 0.68,
+    "llama32_3b": 1.65,
+    "gemma3_1b": 0.58,
+    "gemma3_4b": 2.10,
+    "smollm2_1_7b": 0.90,
+}
+
+COMPACT_NON_QWEN_KEYS: tuple[str, ...] = (
+    "olmo2_1b",
+    "opt_1_3b",
+    "opt_2_7b",
+    "llama32_1b",
+    "llama32_3b",
+    "gemma3_1b",
+    "gemma3_4b",
+    "smollm2_1_7b",
+)
+
+IDENTICAL_MODEL_MIRRORS: tuple[frozenset[str], ...] = (
+    frozenset({"NousResearch/Meta-Llama-3.1-8B", "unsloth/Llama-3.1-8B", "meta-llama/Llama-3.1-8B"}),
+)
+
 
 # ---------------------------------------------------------------------------
 # Formatting & tokenization (matches Wave-4 sentPeriod exact)
@@ -284,6 +315,31 @@ def _install_cuda_props_compat() -> None:
     torch.cuda.get_device_properties = _wrapped
 
 
+def _compute_auto_max_memory(model_id: str) -> dict[Any, str] | None:
+    """Compute per-GPU max_memory dynamically from visible CUDA devices (safe on 24 GB A5500 & 48 GB A6000)."""
+    import torch
+
+    if not torch.cuda.is_available():
+        return None
+    n_gpus = torch.cuda.device_count()
+    if n_gpus <= 0:
+        return None
+    max_mem: dict[Any, str] = {}
+    for idx in range(n_gpus):
+        total_gib = int(torch.cuda.get_device_properties(idx).total_memory // (1024**3))
+        if n_gpus == 1:
+            reserve = max(4, int(round(total_gib * 0.18)))
+        elif idx == n_gpus - 1:
+            # Reserve extra headroom on the last GPU where lm_head computes FP32 vocab logits
+            reserve = max(5, int(round(total_gib * 0.25)))
+        else:
+            reserve = max(3, int(round(total_gib * 0.16)))
+        max_mem[idx] = f"{max(4, total_gib - reserve)}GiB"
+    if "inkling" in model_id.lower():
+        max_mem["cpu"] = "64GiB"
+    return max_mem
+
+
 def _load_hf_model_any_arch(model_id: str, dtype: Any, device_str: str) -> Any:
     """Load CausalLM or Multimodal ConditionalGeneration (Gemma-3, Inkling-2) cleanly."""
     import torch
@@ -312,14 +368,9 @@ def _load_hf_model_any_arch(model_id: str, dtype: Any, device_str: str) -> Any:
             raise RuntimeError("device='auto' requires accelerate")
         load_kwargs["device_map"] = "auto"
         load_kwargs["low_cpu_mem_usage"] = True
-        if torch.cuda.is_available() and torch.cuda.device_count() >= 2:
-            if "inkling" in model_id.lower():
-                load_kwargs["max_memory"] = {0: "42GiB", 1: "38GiB", "cpu": "64GiB"}
-            else:
-                # Reserve 12 GiB headroom on GPU 1 where lm_head computes FP32 vocab logits (131k-262k vocab)
-                load_kwargs["max_memory"] = {0: "40GiB", 1: "36GiB"}
-        elif torch.cuda.is_available() and torch.cuda.device_count() == 1:
-            load_kwargs["max_memory"] = {0: "38GiB"}
+        max_mem = _compute_auto_max_memory(model_id)
+        if max_mem is not None:
+            load_kwargs["max_memory"] = max_mem
     elif has_accelerate:
         load_kwargs["low_cpu_mem_usage"] = True
         if device_str != "cpu":
@@ -383,6 +434,218 @@ def verify_batch_parity(model: Any, sequences: Sequence[tuple[list[int], int]], 
     return abs(single - batched)
 
 
+def _compatible_model_id(cached_id: str, target_id: str) -> bool:
+    if not cached_id or not target_id:
+        return False
+    if cached_id == target_id:
+        return True
+    for group in IDENTICAL_MODEL_MIRRORS:
+        if cached_id in group and target_id in group:
+            return True
+    return False
+
+
+def _load_seed_scores(
+    model_key: str,
+    model_id: str,
+    cache_path: Path,
+    seed_cache_dirs: Sequence[Path],
+) -> tuple[dict[str, float], dict[str, float], dict[str, Any] | None]:
+    """Merge existing cached scores for `model_key` from `cache_path` and any `seed_cache_dirs`."""
+    text_scores: dict[str, float] = {}
+    word_scores: dict[str, float] = {}
+    meta: dict[str, Any] | None = None
+
+    candidates: list[Path] = []
+    if cache_path.exists():
+        candidates.append(cache_path)
+    for d in seed_cache_dirs:
+        if not d.is_dir():
+            continue
+        direct = d / f"{model_key}.json"
+        if direct.exists():
+            candidates.append(direct)
+        for p in sorted(d.glob(f"{model_key}-*.json")):
+            if p.is_file():
+                candidates.append(p)
+
+    seen_paths: set[Path] = set()
+    for path in candidates:
+        rp = path.resolve()
+        if rp in seen_paths:
+            continue
+        seen_paths.add(rp)
+        try:
+            obj = json.loads(path.read_text())
+        except Exception:
+            continue
+        if obj.get("model_key") != model_key:
+            continue
+        if not _compatible_model_id(str(obj.get("model_id", "")), model_id):
+            continue
+        tmap = obj.get("text_scores")
+        wmap = obj.get("word_scores")
+        if isinstance(tmap, dict):
+            for k, v in tmap.items():
+                if k not in text_scores and math.isfinite(float(v)):
+                    text_scores[k] = float(v)
+        if isinstance(wmap, dict):
+            for k, v in wmap.items():
+                if k not in word_scores and math.isfinite(float(v)):
+                    word_scores[k] = float(v)
+        if meta is None:
+            meta = obj
+    return text_scores, word_scores, meta
+
+
+def extract_phase0_work_texts(phase0_work: Path) -> tuple[list[str], list[str]]:
+    """Extract all unique non-empty candidate texts and words across `_phase0_work` (val + matched train cal).
+
+    Strictly enforces val-only / train-cal invariants (never allows a `test` split).
+    """
+    cohort_path = phase0_work / "cohort.json"
+    if cohort_path.exists():
+        cohort = json.loads(cohort_path.read_text())
+        if cohort.get("val_only") is not True:
+            raise ValueError(f"Expected val_only=True in {cohort_path}")
+
+    texts: set[str] = set()
+    words: set[str] = set()
+
+    crosslm_dir = phase0_work / "crosslm"
+    if crosslm_dir.is_dir():
+        for prop_path in sorted(crosslm_dir.glob("proposals-*.json")):
+            obj = json.loads(prop_path.read_text())
+            if obj.get("val_only") is not True:
+                raise ValueError(f"Expected val_only=True in {prop_path}")
+            texts.update(t for t in obj.get("texts", []) if isinstance(t, str) and t)
+            words.update(w for w in obj.get("words", []) if isinstance(w, str) and w)
+
+    for shard_dir in (phase0_work, phase0_work / "matched"):
+        if not shard_dir.is_dir():
+            continue
+        for sp in sorted(shard_dir.glob("shard-*.jsonl")):
+            with sp.open("r", encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    row = json.loads(line)
+                    split = row.get("split")
+                    if split not in ("train", "val"):
+                        raise ValueError(f"Forbidden split {split!r} in {sp} (BIT-test is locked)")
+                    for t in row.get("texts", ()):
+                        if isinstance(t, str) and t:
+                            texts.add(t)
+
+    for t in texts:
+        words.update(t.split())
+    return sorted(texts), sorted(words)
+
+
+def load_extra_texts_json(path: Path) -> list[str]:
+    """Load additional normalized texts from a JSON list or dict with `texts` (rejects val_only=False)."""
+    obj = json.loads(path.read_text())
+    if isinstance(obj, list):
+        raw = obj
+    elif isinstance(obj, dict):
+        if obj.get("val_only") is False:
+            raise ValueError(f"Refusing non-val_only extra texts file: {path}")
+        raw = obj.get("texts", [])
+    else:
+        raise ValueError(f"Unsupported extra texts JSON structure in {path}")
+    return sorted({t for t in raw if isinstance(t, str) and t})
+
+
+def collect_scoring_targets(
+    wave4: dict[str, Any],
+    *,
+    phase0_work: Path | None = None,
+    extra_texts_json: Path | None = None,
+) -> tuple[list[str], list[str]]:
+    """Return sorted unique texts & words across Wave-4 + optional `_phase0_work` + optional extra JSON."""
+    rows = wave4["ledger"]["trials"]
+    beams = wave4["nbest"]["trials"]
+    texts = {r["text"][j] for r, n in zip(rows, beams, strict=True) for j in n["lm_text"] if r["text"][j]}
+    words = {w for t in texts for w in t.split()}
+
+    if phase0_work is not None:
+        p0_texts, p0_words = extract_phase0_work_texts(phase0_work)
+        texts.update(p0_texts)
+        words.update(p0_words)
+    if extra_texts_json is not None:
+        ex_texts = load_extra_texts_json(extra_texts_json)
+        texts.update(ex_texts)
+        words.update(w for t in ex_texts for w in t.split())
+    return sorted(texts), sorted(words)
+
+
+def export_phase0_multilm_scores(
+    out_dir: Path,
+    lm_caches: dict[str, dict[str, Any]],
+    target_texts: Sequence[str],
+    target_words: Sequence[str],
+) -> Path:
+    """Write merged compact `phase0_multilm_scores.json` over all `target_texts` & `target_words`."""
+    texts = list(target_texts)
+    words = list(target_words)
+    models: dict[str, str] = {}
+    scores: dict[str, list[float | None]] = {}
+    word_scores: dict[str, list[float | None]] = {}
+    coverage: dict[str, dict[str, int]] = {}
+
+    for key in sorted(lm_caches.keys()):
+        cdict = lm_caches[key]
+        tmap = cdict.get("text_scores", {})
+        wmap = cdict.get("word_scores", {})
+        t_vec: list[float | None] = []
+        missing_t = 0
+        for t in texts:
+            v = tmap.get(t)
+            if v is None:
+                missing_t += 1
+                t_vec.append(None)
+            else:
+                t_vec.append(round(float(v), 5))
+        w_vec: list[float | None] = []
+        missing_w = 0
+        for w in words:
+            v = wmap.get(w)
+            if v is None:
+                missing_w += 1
+                w_vec.append(None)
+            else:
+                w_vec.append(round(float(v), 5))
+        models[key] = str(cdict.get("model_id", key))
+        scores[key] = t_vec
+        word_scores[key] = w_vec
+        coverage[key] = {
+            "texts_scored": len(texts) - missing_t,
+            "texts_missing": missing_t,
+            "words_scored": len(words) - missing_w,
+            "words_missing": missing_w,
+        }
+
+    payload = {
+        "schema_version": 2,
+        "val_only": True,
+        "text_count": len(texts),
+        "word_count": len(words),
+        "models": models,
+        "coverage": coverage,
+        "texts": texts,
+        "words": words,
+        "scores": scores,
+        "word_scores": word_scores,
+    }
+    out_dir.mkdir(parents=True, exist_ok=True)
+    dest = out_dir / "phase0_multilm_scores.json"
+    tmp = dest.with_suffix(".tmp")
+    tmp.write_text(json.dumps(payload, separators=(",", ":")))
+    os.replace(tmp, dest)
+    return dest
+
+
 def score_hf_model_on_wave4(
     model_key: str,
     model_id: str,
@@ -393,27 +656,53 @@ def score_hf_model_on_wave4(
     device_str: str = "cuda:0",
     batch_size: int = 128,
     cleanup_tmp_cache: bool = True,
+    seed_cache_dirs: Sequence[Path] = (),
 ) -> dict[str, Any]:
-    """Load one HF CausalLM/VLM in BF16, score all unique candidate texts & words, save JSON cache."""
+    """Load one HF CausalLM/VLM in BF16, score all missing unique texts & words, save JSON cache."""
     import torch
     from transformers import AutoTokenizer
 
-    if cache_path.exists():
-        cached = json.loads(cache_path.read_text())
-        if (
-            cached.get("model_key") == model_key
-            and len(cached.get("text_scores", {})) >= len(unique_texts)
-            and len(cached.get("word_scores", {})) >= len(unique_words)
-        ):
-            print(f"[score] Reusing cached scores for {model_key} ({cached.get('model_id')}) at {cache_path}", flush=True)
-            return cached
+    existing_text_scores, existing_word_scores, seed_meta = _load_seed_scores(
+        model_key, model_id, cache_path, seed_cache_dirs
+    )
+    missing_texts = [t for t in unique_texts if t not in existing_text_scores]
+    missing_words = [w for w in unique_words if w not in existing_word_scores]
+
+    if not missing_texts and not missing_words and seed_meta is not None:
+        payload = {
+            "val_only": True,
+            "model_key": model_key,
+            "model_id": str(seed_meta.get("model_id", model_id)),
+            "dtype": str(seed_meta.get("dtype", "torch.bfloat16")),
+            "sent_prefix_ids": list(seed_meta.get("sent_prefix_ids", [])),
+            "word_prefix_ids": list(seed_meta.get("word_prefix_ids", [])),
+            "batch_parity_diff": float(seed_meta.get("batch_parity_diff", 0.0)),
+            "elapsed_sec": 0.0,
+            "reused_from_seed": True,
+            "text_scores": {t: round(float(existing_text_scores[t]), 5) for t in unique_texts},
+            "word_scores": {w: round(float(existing_word_scores[w]), 5) for w in unique_words},
+        }
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = cache_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(payload))
+        os.replace(tmp, cache_path)
+        print(
+            f"[score] 100% cache/seed hit for {model_key} ({len(unique_texts)} texts, {len(unique_words)} words) -> {cache_path}",
+            flush=True,
+        )
+        return payload
 
     ok_http, status_code = probe_hf_model_access(model_id)
     if not ok_http:
         raise PermissionError(f"HF repo {model_id} returned HTTP {status_code} (gated/unavailable)")
 
     t0 = time.time()
-    print(f"[score] Loading {model_key} = {model_id} on {device_str} (HF_HOME={os.environ.get('HF_HOME')})...", flush=True)
+    print(
+        f"[score] Loading {model_key} = {model_id} on {device_str} "
+        f"(reused={len(unique_texts) - len(missing_texts)}, missing_texts={len(missing_texts)}, "
+        f"missing_words={len(missing_words)}, HF_HOME={os.environ.get('HF_HOME')})...",
+        flush=True,
+    )
     trust_rc = "inkling" in model_id.lower()
     tokenizer = AutoTokenizer.from_pretrained(model_id, trust_remote_code=trust_rc)
     dtype = torch.bfloat16 if torch.cuda.is_available() and torch.cuda.is_bf16_supported() else torch.float16
@@ -426,33 +715,56 @@ def score_hf_model_on_wave4(
     sent_prefix = build_lm_prefix_ids(tokenizer, model_id, for_word=False)
     word_prefix = build_lm_prefix_ids(tokenizer, model_id, for_word=True)
 
-    text_seqs = [encode_candidate_sequence(tokenizer, t, sent_prefix, formatted=True) for t in unique_texts]
-    # For standalone word prior, score formatted word without trailing period
+    text_seqs = [encode_candidate_sequence(tokenizer, t, sent_prefix, formatted=True) for t in missing_texts]
     word_seqs = [
         (list(word_prefix) + tokenizer.encode(format_unigram_word(w), add_special_tokens=False), len(word_prefix))
-        for w in unique_words
+        for w in missing_words
     ]
 
-    parity_diff = verify_batch_parity(model, text_seqs, device)
+    parity_sample = text_seqs if text_seqs else [
+        encode_candidate_sequence(tokenizer, t, sent_prefix, formatted=True) for t in unique_texts[:8]
+    ]
+    parity_diff = verify_batch_parity(model, parity_sample, device)
+
+    # Verify cross-run parity on up to 8 seed texts if reusing seed scores
+    seed_parity_max_diff: float | None = None
+    overlap_texts = [t for t in unique_texts if t in existing_text_scores][:8]
+    if overlap_texts:
+        ov_seqs = [encode_candidate_sequence(tokenizer, t, sent_prefix, formatted=True) for t in overlap_texts]
+        ov_lps = score_sequences_exact_batches(model, ov_seqs, device, batch_size=min(8, batch_size))
+        seed_parity_max_diff = max(
+            abs(lp - existing_text_scores[t]) for t, lp in zip(overlap_texts, ov_lps, strict=True)
+        )
+        print(f"[score] {model_key}: seed overlap parity max_diff={seed_parity_max_diff:.4f} over {len(overlap_texts)} texts", flush=True)
+
     print(f"[score] {model_key}: loaded in {time.time()-t0:.1f}s, prefix={sent_prefix}, batch_parity_diff={parity_diff:.2e}", flush=True)
 
-    eff_batch_size = min(batch_size, 8) if device_str == "auto" else batch_size
+    eff_batch_size = min(batch_size, 16) if device_str == "auto" else batch_size
     t1 = time.time()
-    text_lps = score_sequences_exact_batches(model, text_seqs, device, batch_size=eff_batch_size)
-    word_lps = score_sequences_exact_batches(model, word_seqs, device, batch_size=eff_batch_size)
+    text_lps = score_sequences_exact_batches(model, text_seqs, device, batch_size=eff_batch_size) if text_seqs else []
+    word_lps = score_sequences_exact_batches(model, word_seqs, device, batch_size=eff_batch_size) if word_seqs else []
     elapsed = time.time() - t1
-    print(f"[score] {model_key}: scored {len(unique_texts)} texts + {len(unique_words)} words in {elapsed:.1f}s", flush=True)
+    print(f"[score] {model_key}: scored {len(missing_texts)} new texts + {len(missing_words)} new words in {elapsed:.1f}s", flush=True)
+
+    merged_texts = dict(existing_text_scores)
+    for t, lp in zip(missing_texts, text_lps, strict=True):
+        merged_texts[t] = float(lp)
+    merged_words = dict(existing_word_scores)
+    for w, lp in zip(missing_words, word_lps, strict=True):
+        merged_words[w] = float(lp)
 
     payload = {
+        "val_only": True,
         "model_key": model_key,
         "model_id": model_id,
         "dtype": str(dtype),
         "sent_prefix_ids": list(sent_prefix),
         "word_prefix_ids": list(word_prefix),
         "batch_parity_diff": float(parity_diff),
+        "seed_parity_max_diff": seed_parity_max_diff,
         "elapsed_sec": round(elapsed, 2),
-        "text_scores": {t: round(lp, 5) for t, lp in zip(unique_texts, text_lps, strict=True)},
-        "word_scores": {w: round(lp, 5) for w, lp in zip(unique_words, word_lps, strict=True)},
+        "text_scores": {t: round(merged_texts[t], 5) for t in unique_texts},
+        "word_scores": {w: round(merged_words[w], 5) for w in unique_words},
     }
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = cache_path.with_suffix(".tmp")
@@ -880,12 +1192,18 @@ def run_score_stage(
     *,
     device: str,
     batch_size: int,
+    phase0_work: Path | None = None,
+    extra_texts_json: Path | None = None,
+    seed_cache_dirs: Sequence[Path] = (),
 ) -> dict[str, dict[str, Any]]:
-    rows = wave4["ledger"]["trials"]
-    beams = wave4["nbest"]["trials"]
-    unique_texts = sorted({r["text"][j] for r, n in zip(rows, beams, strict=True) for j in n["lm_text"] if r["text"][j]})
-    unique_words = sorted({w for t in unique_texts for w in t.split()})
-    print(f"[score] Extracted {len(unique_texts)} unique candidate texts and {len(unique_words)} unique words", flush=True)
+    unique_texts, unique_words = collect_scoring_targets(
+        wave4, phase0_work=phase0_work, extra_texts_json=extra_texts_json
+    )
+    print(
+        f"[score] Extracted {len(unique_texts)} unique candidate texts and {len(unique_words)} unique words "
+        f"(phase0_work={phase0_work}, extra_texts_json={extra_texts_json})",
+        flush=True,
+    )
 
     loaded: dict[str, dict[str, Any]] = {}
     for key, primary_id in model_specs:
@@ -895,7 +1213,14 @@ def run_score_stage(
         for mid in candidates_ids:
             try:
                 loaded[key] = score_hf_model_on_wave4(
-                    key, mid, unique_texts, unique_words, cache_path, device_str=device, batch_size=batch_size
+                    key,
+                    mid,
+                    unique_texts,
+                    unique_words,
+                    cache_path,
+                    device_str=device,
+                    batch_size=batch_size,
+                    seed_cache_dirs=seed_cache_dirs,
                 )
                 succeeded = True
                 break
@@ -939,11 +1264,18 @@ def run_eval_stage(
     oracle_edits = np.array([int(tr["edits"].min()) for tr in pool_c32f8], dtype=np.int32)
 
     # Extract per-trial LM arrays aligned to pool_c32f8[i]["text_ids"]
-    lm_names = ["w8"] + sorted(lm_caches.keys())
+    # Also include Wave-4 packed mobile Qwen3.5 anchors (`w4` = 2B W4E8, `sm` = 0.8B W8) when present!
+    builtin_pack_keys = ["w8"]
+    for pk in ("w4", "sm"):
+        if all(pk in n and "period" in n[pk] for n in beams):
+            builtin_pack_keys.append(pk)
+
+    lm_names = builtin_pack_keys + sorted(lm_caches.keys())
     per_trial_lm: dict[str, list[np.ndarray]] = {name: [] for name in lm_names}
     for i, (r, n, tr) in enumerate(zip(rows, beams, pool_c32f8, strict=True)):
-        w8_map = dict(zip(n["lm_text"], n["w8"]["period"], strict=True))
-        per_trial_lm["w8"].append(np.array([w8_map[j] for j in tr["text_ids"]], dtype=np.float64))
+        for pk in builtin_pack_keys:
+            pk_map = dict(zip(n["lm_text"], n[pk]["period"], strict=True))
+            per_trial_lm[pk].append(np.array([pk_map[j] for j in tr["text_ids"]], dtype=np.float64))
         for key, cdict in lm_caches.items():
             tscores = cdict["text_scores"]
             per_trial_lm[key].append(np.array([tscores[t] for t in tr["texts"]], dtype=np.float64))
@@ -1096,16 +1428,80 @@ def run_eval_stage(
         # Within a family that has multiple sizes (e.g. gemma3_12b vs gemma3_27b),
         # keep the better-performing fixed-recipe size rather than hardcoding the largest.
         family_groups = [
-            ("qwen35", ["w8"]),  # keep 2B W8 (4B/9B monotonically degraded; still in single-LM & pair tables)
-            ("olmo2", ["olmo2_7b"]),
-            ("opt", ["opt_6_7b"]),
-            ("llama31", ["llama31_8b"]),
-            ("gemma3", ["gemma3_12b", "gemma3_27b"]),
+            ("qwen35", ["w8", "w4", "sm", "spoken_qwen2b_lora"]),
+            ("olmo2", ["olmo2_7b", "olmo2_1b"]),
+            ("opt", ["opt_6_7b", "opt_2_7b", "opt_1_3b"]),
+            ("llama3", ["llama31_8b", "llama32_3b", "llama32_1b"]),
+            ("gemma3", ["gemma3_12b", "gemma3_27b", "gemma3_4b", "gemma3_1b"]),
+            ("smollm2", ["smollm2_1_7b"]),
             ("mistral", ["mistral_small_24b"]),
             ("qwen3", ["qwen3_14b"]),
             ("inkling2", ["inkling2_mini"]),
         ]
         all_single_mbr = {k: score_fixed(per_trial_lm[k])[1] for k in per_trial_lm}
+
+        # Compact on-device (<2 GB W4) 2-family combos: Qwen3.5 mobile anchors x compact non-Qwen LMs
+        compact_anchors = [a for a in ("w4", "sm", "spoken_qwen2b_lora", "w8") if a in per_trial_lm]
+        compact_partners = [p for p in COMPACT_NON_QWEN_KEYS if p in per_trial_lm]
+        for anchor in compact_anchors:
+            for partner in compact_partners:
+                est_gb = round(
+                    COMPACT_FOOTPRINT_GB.get(anchor, 0.0) + COMPACT_FOOTPRINT_GB.get(partner, 0.0), 2
+                )
+                meta_pair = {
+                    "base_model": anchor,
+                    "partner_model": partner,
+                    "est_w4_gb": est_gb,
+                    "under_2gb_w4": est_gb <= 2.05,
+                }
+                eq_pair = [
+                    0.5 * per_trial_lm[anchor][i] + 0.5 * per_trial_lm[partner][i]
+                    for i in range(len(pool_c32f8))
+                ]
+                eq_pm, eq_pr, _, _ = score_fixed(eq_pair)
+                record_arm(
+                    f"compact_2fam_{anchor}_plus_{partner}_eq_map",
+                    eq_pm,
+                    extra={**meta_pair, "weights": {anchor: 0.5, partner: 0.5}},
+                )
+                record_arm(
+                    f"compact_2fam_{anchor}_plus_{partner}_eq_mbr_T1",
+                    eq_pr,
+                    extra={**meta_pair, "weights": {anchor: 0.5, partner: 0.5}},
+                )
+                p_cfgs = [0.0, 0.25, 0.50, 0.75, 1.0]
+                p_err_map = np.zeros((len(p_cfgs), len(pool_c32f8)), dtype=np.int32)
+                p_err_mbr = np.zeros((len(p_cfgs), len(pool_c32f8)), dtype=np.int32)
+                for ci, alpha in enumerate(p_cfgs):
+                    blended = [
+                        (1.0 - alpha) * per_trial_lm[anchor][i] + alpha * per_trial_lm[partner][i]
+                        for i in range(len(pool_c32f8))
+                    ]
+                    em, er, _, _ = score_fixed(blended)
+                    p_err_map[ci] = em
+                    p_err_mbr[ci] = er
+                cv_pm, ch_pm = crossfit_choices(p_err_map, folds)
+                day_pm, _ = crossfit_choices(p_err_map, days)
+                cv_pr, ch_pr = crossfit_choices(p_err_mbr, folds)
+                day_pr, _ = crossfit_choices(p_err_mbr, days)
+                record_arm(
+                    f"compact_2fam_{anchor}_plus_{partner}_cv_map",
+                    cv_pm,
+                    extra={
+                        **meta_pair,
+                        "parity_alpha_partner": {str(k): p_cfgs[v] for k, v in ch_pm.items()},
+                        "lodo_edits": int(day_pm.sum()),
+                    },
+                )
+                record_arm(
+                    f"compact_2fam_{anchor}_plus_{partner}_cv_mbr_T1",
+                    cv_pr,
+                    extra={
+                        **meta_pair,
+                        "parity_alpha_partner": {str(k): p_cfgs[v] for k, v in ch_pr.items()},
+                        "lodo_edits": int(day_pr.sum()),
+                    },
+                )
         one_per_family: list[str] = []
         for _fam, members in family_groups:
             present = [m for m in members if m in per_trial_lm]
@@ -1446,6 +1842,37 @@ def write_markdown_report(results: dict[str, Any], path: Path) -> None:
             f"| `{name}` | **{ov['edits']}** ({ov['wer_pct']:.2f}%) | {lodo} | {vs['delta_edits']:+d} | "
             f"{un} | {sn} | {hi} | {d13} / {d21} | {d39} | {vs['mcnemar_exact_p']:.4f} | {ci} |"
         )
+
+    compact_arms = [
+        (name, arm)
+        for name, arm in results["arms"].items()
+        if name.startswith("compact_2fam_") and name.endswith(("_eq_mbr_T1", "_cv_mbr_T1"))
+    ]
+    if compact_arms:
+        lines.extend(
+            [
+                "",
+                "## Compact On-Device 2-Family Combos (Wave-4 C32+F8 MBR, Sorted by Edits)",
+                "",
+                "| Combo Arm | Est. W4 GB | <=2 GB? | Edits (WER) | LODO | Δ vs 165 | Unseen | High-Surp | McNemar p | Day 95% CI (pp) |",
+                "|---|---:|:---:|---:|---:|---:|---:|---:|---:|---|",
+            ]
+        )
+        for name, arm in sorted(compact_arms, key=lambda kv: (kv[1]["strata"]["overall"]["edits"], kv[0])):
+            st = arm["strata"]
+            ov = st["overall"]
+            un = st.get("unseen_sentences", {}).get("edits", "—")
+            hi = st["high_surprisal_gt8.5"]["edits"]
+            lodo = arm.get("lodo_edits", "—")
+            vs = arm["vs_wave4_mbr_165"]
+            ci = f"[{vs['day_boot_ci95_pp'][0]:+.2f}, {vs['day_boot_ci95_pp'][1]:+.2f}]"
+            gb = arm.get("est_w4_gb", 0.0)
+            u2 = "yes" if arm.get("under_2gb_w4") else "no"
+            lines.append(
+                f"| `{name}` | {gb:.2f} | {u2} | **{ov['edits']}** ({ov['wer_pct']:.2f}%) | {lodo} | "
+                f"{vs['delta_edits']:+d} | {un} | {hi} | {vs['mcnemar_exact_p']:.4f} | {ci} |"
+            )
+
     lines.append("")
     path.write_text("\n".join(lines))
 
@@ -1461,6 +1888,25 @@ def build_parser() -> argparse.ArgumentParser:
         "--models",
         default=",".join(DEFAULT_MODELS),
         help="Comma-separated key=hf_model_id list to score in BF16",
+    )
+    p.add_argument(
+        "--phase0-work",
+        type=Path,
+        default=None,
+        help="Optional `_phase0_work` directory; scores union of Wave-4 + matched train cal + val texts and writes phase0_multilm_scores.json",
+    )
+    p.add_argument(
+        "--extra-texts-json",
+        type=Path,
+        default=None,
+        help="Optional JSON file (list of texts or {val_only: true, texts: [...]}) to include in scoring targets",
+    )
+    p.add_argument(
+        "--seed-cache-dir",
+        action="append",
+        type=Path,
+        default=[],
+        help="Optional directory of previously scored per-model JSON caches to reuse matching scores without re-scoring",
     )
     p.add_argument("--device", default="cuda:0")
     p.add_argument("--batch-size", type=int, default=128)
@@ -1478,10 +1924,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     lm_caches: dict[str, dict[str, Any]] = {}
     if args.mode in ("score", "all"):
         run_score_stage(
-            wave4, model_specs, cache_dir, device=args.device, batch_size=args.batch_size
+            wave4,
+            model_specs,
+            cache_dir,
+            device=args.device,
+            batch_size=args.batch_size,
+            phase0_work=args.phase0_work,
+            extra_texts_json=args.extra_texts_json,
+            seed_cache_dirs=args.seed_cache_dir,
         )
 
-    # Always load ALL cached LM JSONs (preserving previously scored models so Wave-2 merges cleanly!)
+    # Always load ALL cached LM JSONs (preserving previously scored models so waves merge cleanly!)
     if cache_dir.is_dir():
         for p in sorted(cache_dir.glob("*.json")):
             if p.name.endswith("_adapted_extra.json"):
@@ -1491,14 +1944,24 @@ def main(argv: Sequence[str] | None = None) -> int:
                 lm_caches[data["model_key"]] = data
 
     if args.mode in ("eval", "all"):
+        if args.phase0_work is not None or args.extra_texts_json is not None:
+            target_texts, target_words = collect_scoring_targets(
+                wave4, phase0_work=args.phase0_work, extra_texts_json=args.extra_texts_json
+            )
+            p0_path = export_phase0_multilm_scores(args.out_dir, lm_caches, target_texts, target_words)
+            print(
+                f"[eval] Exported merged {p0_path} ({len(lm_caches)} models, {len(target_texts)} texts, {len(target_words)} words)",
+                flush=True,
+            )
+
         summary = run_eval_stage(wave4, lm_caches, args.out_dir, cache_path=args.cache)
         print("\n=== Track 3.3 Summary (Top Arms) ===", flush=True)
         ranked = sorted(summary["arms"].items(), key=lambda kv: kv[1]["strata"]["overall"]["edits"])
-        for name, arm in ranked[:12]:
+        for name, arm in ranked[:15]:
             ov = arm["strata"]["overall"]
             hi = arm["strata"]["high_surprisal_gt8.5"]
             print(
-                f"  {name:48s}: {ov['edits']:3d} ({ov['wer_pct']:.2f}%) | "
+                f"  {name:52s}: {ov['edits']:3d} ({ov['wer_pct']:.2f}%) | "
                 f"hi_surp={hi['edits']:2d} | Δ165={arm['vs_wave4_mbr_165']['delta_edits']:+d}",
                 flush=True,
             )

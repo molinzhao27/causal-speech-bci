@@ -1,0 +1,93 @@
+{
+  "track": "Track 2A — Larger Neural Teachers (Whisper-Medium.en, 2560-pos)",
+  "val_only": true,
+  "bit_test_touched": false,
+  "archived_audit": {
+    "t15_all45_small_frontier_s42": {
+      "hf_model": "openai/whisper-small.en",
+      "encoder_positions": 1500,
+      "time_compressed_train": 296,
+      "time_compressed_val": 34,
+      "epochs": 800,
+      "best_epoch": 519,
+      "best_val_wer": 0.04556149732620321,
+      "best_val_cer": 0.02824761741220915,
+      "final_ep799_val_wer": 0.04770053475935829
+    },
+    "sirloin_v31_medium_w025_s1_s42": {
+      "model_kind": "causal_fettuccine_whisper",
+      "note": "Causal streaming SIRLOIN v3.1 Medium student (not an offline bidirectional teacher); stopped at epoch 91/140 with val WER 7.53% at epoch 89.",
+      "last_logged_epoch": 91,
+      "last_val_epoch": 89,
+      "last_val_wer": 0.07529411764705882
+    }
+  },
+  "speed_audit_gpu_7_42": {
+    "nccl_8gpu_128mb_fp32_allreduce_p2p_disabled_ms": 189.26,
+    "nccl_8gpu_128mb_fp32_allreduce_p2p_enabled_ms": 55.03,
+    "nccl_8gpu_64mb_bf16_allreduce_p2p_enabled_ms": 27.53,
+    "nccl_8gpu_3float_metrics_allreduce_ms": 0.09,
+    "cpu_prep_16_trials_ms_per_step": 24.70,
+    "cpu_prep_2_trials_ms_per_step": 2.63,
+    "bit_pt29_torch_version": "2.4.1+cu118 (module load conda/pytorch/2.9.1 defaults to pytorch-2.4.1; bit-pt29 was created from 2.4.1)",
+    "cvmfs_pytorch_291_direct": "2.9.1+cu128 (available at /cvmfs/hpc.ucdavis.edu/sw/conda/environments/pytorch-2.9.1/bin/python; transformers/h5py/torchao not installed there)",
+    "torchao_available": false
+  },
+  "local_tests": {
+    "test_medium_teacher_py": "5 passed in 9.34s (transformers==4.48.2, including sharded DDP CPU prep + epoch-end metrics reduction)",
+    "existing_fettuccine_suites": "141 passed, 6 skipped (1 pre-existing 9.7e-11 fp32 ULP diff on macOS ARM64 torch 2.16 CPU SDPA backward)"
+  },
+  "runs": {
+    "t15_all45_medium_2560_s42": {
+      "status": "running",
+      "slurm_job_id": "1910059",
+      "node": "gpu-7-54",
+      "gpus": "8x NVIDIA RTX 6000 Ada 48GB (NCCL_P2P_DISABLE=0 + sharded CPU prep + epoch-end metrics allreduce)",
+      "hf_model": "openai/whisper-medium.en",
+      "seed": 42,
+      "single_gelu": false,
+      "extend_encoder_positions": 2560,
+      "adapter_widths": [1024, 512, 256, 128],
+      "lora_rank": 16,
+      "lora_dropout": 0.30,
+      "lr_adapter": 0.0004,
+      "lr_lora": 0.00015,
+      "lr_min": 1e-06,
+      "warmup_epochs": 8,
+      "lora_start_epoch": 15,
+      "epochs": 200,
+      "ema_decay": 0.9992,
+      "aux_ctc_type": "phoneme41",
+      "aux_ctc_weight": 0.25,
+      "day_input_mode": "shift_scale_ortho",
+      "day_identity_dropout": 0.1,
+      "batch_size": 16,
+      "micro_batch_size": 2,
+      "measured_epoch_wall_s_8gpu_p2p_disabled": 189.1,
+      "measured_epoch_wall_s_8gpu_p2p_enabled": 139.54,
+      "eta_hours_remaining": 6.0,
+      "franklin_dir": "/group/dastarrgrp/molinz/bit-experiments/checkpoints/t15_all45_medium_2560_s42",
+      "gdrive_dir": "gdrive:BIT/paper1/checkpoints/t15_all45_medium_2560_s42",
+      "best_val_epoch": 39,
+      "best_val_wer": 0.07165775401069518,
+      "best_val_cer": 0.046621447583068604,
+      "latest_train_epoch": {
+        "epoch": 40,
+        "loss": 1.729838971306782,
+        "ce_loss": 1.0715806944756814,
+        "ctc_loss": 2.633033108888286,
+        "wall_s": 139.54
+      },
+      "val_history": [
+        {"epoch": 9, "trials": 713, "wer": 1.2487700534759358, "cer": 0.8536533012792994},
+        {"epoch": 19, "trials": 713, "wer": 1.1931550802139037, "cer": 0.8623679917575341},
+        {"epoch": 29, "trials": 713, "wer": 0.09668449197860962, "cer": 0.066454881085258},
+        {"epoch": 39, "trials": 713, "wer": 0.07165775401069518, "cer": 0.046621447583068604}
+      ]
+    },
+    "t15_all45_medium_2560_singlegelu_s43": {
+      "status": "dropped_per_user_directive",
+      "note": "Cancelled jobs 1909986/1909989 and purged local Franklin + partial Drive directories."
+    }
+  }
+}

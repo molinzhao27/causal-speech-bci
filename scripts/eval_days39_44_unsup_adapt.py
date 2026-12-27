@@ -266,6 +266,60 @@ def transform_with_shrinkage_moments(
     return y.to(raw.dtype)
 
 
+def _past_day_transform(trials, days, ref_mean, ref_std, *, alpha, tau_mu, tau_sigma):
+    """One chronological pass. Reference moments must be from training only.
+
+    Supply one fixed reference pair or dictionaries indexed by recording day.
+    All statistics are updated *after* emitting the current turn.
+    """
+    previous = None
+    count = 0
+    result = []
+    for raw, day in zip(trials, days, strict=True):
+        day = int(day)
+        if previous is not None and day < previous:
+            raise ValueError("Expected chronological recording days")
+        if day != previous:
+            previous, count = day, 0
+            rm, rs = (v[day] if isinstance(v, dict) else v for v in (ref_mean, ref_std))
+            rm, rs = rm.detach().cpu().double(), rs.detach().cpu().double()
+            total, squares = torch.zeros_like(rm), torch.zeros_like(rm)
+        if not count:
+            result.append(raw.clone())
+        else:
+            mean = total / count
+            var = (squares / count - mean.square()).clamp_min(0)
+            if alpha is not None:
+                result.append(transform_with_shrinkage_moments(raw, mean, var.sqrt(), rm, rs, alpha))
+            else:
+                # RMS diagonal Mahalanobis distance across prior frames and
+                # channels. D is about one under the reference distribution.
+                ref_var = rs.square()
+                distance = ((var + (mean - rm).square()) / ref_var.clamp_min(1e-12)).mean().sqrt()
+                gate = ((distance - 1.05) / 0.60).clamp(0, 1)
+                mu = rm + gate * count / (count + tau_mu) * (mean - rm)
+                v = ref_var + gate * count / (count + tau_sigma) * (var - ref_var)
+                gain = torch.where(ref_var > 1e-12, rs / v.clamp_min(1e-12).sqrt(), 1.)
+                result.append(raw * gain.to(raw) + (rm - mu * gain).to(raw))
+        frames = raw.detach().cpu().double()
+        total += frames.sum(0)
+        squares += frames.square().sum(0)
+        count += len(raw)
+    return result
+
+
+def mm_causal_day(trials, days, ref_mean, ref_std, *, alpha=0.75):
+    """Day-cumulative fixed-shrinkage input transform for Whisper or CTC."""
+    return _past_day_transform(trials, days, ref_mean, ref_std, alpha=alpha, tau_mu=0, tau_sigma=0)
+
+
+def causal_day_hierarchical_adapt(trials, days, ref_mean, ref_std, *, tau_mu=250, tau_sigma=1500):
+    """Apply drift-gated, count-shrunk moments from earlier turns of the same day."""
+    if min(tau_mu, tau_sigma) <= 0:
+        raise ValueError("Expected positive moment shrinkage counts")
+    return _past_day_transform(trials, days, ref_mean, ref_std, alpha=None, tau_mu=tau_mu, tau_sigma=tau_sigma)
+
+
 def chronological_order(
     trial_indices: Sequence[int],
     blocks: Sequence[int] | np.ndarray,
@@ -1128,24 +1182,28 @@ def main(argv: Sequence[str] | None = None) -> int:
     alphas = [float(x) for x in args.alphas.split(",") if x.strip()]
     device = torch.device(args.device)
 
-    print(f"[adapt] Loading checkpoint from {args.checkpoint_dir} on {device}...", flush=True)
-    model, tokenizer, info, ckpt_sha = load_soup3_model(
-        args.checkpoint_dir, device, ckpt_name=args.ckpt_name, backbone_dir=args.backbone_dir
-    )
-
     # Optional Wave-4 Qwen2B LM lookup (ONLY text -> logprob, zero references!) for unsupervised pseudo-label ranking
     w8_text_lookup: dict[str, float] = {}
-    if args.wave4_json.exists():
-        w4 = json.loads(args.wave4_json.read_text())
+    if not args.wave4_json.is_file():
+        raise ValueError("Causal adaptation requires Wave-4 physical trial metadata")
+    w4 = json.loads(args.wave4_json.read_text())
+    with h5py.File(args.cache, "r") as f:
+        train = fd.CacheSplit(f, "train")
+        val = fd.CacheSplit(f, "val")
+        physical = fd.verified_t15_val_trials(val, w4)
+        print(f"[adapt] Loading checkpoint from {args.checkpoint_dir} on {device}...", flush=True)
+        model, tokenizer, info, ckpt_sha = load_soup3_model(
+            args.checkpoint_dir, device, ckpt_name=args.ckpt_name, backbone_dir=args.backbone_dir
+        )
+
+        train.preload()
+        val.preload()
         for r, n in zip(w4["ledger"]["trials"], w4["nbest"]["trials"], strict=True):
             for j, lp in zip(n["lm_text"], n["w8"]["period"], strict=True):
                 txt = r["text"][j]
                 if txt:
                     w8_text_lookup[txt] = float(lp)
 
-    with h5py.File(args.cache, "r") as f:
-        train = fd.CacheSplit(f, "train").preload()
-        val = fd.CacheSplit(f, "val").preload()
         bg_day = int(min(train.days.tolist()))
 
         # Compute frozen silence background decoder once (64 zero bins on earliest train day)
@@ -1165,7 +1223,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         target_by_day: dict[int, list[int]] = {}
         for d in target_days:
             v_idx = val.indices([d])
-            target_by_day[d] = chronological_order(v_idx, val.blocks, val.trials)
+            target_by_day[d] = chronological_order(v_idx, val.blocks, physical)
 
         target_ids = [i for d in target_days for i in target_by_day[d]]
         refs_target = {i: val.reference(i) for i in target_ids}
@@ -1192,9 +1250,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         arm_meta["baseline_zero_shot"] = {"setting": "baseline"}
 
         # 1. Arm 1: Target-block shrinkage moment matching (causal past-turn & offline unlabeled block)
-        for mode in ("causal", "offline"):
+        for mode, group_by_block in (("causal", True), ("causal", False), ("offline", True)):
             for alpha in alphas:
-                arm_name = f"mm_{mode}_a{alpha:g}"
+                suffix = "" if group_by_block else "_day"
+                arm_name = f"mm_{mode}{suffix}_a{alpha:g}"
                 print(f"[adapt] Running {arm_name}...", flush=True)
                 out_map: dict[int, dict[str, Any]] = {}
                 for d in target_days:
@@ -1204,13 +1263,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                     ref_m, ref_s = train_moments[d]
                     out_d = run_moment_matching_arm(
                         model, tokenizer, raw_d, d, blk_d, ref_m, ref_s, background,
-                        alpha=alpha, mode=mode, group_by_block=True,
+                        alpha=alpha, mode=mode, group_by_block=group_by_block,
                         c_beam=args.c_beam, f_beam=args.f_beam, max_tokens=args.max_tokens,
                     )
                     for i, row in zip(ids_d, out_d, strict=True):
                         out_map[i] = row
                 arms_output[arm_name] = out_map
-                arm_meta[arm_name] = {"setting": mode, "alpha": alpha, "group_by_block": True}
+                arm_meta[arm_name] = {"setting": mode, "alpha": alpha, "group_by_block": group_by_block}
 
         # Also test day-level offline moment matching at alpha=0.5 & 0.75 (in case multi-block days share drift)
         for alpha in (0.5, 0.75):
@@ -1294,7 +1353,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         days0_38_check = {}
         if args.verify_days0_38:
             early_days = [d for d in all_val_days if d < 39]
-            early_ids = [i for d in early_days for i in chronological_order(val.indices([d]), val.blocks, val.trials)]
+            early_ids = [i for d in early_days for i in chronological_order(val.indices([d]), val.blocks, physical)]
             refs_early = {i: val.reference(i) for i in early_ids}
             days_early = {i: int(val.days[i]) for i in early_ids}
 
@@ -1318,7 +1377,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             ]:
                 out_early: dict[int, dict[str, Any]] = {}
                 for d in early_days:
-                    ids_d = chronological_order(val.indices([d]), val.blocks, val.trials)
+                    ids_d = chronological_order(val.indices([d]), val.blocks, physical)
                     raw_d = [val.spikes(i) for i in ids_d]
                     blk_d = [int(val.blocks[i]) for i in ids_d]
                     ref_m, ref_s = train_moments[d]
@@ -1330,7 +1389,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     else:
                         out_d = run_moment_matching_arm(
                             model, tokenizer, raw_d, d, blk_d, ref_m, ref_s, background,
-                            alpha=alpha, mode=mode, group_by_block=True,
+                            alpha=alpha, mode=mode, group_by_block=arm_meta[tag]["group_by_block"],
                             c_beam=8, f_beam=8, max_tokens=args.max_tokens,
                         )
                     for i, row in zip(ids_d, out_d, strict=True):

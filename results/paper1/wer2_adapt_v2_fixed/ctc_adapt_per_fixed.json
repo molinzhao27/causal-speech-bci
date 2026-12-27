@@ -1,0 +1,312 @@
+{
+  "val_only": true,
+  "chronology": "verified_t15_val_trials",
+  "modes": {
+    "none": {
+      "gru_d768_s42": {
+        "all": {
+          "trials": 713,
+          "edits": 1528,
+          "phonemes": 20460,
+          "per_pct": 7.468
+        },
+        "days_0_38": {
+          "trials": 629,
+          "edits": 1216,
+          "phonemes": 18019,
+          "per_pct": 6.748
+        },
+        "days_39_44": {
+          "trials": 84,
+          "edits": 312,
+          "phonemes": 2441,
+          "per_pct": 12.782
+        }
+      },
+      "gru_d1024_s43": {
+        "all": {
+          "trials": 713,
+          "edits": 1497,
+          "phonemes": 20460,
+          "per_pct": 7.317
+        },
+        "days_0_38": {
+          "trials": 629,
+          "edits": 1177,
+          "phonemes": 18019,
+          "per_pct": 6.532
+        },
+        "days_39_44": {
+          "trials": 84,
+          "edits": 320,
+          "phonemes": 2441,
+          "per_pct": 13.109
+        }
+      },
+      "conf_k15_s42": {
+        "all": {
+          "trials": 713,
+          "edits": 1326,
+          "phonemes": 20460,
+          "per_pct": 6.481
+        },
+        "days_0_38": {
+          "trials": 629,
+          "edits": 1065,
+          "phonemes": 18019,
+          "per_pct": 5.91
+        },
+        "days_39_44": {
+          "trials": 84,
+          "edits": 261,
+          "phonemes": 2441,
+          "per_pct": 10.692
+        }
+      },
+      "conf_k31_s43": {
+        "all": {
+          "trials": 713,
+          "edits": 1338,
+          "phonemes": 20460,
+          "per_pct": 6.54
+        },
+        "days_0_38": {
+          "trials": 629,
+          "edits": 1066,
+          "phonemes": 18019,
+          "per_pct": 5.916
+        },
+        "days_39_44": {
+          "trials": 84,
+          "edits": 272,
+          "phonemes": 2441,
+          "per_pct": 11.143
+        }
+      },
+      "ensemble_sequence": {
+        "all": {
+          "trials": 713,
+          "edits": 1123,
+          "phonemes": 20460,
+          "per_pct": 5.489
+        },
+        "days_0_38": {
+          "trials": 629,
+          "edits": 893,
+          "phonemes": 18019,
+          "per_pct": 4.956
+        },
+        "days_39_44": {
+          "trials": 84,
+          "edits": 230,
+          "phonemes": 2441,
+          "per_pct": 9.422
+        }
+      }
+    },
+    "causal": {
+      "gru_d768_s42": {
+        "all": {
+          "trials": 713,
+          "edits": 1538,
+          "phonemes": 20460,
+          "per_pct": 7.517
+        },
+        "days_0_38": {
+          "trials": 629,
+          "edits": 1216,
+          "phonemes": 18019,
+          "per_pct": 6.748
+        },
+        "days_39_44": {
+          "trials": 84,
+          "edits": 322,
+          "phonemes": 2441,
+          "per_pct": 13.191
+        }
+      },
+      "gru_d1024_s43": {
+        "all": {
+          "trials": 713,
+          "edits": 1503,
+          "phonemes": 20460,
+          "per_pct": 7.346
+        },
+        "days_0_38": {
+          "trials": 629,
+          "edits": 1177,
+          "phonemes": 18019,
+          "per_pct": 6.532
+        },
+        "days_39_44": {
+          "trials": 84,
+          "edits": 326,
+          "phonemes": 2441,
+          "per_pct": 13.355
+        }
+      },
+      "conf_k15_s42": {
+        "all": {
+          "trials": 713,
+          "edits": 1329,
+          "phonemes": 20460,
+          "per_pct": 6.496
+        },
+        "days_0_38": {
+          "trials": 629,
+          "edits": 1065,
+          "phonemes": 18019,
+          "per_pct": 5.91
+        },
+        "days_39_44": {
+          "trials": 84,
+          "edits": 264,
+          "phonemes": 2441,
+          "per_pct": 10.815
+        }
+      },
+      "conf_k31_s43": {
+        "all": {
+          "trials": 713,
+          "edits": 1348,
+          "phonemes": 20460,
+          "per_pct": 6.588
+        },
+        "days_0_38": {
+          "trials": 629,
+          "edits": 1066,
+          "phonemes": 18019,
+          "per_pct": 5.916
+        },
+        "days_39_44": {
+          "trials": 84,
+          "edits": 282,
+          "phonemes": 2441,
+          "per_pct": 11.553
+        }
+      },
+      "ensemble_sequence": {
+        "all": {
+          "trials": 713,
+          "edits": 1120,
+          "phonemes": 20460,
+          "per_pct": 5.474
+        },
+        "days_0_38": {
+          "trials": 629,
+          "edits": 893,
+          "phonemes": 18019,
+          "per_pct": 4.956
+        },
+        "days_39_44": {
+          "trials": 84,
+          "edits": 227,
+          "phonemes": 2441,
+          "per_pct": 9.299
+        }
+      }
+    },
+    "offline": {
+      "gru_d768_s42": {
+        "all": {
+          "trials": 713,
+          "edits": 1514,
+          "phonemes": 20460,
+          "per_pct": 7.4
+        },
+        "days_0_38": {
+          "trials": 629,
+          "edits": 1216,
+          "phonemes": 18019,
+          "per_pct": 6.748
+        },
+        "days_39_44": {
+          "trials": 84,
+          "edits": 298,
+          "phonemes": 2441,
+          "per_pct": 12.208
+        }
+      },
+      "gru_d1024_s43": {
+        "all": {
+          "trials": 713,
+          "edits": 1489,
+          "phonemes": 20460,
+          "per_pct": 7.278
+        },
+        "days_0_38": {
+          "trials": 629,
+          "edits": 1177,
+          "phonemes": 18019,
+          "per_pct": 6.532
+        },
+        "days_39_44": {
+          "trials": 84,
+          "edits": 312,
+          "phonemes": 2441,
+          "per_pct": 12.782
+        }
+      },
+      "conf_k15_s42": {
+        "all": {
+          "trials": 713,
+          "edits": 1328,
+          "phonemes": 20460,
+          "per_pct": 6.491
+        },
+        "days_0_38": {
+          "trials": 629,
+          "edits": 1065,
+          "phonemes": 18019,
+          "per_pct": 5.91
+        },
+        "days_39_44": {
+          "trials": 84,
+          "edits": 263,
+          "phonemes": 2441,
+          "per_pct": 10.774
+        }
+      },
+      "conf_k31_s43": {
+        "all": {
+          "trials": 713,
+          "edits": 1337,
+          "phonemes": 20460,
+          "per_pct": 6.535
+        },
+        "days_0_38": {
+          "trials": 629,
+          "edits": 1066,
+          "phonemes": 18019,
+          "per_pct": 5.916
+        },
+        "days_39_44": {
+          "trials": 84,
+          "edits": 271,
+          "phonemes": 2441,
+          "per_pct": 11.102
+        }
+      },
+      "ensemble_sequence": {
+        "all": {
+          "trials": 713,
+          "edits": 1111,
+          "phonemes": 20460,
+          "per_pct": 5.43
+        },
+        "days_0_38": {
+          "trials": 629,
+          "edits": 893,
+          "phonemes": 18019,
+          "per_pct": 4.956
+        },
+        "days_39_44": {
+          "trials": 84,
+          "edits": 218,
+          "phonemes": 2441,
+          "per_pct": 8.931
+        }
+      }
+    }
+  }
+}

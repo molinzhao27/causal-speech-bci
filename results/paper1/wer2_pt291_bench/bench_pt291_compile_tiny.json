@@ -1,0 +1,293 @@
+{
+  "timestamp_utc": "2026-12-27T06:18:36Z",
+  "scope": "synthetic_t15_val_only",
+  "val_only": true,
+  "seed": 42,
+  "tiny": true,
+  "length_bucket_mult": 16,
+  "warmup_steps": 1,
+  "bench_steps": 2,
+  "environment": {
+    "hostname": "molins-mac-mini",
+    "python_version": "3.12.16",
+    "torch_version": "2.16.0",
+    "torch_file": "/Users/molin/.t3/projects/bit-experiments/.venv/lib/python3.12/site-packages/torch/__init__.py",
+    "transformers_version": "4.48.2",
+    "peft_version": "unavailable",
+    "triton_version": "unavailable",
+    "gpu_name": null,
+    "compute_capability": null,
+    "vram_gb": null,
+    "cuda_version": null,
+    "device_label": "CPU (arm64)",
+    "autocast_dtype": "float32",
+    "compile_backend": "aot_eager"
+  },
+  "all_parity_passed": true,
+  "benchmarks": [
+    {
+      "name": "fettuccine_small_2560",
+      "model": {
+        "family": "FettuccineWhisper",
+        "variant": "small",
+        "d_model": 64,
+        "layers": 2,
+        "heads": 4,
+        "in_channels": 512,
+        "static_T": 64,
+        "widths": [
+          64,
+          32,
+          16,
+          8
+        ],
+        "lora_rank": 4,
+        "single_gelu": true,
+        "vocab_size": 256,
+        "eos_token_id": 254,
+        "prompt": [
+          255,
+          10,
+          11
+        ],
+        "expected_encoder_dynamic": false,
+        "expected_decoder_dynamic": true
+      },
+      "batch_meta": {
+        "batch_size": 2,
+        "static_T": 64
+      },
+      "compiled_hooks": {
+        "_compiled_adapter_fn": true,
+        "_compiled_fast_encoder": true,
+        "_compiled_fast_decoder": true,
+        "clean_state_dict_keys": true
+      },
+      "parity": {
+        "passed": true,
+        "loss_finite": true,
+        "all_grads_finite": true,
+        "eager_loss": 10.611419,
+        "compiled_loss": 10.611419,
+        "loss_abs_diff": 0.0,
+        "loss_rel_diff": 0.0,
+        "n_grad_params": 106,
+        "max_grad_abs_diff": 1.49e-08,
+        "max_grad_rel_diff": 1.183e-07,
+        "worst_grad_param": "adapter.project.bias",
+        "median_grad_cos_sim": 1.0,
+        "min_grad_cos_sim": 1.0,
+        "tolerances": {
+          "loss_abs": 0.0001,
+          "loss_rel": 0.0001,
+          "min_cos_sim": 0.9999
+        }
+      },
+      "eager": {
+        "warmup_total_s": 0.0192,
+        "median_step_ms": 14.515,
+        "mean_step_ms": 14.515,
+        "p90_step_ms": 14.992,
+        "samples_per_sec": 137.79,
+        "peak_vram_gb": null,
+        "step_times_ms": [
+          14.039,
+          14.992
+        ]
+      },
+      "compiled": {
+        "warmup_total_s": 0.6201,
+        "median_step_ms": 16.046,
+        "mean_step_ms": 16.046,
+        "p90_step_ms": 16.251,
+        "samples_per_sec": 124.64,
+        "peak_vram_gb": null,
+        "step_times_ms": [
+          16.251,
+          15.841
+        ]
+      },
+      "speedup": 0.9046
+    },
+    {
+      "name": "fettuccine_medium_2560",
+      "model": {
+        "family": "FettuccineWhisper",
+        "variant": "medium",
+        "d_model": 96,
+        "layers": 3,
+        "heads": 4,
+        "in_channels": 512,
+        "static_T": 64,
+        "widths": [
+          96,
+          48,
+          24,
+          12
+        ],
+        "lora_rank": 4,
+        "single_gelu": false,
+        "vocab_size": 256,
+        "eos_token_id": 254,
+        "prompt": [
+          255,
+          10,
+          11
+        ],
+        "expected_encoder_dynamic": false,
+        "expected_decoder_dynamic": true
+      },
+      "batch_meta": {
+        "batch_size": 2,
+        "static_T": 64
+      },
+      "compiled_hooks": {
+        "_compiled_adapter_fn": true,
+        "_compiled_fast_encoder": true,
+        "_compiled_fast_decoder": true,
+        "clean_state_dict_keys": true
+      },
+      "parity": {
+        "passed": true,
+        "loss_finite": true,
+        "all_grads_finite": true,
+        "eager_loss": 11.10111,
+        "compiled_loss": 11.10111,
+        "loss_abs_diff": 0.0,
+        "loss_rel_diff": 0.0,
+        "n_grad_params": 114,
+        "max_grad_abs_diff": 1.49e-08,
+        "max_grad_rel_diff": 1.391e-07,
+        "worst_grad_param": "adapter.project.bias",
+        "median_grad_cos_sim": 1.0,
+        "min_grad_cos_sim": 1.0,
+        "tolerances": {
+          "loss_abs": 0.0001,
+          "loss_rel": 0.0001,
+          "min_cos_sim": 0.9999
+        }
+      },
+      "eager": {
+        "warmup_total_s": 0.0176,
+        "median_step_ms": 17.127,
+        "mean_step_ms": 17.127,
+        "p90_step_ms": 17.196,
+        "samples_per_sec": 116.78,
+        "peak_vram_gb": null,
+        "step_times_ms": [
+          17.057,
+          17.196
+        ]
+      },
+      "compiled": {
+        "warmup_total_s": 0.7374,
+        "median_step_ms": 17.667,
+        "mean_step_ms": 17.667,
+        "p90_step_ms": 17.866,
+        "samples_per_sec": 113.21,
+        "peak_vram_gb": null,
+        "step_times_ms": [
+          17.866,
+          17.468
+        ]
+      },
+      "speedup": 0.9694
+    },
+    {
+      "name": "causal_small_varlen",
+      "model": {
+        "family": "CausalFettuccineWhisper",
+        "variant": "small_varlen",
+        "d_model": 64,
+        "layers": 2,
+        "heads": 4,
+        "in_channels": 512,
+        "max_source_positions": 128,
+        "varlen_range": [
+          32,
+          96
+        ],
+        "widths": [
+          64,
+          32,
+          16,
+          8
+        ],
+        "lora_rank": 4,
+        "unet_causal_mode": "frame_ln",
+        "prefix_sink_bins": 4,
+        "vocab_size": 256,
+        "eos_token_id": 254,
+        "prompt": [
+          255,
+          10,
+          11
+        ],
+        "expected_encoder_dynamic": true,
+        "expected_decoder_dynamic": true
+      },
+      "batch_meta": {
+        "length_bucket_mult": 16,
+        "pool_size": 32,
+        "mean_padding_waste": 0.0145,
+        "distinct_batch_max_lengths": 3,
+        "sample_batch_max_lengths": [
+          35,
+          55,
+          62
+        ]
+      },
+      "compiled_hooks": {
+        "_compiled_adapter_fn": true,
+        "_compiled_fast_enc_stack": true,
+        "_compiled_fast_decoder": true,
+        "clean_state_dict_keys": true
+      },
+      "parity": {
+        "passed": true,
+        "loss_finite": true,
+        "all_grads_finite": true,
+        "eager_loss": 16.542919,
+        "compiled_loss": 16.542919,
+        "loss_abs_diff": 0.0,
+        "loss_rel_diff": 0.0,
+        "n_grad_params": 111,
+        "max_grad_abs_diff": 1.192e-07,
+        "max_grad_rel_diff": 6.154e-07,
+        "worst_grad_param": "adapter.refine.3.0.weight",
+        "median_grad_cos_sim": 1.0,
+        "min_grad_cos_sim": 1.0,
+        "tolerances": {
+          "loss_abs": 0.0001,
+          "loss_rel": 0.0001,
+          "min_cos_sim": 0.9999
+        }
+      },
+      "eager": {
+        "warmup_total_s": 0.0149,
+        "median_step_ms": 15.184,
+        "mean_step_ms": 15.184,
+        "p90_step_ms": 15.189,
+        "samples_per_sec": 131.72,
+        "peak_vram_gb": null,
+        "step_times_ms": [
+          15.189,
+          15.178
+        ]
+      },
+      "compiled": {
+        "warmup_total_s": 2.1563,
+        "median_step_ms": 259.029,
+        "mean_step_ms": 259.029,
+        "p90_step_ms": 501.861,
+        "samples_per_sec": 7.72,
+        "peak_vram_gb": null,
+        "step_times_ms": [
+          501.861,
+          16.197
+        ]
+      },
+      "speedup": 0.0586
+    }
+  ]
+}

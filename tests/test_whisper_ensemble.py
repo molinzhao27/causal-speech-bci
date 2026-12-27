@@ -501,8 +501,10 @@ def test_train_folds_learn_teacher_and_cannot_see_validation():
     assert phase.fit_ranker(rows, meta, ("T", "bgT"), close_weight=True)["fit"]["double_weight_trials"] == 20
     with pytest.raises(ValueError, match="Only train"):
         phase.fit_ranker([*rows[:-1], rows[-1] | {"split": "val"}], meta, ("T",))
+    with pytest.raises(ValueError, match="18"):
+        phase.fit_ranker(rows, meta, ["gate"] + [f"f{i}" for i in range(15)])
     with pytest.raises(ValueError, match="12"):
-        phase.fit_ranker(rows, meta, ["gate"] + list(range(9)))
+        phase.fit_ranker(rows, meta, ["gate"] + [f"f{i}" for i in range(9)], max_dof=12)
     with pytest.raises(ValueError, match="exactly"):
         phase.fit_ranker(rows[:-1], meta, ("T",))
 
@@ -669,8 +671,8 @@ def test_cross_family_threshold_and_temperature_are_train_fitted():
     result = phase.fit_ranker(rows, meta, ("xgate",))
     assert 0.0 < result["weights"][0] <= 0.60000001
     assert result["gate_threshold"] == np.quantile(np.arange(1, 21), 0.875)
-    with pytest.raises(ValueError, match="12"):
-        phase.fit_ranker(rows, meta, ["xgate"] + list(range(9)))
+    with pytest.raises(ValueError, match="18"):
+        phase.fit_ranker(rows, meta, ["xgate"] + [f"f{i}" for i in range(15)])
 
 
 def test_noise_pilot_matches_unlabelled_gap_distribution_and_is_deterministic():
@@ -770,3 +772,372 @@ def test_complete_experiments_and_metrics_on_synthetic_candidates(tmp_path):
     assert "days 0–33" in report and "outside the original pool" in report
     phase.write_json(tmp_path / "ledger.json", summary)
     assert json.loads((tmp_path / "ledger.json").read_text())["arms"] == done["arms"]
+
+
+def test_multiple_extra_teachers_all_included_and_dead_M_droppable():
+    rows, meta = synthetic_calibration()
+    # Make T, R, M, X0 uninformative/misleading while X1 and X2 carry the true acoustic signal.
+    for row in rows:
+        row["lp"]["T"] = [-2.0, -2.0, -2.0, -2.0]
+        row["lp"]["bgT"] = [-3.0] * 4
+        row["lp"]["R"] = [-2.0] * 4
+        row["lp"]["M"] = [-2.0] * 4
+        row["lp"]["X0"] = [-2.0] * 4
+        row["lp"]["bgX0"] = [-3.0] * 4
+        row["lp"]["X1"] = [-18.0, -0.05, -0.1, -0.1]
+        row["lp"]["bgX1"] = [-5.0, -2.0, -2.0, -2.0]
+        # X2 deliberately omits bgX2 to verify optional bgX* handling.
+        row["lp"]["X2"] = [-14.0, -0.1, -0.15, -0.15]
+        a, b = row["texts"][:2]
+        row["cross"] = {a: (-4.5, -4.5), b: (-5.5, -5.5)}
+        for arm in ("F32", "T32", "R32", "M32", "E", "X032", "X132", "X232"):
+            row["beam"][arm] = [1]
+    models, primary = phase.fit_catalog(rows, meta)
+    assert {"X0", "X1", "X2", "extra", "extra_nom", "extra_gate", "extra_family", "extra_scaled", "integrated", "integrated_scaled"}.issubset(models)
+    for key in ("extra", "extra_nom", "extra_gate", "extra_family", "extra_scaled", "integrated", "integrated_scaled"):
+        names = models[key]["names"]
+        assert {"X0", "bgX0", "X1", "bgX1", "X2"}.issubset(names), f"{key} dropped extra teacher: {names}"
+        assert "bgX2" not in names
+        dof = len(names) + bool(set(names) & {"gate", "xgate"}) + 2
+        assert dof <= phase.MAX_RANKER_DOF
+    # Dead M/bgM are cleanly dropped in extra_nom, extra_family, extra_scaled, integrated, integrated_scaled.
+    for key in ("extra_nom", "extra_family", "extra_scaled", "integrated", "integrated_scaled"):
+        assert "M" not in models[key]["names"] and "bgM" not in models[key]["names"]
+    # X1/X2 drive OOF MBR to 0 even though X0 and T/R/M are flat.
+    assert models["extra"]["train_oof_mbr_edits"] == 0
+    assert models["extra_scaled"]["train_oof_mbr_edits"] == 0
+    assert models["integrated_scaled"]["train_oof_mbr_edits"] == 0
+    w_extra = dict(zip(models["extra"]["names"], models["extra"]["weights"], strict=True))
+    assert w_extra["X1"] > 0.0 and w_extra["X2"] > 0.0
+    # select_pool exposes the clean offline-teacher union C32+F8+T32+X032+X132+X232.
+    gen = phase.select_pool(rows, meta, models, primary)
+    assert "C32+F8+T32+X032+X132+X232" in gen["totals"]
+    # experiment_plan registers all X0..X2 and scaled/nom arms.
+    plans = phase.experiment_plan(rows, models, primary)
+    for expected in ("B.X1", "D.X2", "B.extra_nom", "B.extra_scaled", "union.extra_scaled", "union.integrated_scaled"):
+        assert expected in plans
+
+
+def test_unfrozen_lm_and_word_scaling_beats_060_ceiling():
+    rows, meta = synthetic_calibration()
+    # Multi-teacher acoustic scale favors wrong 2-word `a` over right 3-word `b` by ~10 nats,
+    # while cross-family LM strongly prefers `b` (+12 nats vs `a`) and Qwen prefers `b` (+8 nats).
+    for row in rows:
+        a, b = row["texts"][:2]
+        row["lp"]["C"] = [-0.5, -8.5, -9.0, -9.0]
+        row["lp"]["F"] = [-0.5, -8.5, -9.0, -9.0]
+        row["lp"]["T"] = [-0.5, -4.5, -5.0, -5.0]
+        row["lp"]["R"] = [-0.5, -4.5, -5.0, -5.0]
+        row["lp"]["M"] = [-0.5, -4.5, -5.0, -5.0]
+        row["lm"] = {a: -12.0, b: -4.0}
+        row["cross"] = {a: (-18.0, -18.0), b: (-2.0, -2.0)}
+    frozen_fam = phase.fit_ranker(rows, meta, ("T", "bgT", "R", "bgR", "M", "bgM", "L12", "L6", "family"))
+    scaled_fam = phase.fit_ranker(
+        rows, meta, ("T", "bgT", "R", "bgR", "M", "bgM", "L12", "L6", "family", "qwen", "words")
+    )
+    w_frozen = dict(zip(frozen_fam["names"], frozen_fam["weights"], strict=True))
+    w_scaled = dict(zip(scaled_fam["names"], scaled_fam["weights"], strict=True))
+    # Frozen TRMfamily hits the 0.60 ceiling on family; scaled unfreezes total LM (>0.60) and words.
+    assert w_frozen["family"] <= 0.6000001
+    assert scaled_fam.get("unfreeze_lm") is True
+    assert 0.60 + w_scaled["qwen"] > 0.60
+    assert w_scaled["family"] > 0.60 or w_scaled["qwen"] > 0.40 or w_scaled["words"] > 0.0
+    assert scaled_fam["train_oof_mbr_edits"] <= frozen_fam["train_oof_mbr_edits"]
+    assert scaled_fam["train_oof_mbr_edits"] == 0
+    # Legacy calibrated (no cross/extra/ctc) keeps legacy qwen <= 0.40 bound.
+    legacy_cal = phase.fit_ranker(rows, meta, ("T", "bgT", "R", "M", "L12", "L6", "gate", "words", "qwen"))
+    assert "unfreeze_lm" not in legacy_cal
+    w_cal = dict(zip(legacy_cal["names"], legacy_cal["weights"], strict=True))
+    assert -0.4000001 <= w_cal["qwen"] <= 0.4000001
+
+
+def test_multi_ctc_sidecars_distinct_columns_and_strict_coverage(tmp_path):
+    rows, meta = synthetic_calibration()
+    # Make acoustic teachers flat so only ctc_bpe129 separates b from a.
+    for row in rows:
+        row["lp"]["T"] = [-2.0] * 4
+        row["lp"]["R"] = [-2.0] * 4
+        row["lp"]["M"] = [-2.0] * 4
+        row["lp"]["X0"] = [-2.0] * 4
+        row["lp"]["bgX0"] = [-3.0] * 4
+        row["lp"]["X1"] = [-2.0] * 4
+        row["lp"]["bgX1"] = [-3.0] * 4
+        a, b = row["texts"][:2]
+        row["cross"] = {a: (-4.0, -4.0), b: (-4.0, -4.0)}
+    val_row = rows[0] | {"split": "val", "trial": 0}
+    all_rows = [*rows, val_row]
+    # Write 4 distinct CTC sidecars using both flat rows and per-trial norm_sub/scores formats.
+    specs = [
+        ("phoneme41", False),
+        ("char28", False),
+        ("bpe129", True),
+        ("causal_ctc", False),
+    ]
+    ctc_columns = {}
+    for idx, (stem, informative) in enumerate(specs):
+        path = tmp_path / f"{stem}.json"
+        if idx % 2 == 0:
+            payload = {
+                "val_only": True,
+                "feature_name": stem,
+                "rows": [
+                    {
+                        "split": r["split"],
+                        "trial": r["trial"],
+                        "text": t,
+                        "score": (5.0 if (informative and t == r["texts"][1]) else 0.0),
+                    }
+                    for r in all_rows
+                    for t in dict.fromkeys(r["texts"])
+                    if t
+                ],
+            }
+        else:
+            payload = {
+                "val_only": True,
+                "ctc_type": stem,
+                "trials": [
+                    {
+                        "split": r["split"],
+                        "trial": r["trial"],
+                        "texts": list(dict.fromkeys(r["texts"])),
+                        "norm_sub": [
+                            (5.0 if (informative and t == r["texts"][1]) else 0.0) for t in dict.fromkeys(r["texts"])
+                        ],
+                    }
+                    for r in all_rows
+                ],
+            }
+        phase.write_json(path, payload)
+        loaded = phase.load_sidecar(path, {}, kind="ctc")
+        for raw_name, table in loaded.items():
+            ctc_columns[phase.ctc_feature_name(raw_name)] = table
+    cov = phase.attach_extra_ctc(all_rows, ctc_columns, strict=True)
+    assert set(cov) == {"ctc_phoneme41", "ctc_char28", "ctc_bpe129", "ctc_causal_ctc"}
+    assert phase.extra_ctc_names(all_rows) == ("ctc_bpe129", "ctc_causal_ctc", "ctc_char28", "ctc_phoneme41")
+    models, _ = phase.fit_catalog(rows, meta)
+    assert {"extra_ctc", "integrated", "integrated_scaled"}.issubset(models)
+    for key in ("extra_ctc", "integrated", "integrated_scaled"):
+        names = models[key]["names"]
+        assert {"ctc_bpe129", "ctc_causal_ctc", "ctc_char28", "ctc_phoneme41"}.issubset(names)
+        assert len(names) + bool(set(names) & {"gate", "xgate"}) + 2 <= phase.MAX_RANKER_DOF
+    w_int = dict(zip(models["integrated_scaled"]["names"], models["integrated_scaled"]["weights"], strict=True))
+    assert w_int["ctc_bpe129"] > 0.0
+    assert models["integrated_scaled"]["train_oof_mbr_edits"] == 0
+    # Strict 100% coverage failure reports exact train and val missing counts.
+    bad_table = dict(ctc_columns["ctc_bpe129"])
+    del bad_table[("train", 0, rows[0]["texts"][0])]
+    del bad_table[("val", 0, val_row["texts"][0])]
+    del bad_table[("val", 0, val_row["texts"][1])]
+    with pytest.raises(ValueError, match=r"missing 3/.*train=1/.*val=2/"):
+        phase.attach_extra_ctc(all_rows, {"ctc_bpe129": bad_table}, strict=True)
+    # Global text_scores in a CTC sidecar must be rejected.
+    bad_ctc = tmp_path / "global_ctc.json"
+    phase.write_json(bad_ctc, {"val_only": True, "text_scores": {"hello": 1.0}})
+    with pytest.raises(ValueError, match="per-trial"):
+        phase.load_sidecar(bad_ctc, {}, kind="ctc")
+
+
+def test_cross_family_models_flag_and_custom_attachment(tmp_path):
+    assert phase.resolve_cross_family(None) == phase.CROSS_FAMILY
+    gate_a = phase.resolve_cross_family("olmo2_7b,opt_6_7b,mistral_small_24b,gemma3_12b")
+    assert gate_a == {
+        "olmo2_7b": "allenai/OLMo-2-1124-7B",
+        "opt_6_7b": "facebook/opt-6.7b",
+        "mistral_small_24b": "mistralai/Mistral-Small-24B-Base-2501",
+        "gemma3_12b": "google/gemma-3-12b-pt",
+    }
+    compact = phase.resolve_cross_family("olmo2_1b,opt_1_3b,qwen35_2b_spoken=/local/qwen35_2b_spoken")
+    assert compact == {
+        "olmo2_1b": "allenai/OLMo-2-0425-1B",
+        "opt_1_3b": "facebook/opt-1.3b",
+        "qwen35_2b_spoken": "/local/qwen35_2b_spoken",
+    }
+    parsed = phase.parser().parse_args(
+        [
+            "--val-only",
+            "--stage",
+            "combine",
+            "--cross-family",
+            "--cross-family-models",
+            "olmo2_7b,opt_6_7b,mistral_small_24b,gemma3_12b",
+            "--extra-ctc-json",
+            "a.json",
+            "--extra-ctc-json",
+            "b.json",
+        ]
+    )
+    assert parsed.cross_family_models == "olmo2_7b,opt_6_7b,mistral_small_24b,gemma3_12b"
+    assert [p.name for p in parsed.extra_ctc_json] == ["a.json", "b.json"]
+    with pytest.raises(ValueError, match="Unknown cross-family"):
+        phase.resolve_cross_family("unknown_lm_key")
+    # Attach 4-model cross-family cache and verify exact average + missing-text error.
+    rows = [{"split": "val", "trial": 0, "texts": ["a cat", "the cat"]}]
+    texts = ["a cat", "the cat"]
+    words = ["a", "cat", "the"]
+    manifest_models = {}
+    for idx, (name, model_id) in enumerate(gate_a.items()):
+        p = tmp_path / f"{name}.json"
+        phase.write_json(
+            p,
+            {
+                "model_key": name,
+                "model_id": model_id,
+                "batch_parity_diff": 0.01,
+                "text_scores": {t: -float(idx + 1) for t in texts},
+                "word_scores": {w: -0.5 * float(idx + 1) for w in words},
+            },
+        )
+        manifest_models[name] = {"filename": p.name, "sha256": phase.file_sha256(p), "model_id": model_id}
+    digest = phase.fingerprint({"val_only": True, "texts": texts, "words": words})
+    phase.write_json(tmp_path / "manifest.json", {"val_only": True, "candidate_sha256": digest, "models": manifest_models})
+    phase.attach_cross_lm(rows, tmp_path, models=gate_a)
+    assert rows[0]["cross"]["a cat"] == pytest.approx((-2.5, -2.5))
+    # Requesting default 2-model tuple against a 4-model manifest must fail loudly.
+    with pytest.raises(ValueError, match="different candidates or models"):
+        phase.attach_cross_lm(rows, tmp_path)
+
+
+def test_days39_44_adapt_pools_zero_cross_day_leakage_and_strict_checks(tmp_path):
+    rows, meta = synthetic_calibration()
+    # Build a 4-trial validation cohort: trials 0,1 on days 5,34 (days 0-38); trials 2,3 on days 39,44.
+    val_rows = []
+    for i, day in enumerate((5, 34, 39, 44)):
+        r = rows[i] | {"split": "val", "trial": i, "day": day, "native": rows[i]["lp"], "compressed": [], "timing": {"C32": 0.1}, "span": None}
+        a, b = r["texts"][:2]
+        r["cross"] = {a: (-4.0, -4.0), b: (-5.0, -5.0)}
+        for arm in ("C64", "C128", "F32", "T32", "M32", "R32", "E", "ET", "ER", "EM", "ETM", "nativeC32", "nativeF8"):
+            r["beam"][arm] = [0, 1]
+        val_rows.append(r)
+    refs = [r["texts"][1] for r in val_rows]
+    # Build separate mm_causal_a0.75 (fixes trial 2) and mm_offline_a0.75 (fixes trials 2 & 3).
+    lm_qwen = {}
+    lm_cross = {}
+    adapt_arms = {"mm_causal_a0.75": {}, "mm_offline_a0.75": {}}
+    for arm_name in adapt_arms:
+        for i in (2, 3):
+            a, b = val_rows[i]["texts"][:2]
+            fix = (arm_name == "mm_offline_a0.75") or (i == 2)
+            adapt_arms[arm_name][str(i)] = {
+                "tokens": [[4, 1], [5, 2]],
+                "texts": [a, b],
+                "beam_C32": [0, 1],
+                "beam_F8": [0, 1],
+                "forced_C": [-8.0, -0.5] if fix else [-0.5, -8.0],
+                "forced_F": [-8.0, -0.5] if fix else [-0.5, -8.0],
+                "forced_bg": [-2.0, -2.0],
+            }
+            lm_qwen[a], lm_qwen[b] = -4.0, -6.0
+            lm_cross[a], lm_cross[b] = -4.0, -5.0
+    adapt_path = tmp_path / "adapt.json"
+    payload = {
+        "val_only": True,
+        "target_days": [39, 40, 41, 42, 43, 44],
+        "days": {"2": 39, "3": 44},
+        "references": {"2": "MUST_NOT_BE_READ", "3": "MUST_NOT_BE_READ"},
+        "arms": adapt_arms,
+        "lm_scores": {"qwen35_2b": lm_qwen, "crossfamily_mean": lm_cross},
+    }
+    phase.write_json(adapt_path, payload)
+    loaded = phase.load_days39_44_adapt(adapt_path, val_rows, cross_models=phase.CROSS_FAMILY)
+    assert loaded["target_trials"] == [2, 3]
+    assert list(loaded["arms"]) == ["mm_causal_a0.75", "mm_offline_a0.75"]
+    # Wire into results_for_arms and verify separate causal/offline rows and zero days 0-38 drift.
+    meta.update(train_counts={}, seen_ids=[], fit_n=20, cal_n=20, days39_44_adapt=loaded)
+    models = {
+        "A": {"names": [], "weights": [], "gate_threshold": 0.0, "tau": 1.0, "top_k": None},
+        "family": {
+            "names": ["family"],
+            "weights": [0.2],
+            "gate_threshold": 0.0,
+            "tau": 1.0,
+            "top_k": None,
+            "train_oof_map_edits": 0,
+            "train_oof_mbr_edits": 0,
+        },
+    }
+    plans = {"A": (phase.BASE, "A"), "B.family": (phase.BASE, "family")}
+    base_pool, base = phase.PoolEvaluator(val_rows, meta).predict(phase.BASE, models["A"])
+    ctrl = {"C16_MAP": (base["MAP"], base_pool), "C32_MAP": (base["MAP"], base_pool), "C32_MBR": (base["MBR"], base_pool)}
+    adapt_plans = phase.adapt_arm_plans(meta, models)
+    assert set(adapt_plans) == {
+        "adapt.mm_causal_a0.75.A",
+        "adapt.mm_causal_a0.75.family",
+        "adapt.mm_offline_a0.75.A",
+        "adapt.mm_offline_a0.75.family",
+    }
+    done = phase.results_for_arms(meta, val_rows, refs, ctrl, models, "A", plans)
+    # Zero cross-day leakage: days 0-38 edits and selections are strictly identical to A.MBR.
+    assert done["arms"]["adapt.mm_causal_a0.75.A.MBR"]["edits_by_trial"][:2] == done["arms"]["A.MBR"]["edits_by_trial"][:2]
+    assert done["arms"]["adapt.mm_offline_a0.75.A.MBR"]["edits_by_trial"][:2] == done["arms"]["A.MBR"]["edits_by_trial"][:2]
+    # Causal fixes trial 2 (days 39-44 edits drop vs A); offline fixes trials 2 & 3 (0 edits on days 39-44).
+    assert done["arms"]["adapt.mm_causal_a0.75.A.MBR"]["strata"]["days_39_44"]["edits"] < done["arms"]["A.MBR"]["strata"]["days_39_44"]["edits"]
+    assert done["arms"]["adapt.mm_offline_a0.75.A.MBR"]["strata"]["days_39_44"]["edits"] == 0
+    # Verify format_summary renders both custom cross-family weights and the Days 39-44 adaptation table.
+    mock_ledger = done | {
+        "primary": "A",
+        "observed_lowest_mbr": "adapt.mm_offline_a0.75.A.MBR",
+        "calibration": meta,
+        "generator_choice": {"selected": "C32+F8", "rule": "family_scaled", "words": 10, "totals": {"C32+F8": {"MBR": 0}, "Wave4": {"MBR": 1}}},
+        "models": models | {"family_scaled": {"names": ["family", "qwen", "words"], "weights": [0.9, 0.8, 0.2], "tau": 1.0, "top_k": None, "train_oof_map_edits": 0, "train_oof_mbr_edits": 0}},
+        "sidecars": {
+            "cross_family": {
+                "models": {
+                    "olmo2_7b": {"model_id": "allenai/OLMo-2-1124-7B"},
+                    "opt_6_7b": {"model_id": "facebook/opt-6.7b"},
+                    "mistral_small_24b": {"model_id": "mistralai/Mistral-Small-24B-Base-2501"},
+                    "gemma3_12b": {"model_id": "google/gemma-3-12b-pt"},
+                }
+            }
+        },
+        "adapt_arms": adapt_plans,
+        "diagnostics": phase.observable_diagnostics(val_rows, val_rows),
+    }
+    mock_ledger["arms"]["selected.MBR"] = done["arms"]["A.MBR"]
+    mock_ledger["arms"]["selected.MAP"] = done["arms"]["A.MAP"]
+    mock_ledger["arms"]["primary.MBR"] = done["arms"]["A.MBR"]
+    mock_ledger["arms"]["E.TRM.MBR"] = done["arms"]["A.MBR"]
+    mock_ledger["arms"]["union.MBR"] = done["arms"]["A.MBR"]
+    md = phase.format_summary(mock_ledger)
+    assert "### Days 39–44 adaptation (zero cross-day leakage)" in md
+    assert "`adapt.mm_causal_a0.75.A.MBR`" in md and "`adapt.mm_offline_a0.75.A.MBR`" in md
+    assert "total LM weight 1.4000" in md and "olmo2_7b" in md and "gemma3_12b" in md
+    # Negative checks: leakage onto day < 39 and missing LM scores both fail loudly.
+    bad_day = tmp_path / "bad_day.json"
+    phase.write_json(bad_day, payload | {"days": {"1": 34, "2": 39, "3": 44}})
+    with pytest.raises(ValueError, match="Cross-day leakage"):
+        phase.load_days39_44_adapt(bad_day, val_rows)
+    bad_lm = tmp_path / "bad_lm.json"
+    trimmed = dict(lm_qwen)
+    trimmed.pop(val_rows[2]["texts"][0])
+    phase.write_json(bad_lm, payload | {"lm_scores": {"qwen35_2b": trimmed}})
+    with pytest.raises(ValueError, match=r"Incomplete LM coverage.*missing 1/"):
+        phase.load_days39_44_adapt(bad_lm, val_rows)
+
+
+def test_real_days39_44_adapt_file_loads_cleanly_if_present():
+    adapt_path = phase.PAPER / "wer2_multilm_adapt/days39_44_adapted_candidates.json"
+    if not (phase.WAVE.exists() and adapt_path.exists()):
+        pytest.skip("Missing Wave 4 or real days39-44 adapt file")
+    d = phase.wave4()
+    val_rows = [phase.archived_case(d, i) for i in range(phase.NUM_VAL)]
+    loaded = phase.load_days39_44_adapt(adapt_path, val_rows, cross_models=phase.CROSS_FAMILY)
+    assert loaded["target_days"] == [39, 40, 41, 42, 43, 44]
+    assert len(loaded["target_trials"]) == 84
+    assert set(loaded["arms"]) == {"mm_causal_a0.75", "mm_offline_a0.75"}
+    assert loaded["cross_lm_source"] == ["llama31_8b", "opt_6_7b"]
+
+
+def test_committed_phase0_ledger_exact_verify_parity():
+    ledger_path = phase.OUT / "phase0_ledger.json"
+    if not (phase.WAVE.exists() and ledger_path.exists() and (phase.OUT / "_phase0_work/frozen.json").exists()):
+        pytest.skip("Missing committed Phase 0 ledger or work directory")
+    args = phase.parser().parse_args(["--val-only", "--stage", "verify"])
+    args.work = args.out / "_phase0_work"
+    phase.verify_results(args)
+    ledger = json.loads(ledger_path.read_text())
+    assert ledger["generator_choice"]["selected"] == "C32+F8+T32"
+    assert ledger["generator_choice"]["rule"] == "TRMfamily"
+    assert ledger["arms"]["selected.MBR"]["strata"]["all"]["edits"] == 122
+    assert ledger["arms"]["selected.MAP"]["strata"]["all"]["edits"] == 120
+    assert phase.format_summary(ledger) == (phase.OUT / "summary.md").read_text()
