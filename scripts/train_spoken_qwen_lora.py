@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Stage B: Leak-Free Spoken + Cross-Family Distilled Qwen3.5-2B-Base LoRA.
 
-Strictly --val-only (BIT-test is never accessed; BIT-val is NEVER read during corpus
-construction, LoRA training, or checkpoint selection!).
+Strictly --val-only. BIT-val references serve only as a one-way exclusion list
+for corpus construction. Checkpoint selection uses /train calibration only.
 
 Pipeline:
   1. Build a 50k clean everyday conversational English sentence corpus in $TMPDIR
      from public HuggingFace dialogue files (`roskoN/dailydialog` +
      `Adapting/empathetic_dialogues_v2`), filtered to 4-16 clean spoken words
-     (stripped of URLs/headers/disfluencies, zero Harvard/IEEE sentences, zero
-     BIT-val/test access, optionally excluding exact T15 /train matches).
+     (stripped of URLs/headers/disfluencies, zero Harvard/IEEE sentences, excluding
+     exact matches and normalized 4-grams from T15 /train and /val).
   2. Pre-score the 50k sentences with cross-family teachers
      (`allenai/OLMo-2-1124-7B` and `facebook/opt-6.7b`) in BF16.
   3. Train LoRA strictly on Qwen3.5 full-attention projections
@@ -33,6 +33,7 @@ import argparse
 import ast
 import csv
 import gc
+import hashlib
 import io
 import json
 import math
@@ -174,28 +175,26 @@ def build_spoken_corpus(
     seed: int = 42,
     exclude_train_h5: Path | None = None,
 ) -> tuple[list[str], dict[str, Any]]:
-    """Download public dialogue datasets into `work_dir` ($TMPDIR) and construct a clean deduplicated corpus.
+    """Screen each unique normalized sentence against T15 train and val before sampling."""
+    import h5py
 
-    STRICT ZERO LEAKAGE: NEVER reads BIT-val or BIT-test! If `exclude_train_h5` is provided,
-    reads ONLY `h5['train']['sentence']` to exclude any exact normalized T15 train overlap.
-    """
+    if exclude_train_h5 is None or not exclude_train_h5.is_file():
+        raise ValueError("A T15 --exclude-train-h5 cache is required for 4-gram decontamination")
+    with h5py.File(exclude_train_h5, "r") as cache:
+        if cache.attrs.get("dataset", "brandman_2024_text") != "brandman_2024_text":
+            raise ValueError("Expected T15 exclusion cache")
+        refs = {split: [normalize(t) for t in cache[f"{split}/sentence"].asstr()[:]]
+                for split in ("train", "val")}
+    if not all(any(texts) for texts in refs.values()):
+        raise ValueError("Expected nonempty train and val reference lists")
+    exact = {split: set(texts) for split, texts in refs.items()}
+    grams = {split: {gram for t in texts for gram in mlm.extract_ngrams(t.split(), 4)}
+             for split, texts in exact.items()}
+    screen_sha = hashlib.sha256(json.dumps(refs, sort_keys=True).encode()).hexdigest()
+    # Re-screen cached raw downloads rather than trusting a pre-screening corpus cache.
     corpus_cache = work_dir / f"spoken_corpus_{num_sentences}_s{seed}.json"
-    if corpus_cache.exists():
-        obj = json.loads(corpus_cache.read_text())
-        if len(obj.get("sentences", [])) == num_sentences:
-            print(f"[corpus] Reusing cached {num_sentences} spoken sentences at {corpus_cache}", flush=True)
-            return obj["sentences"], obj["stats"]
-
-    exclude_set: set[str] = set()
-    if exclude_train_h5 is not None and exclude_train_h5.exists():
-        import h5py
-
-        with h5py.File(exclude_train_h5, "r") as f:
-            # HARD GUARD: strictly read ONLY /train, NEVER touch /val or /test!
-            train_sents = [str(s) for s in f["train"]["sentence"].asstr()[:]]
-        exclude_set = {normalize(s) for s in train_sents if s}
-        print(f"[corpus] Loaded {len(exclude_set)} unique T15 /train sentences for exact-match exclusion (val/test untouched)", flush=True)
-
+    excluded = {f"excluded_t15_{split}_{kind}": 0 for split in refs for kind in ("exact", "4gram")}
+    excluded_total = 0
     raw_dir = work_dir / "raw_spoken"
     dd_bytes = _download_bytes(DAILYDIALOG_URL, raw_dir / "dailydialog_train.zip")
     dd_val_bytes = _download_bytes(DAILYDIALOG_VAL_URL, raw_dir / "dailydialog_val.zip")
@@ -203,16 +202,24 @@ def build_spoken_corpus(
 
     by_source: dict[str, list[str]] = {"dailydialog": [], "empathetic_v2": []}
     seen: set[str] = set()
-    excluded_t15_hits = 0
 
     def add_candidate(sent: str, source: str) -> None:
-        nonlocal excluded_t15_hits
+        nonlocal excluded_total
         if sent in seen:
             return
-        if sent in exclude_set:
-            excluded_t15_hits += 1
-            return
         seen.add(sent)
+        candidate = mlm.extract_ngrams(sent.split(), 4)
+        reject = False
+        for split in refs:
+            if sent in exact[split]:
+                excluded[f"excluded_t15_{split}_exact"] += 1
+                reject = True
+            elif not candidate.isdisjoint(grams[split]):
+                excluded[f"excluded_t15_{split}_4gram"] += 1
+                reject = True
+        if reject:
+            excluded_total += 1
+            return
         by_source[source].append(sent)
 
     for zbytes in (dd_bytes, dd_val_bytes):
@@ -257,13 +264,17 @@ def build_spoken_corpus(
     stats = {
         "dailydialog_pool": len(by_source["dailydialog"]),
         "empathetic_v2_pool": len(by_source["empathetic_v2"]),
-        "total_clean_unique": len(seen),
-        "excluded_t15_train_exact": excluded_t15_hits,
+        "total_clean_unique": len(seen) - excluded_total,
+        **excluded,
+        "excluded_unique": excluded_total,
+        "exclusion_sha256": screen_sha,
+        "exclusion_ngram_order": 4,
         "selected": len(selected),
         "word_len_min": min(len(s.split()) for s in selected) if selected else 0,
         "word_len_max": max(len(s.split()) for s in selected) if selected else 0,
         "word_len_mean": round(float(np.mean([len(s.split()) for s in selected])), 2) if selected else 0.0,
-        "val_or_test_accessed": False,
+        "val_access": "exclusion_only",
+        "test_accessed": False,
     }
     print(f"[corpus] Built spoken corpus: {json.dumps(stats)}", flush=True)
     corpus_cache.parent.mkdir(parents=True, exist_ok=True)
@@ -413,9 +424,10 @@ def prescore_teachers_on_spoken(
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """Score `sentences` with each teacher LM (in parallel subprocesses across `teacher_devices`)."""
     out_path = work_dir / "teacher_mean_logp.json"
+    identity = hashlib.sha256(json.dumps([list(sentences), list(teacher_specs)]).encode()).hexdigest()
     if out_path.exists():
         cached = json.loads(out_path.read_text())
-        if cached.get("num_sentences") == len(sentences) and len(cached.get("mean_logp", [])) == len(sentences):
+        if cached.get("input_sha256") == identity and len(cached.get("mean_logp", [])) == len(sentences):
             print(f"[teachers] Reusing cached teacher scores at {out_path}", flush=True)
             return np.array(cached["mean_logp"], dtype=np.float32), cached["meta"]
 
@@ -437,7 +449,7 @@ mlm.score_hf_model_on_wave4(key, mid, sents, [], Path(out_cache), device_str="cu
         cache_p = work_dir / f"teacher_{key}.json"
         if cache_p.exists():
             d = json.loads(cache_p.read_text())
-            if len(d.get("text_scores", {})) >= len(sentences):
+            if d.get("model_id") == mid and set(sentences) <= d.get("text_scores", {}).keys():
                 return key, cache_p
         env = os.environ.copy()
         dev_id = teacher_devices[idx % len(teacher_devices)]
@@ -490,6 +502,7 @@ mlm.score_hf_model_on_wave4(key, mid, sents, [], Path(out_cache), device_str="cu
         json.dumps(
             {
                 "num_sentences": len(sentences),
+                "input_sha256": identity,
                 "meta": meta,
                 "mean_logp": [round(float(x), 5) for x in mean_arr],
             }
@@ -683,7 +696,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--base-model", default="Qwen/Qwen3.5-2B-Base")
     p.add_argument("--wave4-json", type=Path, default=ROOT / "results/paper1/wave4_accuracy_ablations.json")
     p.add_argument("--phase0-work", type=Path, required=True, help="Path to `_phase0_work` (uses ONLY /train cal for ckpt selection)")
-    p.add_argument("--exclude-train-h5", type=Path, default=None, help="Optional T15 h5 to exclude exact /train overlaps (never reads val/test)")
+    p.add_argument("--exclude-train-h5", "--exclude-cache", type=Path,
+                   default=ROOT / "data/processed/t15_b2t25_cache.h5",
+                   help="Required T15 reference cache for train/val 4-gram exclusion")
     p.add_argument("--out-dir", type=Path, default=ROOT / "results/paper1/wer2_compact_lm")
     p.add_argument("--work-dir", type=Path, default=None, help="Scratch directory (defaults to $TMPDIR/spoken_qwen_lora)")
     p.add_argument("--num-sentences", type=int, default=50_000)
@@ -729,6 +744,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         seed=args.seed,
         exclude_train_h5=args.exclude_train_h5,
     )
+
+    if len(sentences) < args.micro_batch_size:
+        raise ValueError("Insufficient decontaminated sentences for a training microbatch")
 
     # Stage 2: Cross-family teacher pre-scoring (OLMo-2-7B + OPT-6.7B)
     teacher_specs = mlm.parse_model_specs(args.teachers.split(","))
@@ -942,7 +960,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     # Stage 5: Fold LoRA (W <- W + BA), verify fold parity, and score all Wave-4 + _phase0_work texts
     pm_best = PeftModel.from_pretrained(base_clean, str(adapter_dest), is_trainable=False)
     pm_best.eval()
-    sample_seqs = cal_seqs[:8]
+    sample_seqs = [cal_seqs[i] for i in mlm.stratified_indices([len(ids) for ids, _ in cal_seqs])]
     pre_fold_lps = mlm.score_sequences_exact_batches(pm_best, sample_seqs, device, batch_size=8)
 
     merged_model = pm_best.merge_and_unload()
@@ -963,7 +981,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         (list(word_prefix) + tokenizer.encode(mlm.format_unigram_word(w), add_special_tokens=False), len(word_prefix))
         for w in target_words
     ]
-    batch_parity = mlm.verify_batch_parity(merged_model, text_seqs, device)
+    batch_parity = mlm.verify_stratified_parity(merged_model, text_seqs, device, batch_size=args.score_batch_size)
     text_lps = mlm.score_sequences_exact_batches(merged_model, text_seqs, device, batch_size=args.score_batch_size)
     word_lps = mlm.score_sequences_exact_batches(merged_model, word_seqs, device, batch_size=args.score_batch_size)
     score_elapsed = time.time() - t_sc
@@ -981,6 +999,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "batch_parity_diff": float(batch_parity),
         "fold_parity_max_diff": float(fold_parity_max_diff),
         "selected_step_on_train_cal": int(best_trained_step),
+        "corpus_stats": corpus_stats,
         "elapsed_sec": round(score_elapsed, 2),
         "text_scores": {t: round(lp, 5) for t, lp in zip(target_texts, text_lps, strict=True)},
         "word_scores": {w: round(lp, 5) for w, lp in zip(target_words, word_lps, strict=True)},

@@ -15,8 +15,8 @@ Compares three zero-label adaptation families on frozen SIRLOIN (`soup3`):
      (reusing `unsupervised_lie_recal.Gate`), updating ONLY `model.pre_adapter` with strong
      L2 anchor to identity on high-confidence pseudo-labels, in BOTH causal and offline modes.
 
-Exports `days39_44_adapted_candidates.json` (C32 + F8 candidate pools and exact allowed-vocab
-forced C/F/bg scores) ready for LM rescoring and Agent 1's combiner, plus `unsup_adapt_summary.json`
+Exports `days39_44_adapted_candidates.json` (C32 candidates and forced C/bg scores by default,
+with bidirectional F8 available only via --no-causal-only) ready for LM rescoring and Agent 1's combiner, plus `unsup_adapt_summary.json`
 and `unsup_adapt_summary.md`.
 """
 from __future__ import annotations
@@ -198,6 +198,62 @@ def compute_frame_moments(trials: Sequence[torch.Tensor]) -> tuple[torch.Tensor,
     mean = cat.mean(dim=0)
     var = cat.var(dim=0, unbiased=False).clamp_min(0.0)
     return mean.to(torch.float32), var.sqrt().to(torch.float32)
+
+
+BlockMoment = dict[int, torch.Tensor]
+
+
+def build_train_references(
+    train: Any, val: Any, days: Sequence[int],
+) -> dict[int, tuple[BlockMoment, BlockMoment]]:
+    """Snapshot frame-weighted train moments strictly before each validation block.
+
+    Sweep train once in (day, block) order. A day with no eligible local
+    block uses all earlier days. Never concatenate the multi-day fallback.
+    """
+    order = np.lexsort((train.blocks, train.days))
+    cursor = 0
+    history_n = 0
+    history_sum = history_sq = 0
+    references = {}
+    for day in sorted(set(days)):
+        local_n = 0
+        local_sum = local_sq = 0
+        means, stds = {}, {}
+        for block in sorted({int(val.blocks[i]) for i in val.indices([day])}):
+            while cursor < len(order):
+                i = int(order[cursor])
+                key = int(train.days[i]), int(train.blocks[i])
+                if key >= (day, block):
+                    break
+                x = train.spikes(i).detach().cpu().double()
+                total, squares = x.sum(0), x.square().sum(0)
+                history_n += len(x)
+                history_sum = history_sum + total
+                history_sq = history_sq + squares
+                if key[0] == day:
+                    local_n += len(x)
+                    local_sum = local_sum + total
+                    local_sq = local_sq + squares
+                cursor += 1
+            if local_n:
+                n, total, squares = local_n, local_sum, local_sq
+            elif history_n:
+                n, total, squares = history_n, history_sum, history_sq
+            else:
+                raise ValueError(f"No earlier training data for day {day}, block {block}")
+            mean = total / n
+            means[block] = mean.float()
+            stds[block] = (squares / n - mean.square()).clamp_min(0).sqrt().float()
+        references[day] = means, stds
+    return references
+
+
+def _block_reference(mean, std, block):
+    """Resolve block snapshots or a fixed reference for single-reference callers."""
+    if isinstance(mean, dict):
+        return mean[int(block)], std[int(block)]
+    return mean, std
 
 
 def apply_shrinkage_moment_match(
@@ -414,8 +470,9 @@ def decode_and_score_trials(
     f_beam: int = 8,
     max_tokens: int = 48,
     batch_size: int = 4,
+    causal_only: bool = True,
 ) -> list[dict[str, Any]]:
-    """Decode C32 + F8 and compute exact allowed-vocab forced C, F, and bg scores.
+    """Decode C paths and optionally run the explicitly bidirectional comparison.
 
     Strictly ZERO reference access inside this function!
     """
@@ -437,22 +494,25 @@ def decode_and_score_trials(
 
         with fd.autocast(device):
             enc_c = vector_encode(model, xs, chunk_days, bidirectional=False)
-            enc_f = vector_encode(model, xs, chunk_days, bidirectional=True)
             beam_c = native_beam(model, tokenizer, enc_c, c_beam, max_tokens, keep=c_beam)
-            beam_f = native_beam(model, tokenizer, enc_f, f_beam, max_tokens, keep=f_beam)
+            if not causal_only:
+                enc_f = vector_encode(model, xs, chunk_days, bidirectional=True)
+                beam_f = native_beam(model, tokenizer, enc_f, f_beam, max_tokens, keep=f_beam)
             ctc_lp, ctc_lens = model.ctc_log_probs(enc_c)
 
         for i in range(len(xs)):
             c_paths = eos_paths(beam_c, i, eos)
-            f_paths = eos_paths(beam_f, i, eos)
+            f_paths = [] if causal_only else eos_paths(beam_f, i, eos)
             all_paths = list(dict.fromkeys(c_paths + f_paths))
             path_to_idx = {p: idx for idx, p in enumerate(all_paths)}
 
             with fd.autocast(device):
                 dec_c = ProjectedDecoder(model, valid_hidden(enc_c, i))
-                dec_f = ProjectedDecoder(model, valid_hidden(enc_f, i))
                 forced_c = dec_c.sequence_scores(all_paths, prompt)
-                forced_f = dec_f.sequence_scores(all_paths, prompt)
+                forced_f = []
+                if not causal_only:
+                    dec_f = ProjectedDecoder(model, valid_hidden(enc_f, i))
+                    forced_f = dec_f.sequence_scores(all_paths, prompt)
                 forced_bg = background.sequence_scores(all_paths, prompt)
 
             # Non-blank CTC confidence for downstream unsupervised gating (strictly reference-free)
@@ -501,8 +561,8 @@ def run_moment_matching_arm(
     day_trials_raw: Sequence[torch.Tensor],
     day_id: int,
     day_blocks: Sequence[int],
-    ref_mean: torch.Tensor,
-    ref_std: torch.Tensor,
+    ref_mean: torch.Tensor | BlockMoment,
+    ref_std: torch.Tensor | BlockMoment,
     background: Any,
     *,
     alpha: float,
@@ -511,6 +571,7 @@ def run_moment_matching_arm(
     c_beam: int,
     f_beam: int,
     max_tokens: int,
+    causal_only: bool = True,
 ) -> list[dict[str, Any]]:
     """Run shrinkage moment matching on one day's chronologically ordered unlabeled trials."""
     if mode not in ("causal", "offline"):
@@ -520,32 +581,24 @@ def run_moment_matching_arm(
     device = next(model.parameters()).device
 
     if mode == "offline":
-        if not group_by_block or len(set(day_blocks)) <= 1:
-            src_mean, src_std = compute_frame_moments(day_trials_raw)
-            apply_shrinkage_moment_match(model.pre_adapter, src_mean, src_std, ref_mean, ref_std, alpha)
-            res = decode_and_score_trials(
-                model, tokenizer, day_trials_raw, [day_id] * len(day_trials_raw),
-                background, c_beam=c_beam, f_beam=f_beam, max_tokens=max_tokens,
+        # Pool unlabeled source frames as before, but always use the target
+        # block's eligible train reference even for day-wide matching.
+        by_blk: dict[int, list[int]] = defaultdict(list)
+        for idx, b in enumerate(day_blocks):
+            by_blk[int(b)].append(idx)
+        day_moments = compute_frame_moments(day_trials_raw)
+        res = [None] * len(day_trials_raw)
+        for block, idxs in by_blk.items():
+            inputs = [day_trials_raw[j] for j in idxs]
+            source = compute_frame_moments(inputs) if group_by_block and len(idxs) >= 3 else day_moments
+            target = _block_reference(ref_mean, ref_std, block)
+            apply_shrinkage_moment_match(model.pre_adapter, *source, *target, alpha)
+            sub_out = decode_and_score_trials(
+                model, tokenizer, inputs, [day_id] * len(inputs),
+                background, c_beam=c_beam, f_beam=f_beam, causal_only=causal_only, max_tokens=max_tokens,
             )
-        else:
-            # Per-block offline stats (falling back to day-level if a block has < 3 trials)
-            by_blk: dict[int, list[int]] = defaultdict(list)
-            for idx, b in enumerate(day_blocks):
-                by_blk[int(b)].append(idx)
-            day_mean, day_std = compute_frame_moments(day_trials_raw)
-            res = [None] * len(day_trials_raw)
-            for b, idxs in by_blk.items():
-                if len(idxs) >= 3:
-                    src_mean, src_std = compute_frame_moments([day_trials_raw[j] for j in idxs])
-                else:
-                    src_mean, src_std = day_mean, day_std
-                apply_shrinkage_moment_match(model.pre_adapter, src_mean, src_std, ref_mean, ref_std, alpha)
-                sub_out = decode_and_score_trials(
-                    model, tokenizer, [day_trials_raw[j] for j in idxs], [day_id] * len(idxs),
-                    background, c_beam=c_beam, f_beam=f_beam, max_tokens=max_tokens,
-                )
-                for j, row in zip(idxs, sub_out, strict=True):
-                    res[j] = row
+            for j, row in zip(idxs, sub_out, strict=True):
+                res[j] = row
     else:
         # Strictly causal: trial t uses ONLY unlabeled turns 0..t-1 (within block if group_by_block else within day)
         res = []
@@ -553,16 +606,17 @@ def run_moment_matching_arm(
         for idx, raw in enumerate(day_trials_raw):
             key = int(day_blocks[idx]) if group_by_block else -1
             past = past_by_key[key]
+            target = _block_reference(ref_mean, ref_std, day_blocks[idx])
             if not past:
-                apply_shrinkage_moment_match(model.pre_adapter, ref_mean, ref_std, ref_mean, ref_std, 0.0)
+                apply_shrinkage_moment_match(model.pre_adapter, *target, *target, 0.0)
             else:
                 src_mean, src_std = compute_frame_moments(past)
                 # Effective shrinkage also scales smoothly with count of past turns if desired,
                 # here using exact requested alpha for clear ablation against offline alpha
-                apply_shrinkage_moment_match(model.pre_adapter, src_mean, src_std, ref_mean, ref_std, alpha)
+                apply_shrinkage_moment_match(model.pre_adapter, src_mean, src_std, *target, alpha)
             sub_out = decode_and_score_trials(
                 model, tokenizer, [raw], [day_id],
-                background, c_beam=c_beam, f_beam=f_beam, max_tokens=max_tokens, batch_size=1,
+                background, c_beam=c_beam, f_beam=f_beam, causal_only=causal_only, max_tokens=max_tokens, batch_size=1,
             )
             res.append(sub_out[0])
             past_by_key[key].append(raw)
@@ -581,32 +635,38 @@ def run_online_turn_gated_arm(
     tokenizer: Any,
     day_trials_raw: Sequence[torch.Tensor],
     day_id: int,
-    ref_mean: torch.Tensor,
-    ref_std: torch.Tensor,
+    ref_mean: torch.Tensor | BlockMoment,
+    ref_std: torch.Tensor | BlockMoment,
     background: Any,
     *,
+    day_blocks: Sequence[int],
     max_turns: int = 10,
     min_class_bins: int = 100,
     c_beam: int,
     f_beam: int,
     max_tokens: int,
+    causal_only: bool = True,
 ) -> list[dict[str, Any]]:
     """Strictly causal online turn-gated scaler using past finalized turns only."""
     model.configure("zero_shot", adapt_augment="off")
     model.eval()
-    ref_mean_np = ref_mean.detach().cpu().numpy().astype(np.float64)
-    ref_std_np = ref_std.detach().cpu().numpy().astype(np.float64)
-    ref_var_np = np.square(ref_std_np)
-
-    scaler = TurnGatedFixedMixScaler(
-        n_channels=len(ref_mean_np),
-        max_turns=max_turns,
-        min_class_bins=min_class_bins,
-        prior=(ref_mean_np, ref_var_np),
-    )
-
     res = []
-    for raw in day_trials_raw:
+    completed = []
+    previous_block = None
+    for raw, block in zip(day_trials_raw, day_blocks, strict=True):
+        if block != previous_block:
+            mean, std = _block_reference(ref_mean, ref_std, block)
+            ref_mean_np = mean.detach().cpu().double().numpy()
+            ref_std_np = std.detach().cpu().double().numpy()
+            scaler = TurnGatedFixedMixScaler(
+                n_channels=len(ref_mean_np), max_turns=max_turns, min_class_bins=min_class_bins,
+                prior=(ref_mean_np, np.square(ref_std_np)),
+            )
+            # Rebase cold-start and sparse classes on the new prior without
+            # losing day history or rerunning any past detector decisions.
+            for frames, states in completed:
+                scaler.finalize_turn(frames, states)
+            previous_block = block
         raw_np = raw.detach().cpu().numpy().astype(np.float64)
         # Transform using frozen past-turn moments, then map back into /train day_input scale
         z = scaler.transform(raw_np)
@@ -614,11 +674,12 @@ def run_online_turn_gated_arm(
         adapted_t = torch.from_numpy(adapted_np)
         out = decode_and_score_trials(
             model, tokenizer, [adapted_t], [day_id],
-            background, c_beam=c_beam, f_beam=f_beam, max_tokens=max_tokens, batch_size=1,
+            background, c_beam=c_beam, f_beam=f_beam, causal_only=causal_only, max_tokens=max_tokens, batch_size=1,
         )[0]
         # Update scaler strictly AFTER decoding using online CTC non-blank activity
         states = detector_states(out["_ctc_active"], 4)
         scaler.finalize_turn(raw_np, states)
+        completed.append((raw_np, states))
         res.append(out)
     return res
 
@@ -627,10 +688,51 @@ def run_online_turn_gated_arm(
 # Arm 3: Confidence-Gated Unsupervised ortho4x128 / shift_scale_ortho4x128 Self-Training
 # ---------------------------------------------------------------------------
 
+def _candidate_indices(row, causal_only):
+    if not causal_only:
+        return range(len(row["texts"]))
+    if row.get("beam_F8") or row.get("f8_top1_text"):
+        raise ValueError("F8 proposals are forbidden in causal-only mode")
+    # Compact acoustic-only rows may omit beam metadata. Archived pools
+    # always carry explicit path indices, including duplicate token paths.
+    return dict.fromkeys(row.get("beam_C32", range(len(row["texts"]))))
+
+
+def _acoustic_scores(row, *, causal_only, w_pass2, gamma_bg):
+    groups: dict[str, list[tuple[float, float]]] = {}
+    if causal_only:
+        w_pass2 = 0.0
+    for idx in _candidate_indices(row, causal_only):
+        text = row["texts"][idx]
+        if not text:
+            continue
+        a = row["forced_C"][idx]
+        if w_pass2:
+            a = (1.0 - w_pass2) * a + w_pass2 * row["forced_F"][idx]
+        groups.setdefault(text, []).append((a, row["forced_bg"][idx]))
+    scores = {}
+    for text, pairs in groups.items():
+        peak, bg = max(pairs, key=lambda pair: pair[0])
+        scores[text] = peak + math.log(sum(math.exp(x - peak) for x, _ in pairs)) - gamma_bg * bg
+    return scores
+
+
+def _lm_score(text, scores, allow_missing_lm_penalty):
+    if text in scores:
+        if not math.isfinite(scores[text]):
+            raise ValueError(f"Nonfinite LM score for candidate {text!r}")
+        return scores[text]
+    if not allow_missing_lm_penalty:
+        raise KeyError(f"Missing LM score for candidate {text!r}")
+    return -12.0 * max(1, len(text.split()))
+
+
 def pick_unsupervised_pseudo_labels(
     decoded_rows: Sequence[dict[str, Any]],
     *,
     lm_scores_by_text: dict[str, float] | None = None,
+    causal_only: bool = True,
+    allow_missing_lm_penalty: bool = False,
     w_pass2: float = 0.25,
     gamma_bg: float = 0.22,
     lam_lm: float = 0.60,
@@ -643,25 +745,18 @@ def pick_unsupervised_pseudo_labels(
     pseudo_texts: list[str] = []
     confidences: list[float] = []
     for row in decoded_rows:
-        groups: dict[str, list[tuple[float, float]]] = {}
-        for idx, text in enumerate(row["texts"]):
-            if not text:
-                continue
-            a = (1.0 - w_pass2) * row["forced_C"][idx] + w_pass2 * row["forced_F"][idx]
-            groups.setdefault(text, []).append((a, row["forced_bg"][idx]))
-        if not groups:
+        acoustic = _acoustic_scores(row, causal_only=causal_only, w_pass2=w_pass2, gamma_bg=gamma_bg)
+        if not acoustic:
             pseudo_texts.append("")
             confidences.append(float("-inf"))
             continue
 
         scored: list[tuple[str, float]] = []
-        for text, pairs in groups.items():
-            peak, bg = max(pairs, key=lambda pair: pair[0])
-            a = peak + math.log(sum(math.exp(x - peak) for x, _ in pairs))
-            lm_val = 0.0
-            if lm_scores_by_text is not None and text in lm_scores_by_text:
-                lm_val = lam_lm * lm_scores_by_text[text] + beta_word * len(text.split())
-            scored.append((text, a - gamma_bg * bg + lm_val))
+        for text, score in acoustic.items():
+            if lm_scores_by_text is not None:
+                lm = _lm_score(text, lm_scores_by_text, allow_missing_lm_penalty)
+                score += lam_lm * lm + beta_word * len(text.split())
+            scored.append((text, score))
         scored.sort(key=lambda kv: kv[1], reverse=True)
         best_text, best_score = scored[0]
         # Posterior probability of winning hypothesis
@@ -763,10 +858,13 @@ def run_unsup_ortho_arm(
     day_trials_raw: Sequence[torch.Tensor],
     day_id: int,
     base_decoded: Sequence[dict[str, Any]],
-    ref_mean: torch.Tensor,
-    ref_std: torch.Tensor,
+    ref_mean: torch.Tensor | BlockMoment,
+    ref_std: torch.Tensor | BlockMoment,
     background: Any,
     *,
+    day_blocks: Sequence[int],
+    causal_only: bool = True,
+    allow_missing_lm_penalty: bool = False,
     condition: str,
     mode: str,
     gate_fraction: float,
@@ -786,14 +884,19 @@ def run_unsup_ortho_arm(
         raise ValueError(f"Unknown mode {mode}")
     device = next(model.parameters()).device
     gate = Gate(mode="top", score="entropy", fraction=gate_fraction)
-    pseudo_texts, confs = pick_unsupervised_pseudo_labels(base_decoded, lm_scores_by_text=lm_scores_by_text)
+    pseudo_texts, confs = pick_unsupervised_pseudo_labels(
+        base_decoded, lm_scores_by_text=lm_scores_by_text, causal_only=causal_only,
+        allow_missing_lm_penalty=allow_missing_lm_penalty,
+    )
 
     if mode == "offline":
         if warm_mm_alpha is not None and warm_mm_alpha > 0.0:
             src_mean, src_std = compute_frame_moments(day_trials_raw)
             inputs = [
-                transform_with_shrinkage_moments(x, src_mean, src_std, ref_mean, ref_std, warm_mm_alpha)
-                for x in day_trials_raw
+                transform_with_shrinkage_moments(
+                    x, src_mean, src_std, *_block_reference(ref_mean, ref_std, block), warm_mm_alpha
+                )
+                for x, block in zip(day_trials_raw, day_blocks, strict=True)
             ]
         else:
             inputs = list(day_trials_raw)
@@ -815,7 +918,7 @@ def run_unsup_ortho_arm(
         )
         res = decode_and_score_trials(
             model, tokenizer, inputs, [day_id] * len(inputs),
-            background, c_beam=c_beam, f_beam=f_beam, max_tokens=max_tokens,
+            background, c_beam=c_beam, f_beam=f_beam, causal_only=causal_only, max_tokens=max_tokens,
         )
     else:
         # Strictly causal: to decode turn t, adapt ONLY on strictly earlier unlabeled turns 0..t-1!
@@ -828,7 +931,7 @@ def run_unsup_ortho_arm(
                 model.to(device).eval()
                 out = decode_and_score_trials(
                     model, tokenizer, [raw], [day_id],
-                    background, c_beam=c_beam, f_beam=f_beam, max_tokens=max_tokens, batch_size=1,
+                    background, c_beam=c_beam, f_beam=f_beam, causal_only=causal_only, max_tokens=max_tokens, batch_size=1,
                 )[0]
                 res.append(out)
                 continue
@@ -836,8 +939,9 @@ def run_unsup_ortho_arm(
             past_raw = list(day_trials_raw[:idx])
             if warm_mm_alpha is not None and warm_mm_alpha > 0.0:
                 src_mean, src_std = compute_frame_moments(past_raw)
-                past_in = [transform_with_shrinkage_moments(x, src_mean, src_std, ref_mean, ref_std, warm_mm_alpha) for x in past_raw]
-                cur_in = transform_with_shrinkage_moments(raw, src_mean, src_std, ref_mean, ref_std, warm_mm_alpha)
+                target = _block_reference(ref_mean, ref_std, day_blocks[idx])
+                past_in = [transform_with_shrinkage_moments(x, src_mean, src_std, *target, warm_mm_alpha) for x in past_raw]
+                cur_in = transform_with_shrinkage_moments(raw, src_mean, src_std, *target, warm_mm_alpha)
             else:
                 past_in = past_raw
                 cur_in = raw
@@ -861,7 +965,7 @@ def run_unsup_ortho_arm(
             fit_logs.append(fstat)
             out = decode_and_score_trials(
                 model, tokenizer, [cur_in], [day_id],
-                background, c_beam=c_beam, f_beam=f_beam, max_tokens=max_tokens, batch_size=1,
+                background, c_beam=c_beam, f_beam=f_beam, causal_only=causal_only, max_tokens=max_tokens, batch_size=1,
             )[0]
             res.append(out)
         fit_stats = {
@@ -884,12 +988,14 @@ def score_arm_predictions(
     days_by_id: dict[int, int],
     *,
     lm_scores_by_text: dict[str, float] | None = None,
+    causal_only: bool = True,
+    allow_missing_lm_penalty: bool = False,
     w_pass2: float = 0.25,
     gamma_bg: float = 0.22,
     lam_lm: float = 0.60,
     beta_word: float = -1.0,
 ) -> dict[str, Any]:
-    """Compute C32 top-1, F8 top-1, acoustic MAP, C32+F8 pool oracle, and LM-rescored WER."""
+    """Score top-1, acoustic MAP, oracle and LM WER on the permitted candidate pool."""
     ids = sorted(arm_rows_by_id.keys())
     tot_words = 0
     ed_c32 = ed_f8 = ed_ac = ed_oracle = ed_lm_map = ed_lm_mbr = 0
@@ -906,48 +1012,32 @@ def score_arm_predictions(
         by_day[day]["trials"] += 1
 
         e_c = word_errors(ref, row["c32_top1_text"])[0]
-        e_f = word_errors(ref, row["f8_top1_text"])[0]
         ed_c32 += e_c
-        ed_f8 += e_f
+        if not causal_only:
+            ed_f8 += word_errors(ref, row["f8_top1_text"])[0]
         by_day[day]["c32_edits"] += e_c
 
-        # Pool texts
-        groups: dict[str, list[tuple[float, float]]] = {}
-        for idx, text in enumerate(row["texts"]):
-            if not text:
-                continue
-            a = (1.0 - w_pass2) * row["forced_C"][idx] + w_pass2 * row["forced_F"][idx]
-            groups.setdefault(text, []).append((a, row["forced_bg"][idx]))
-        if not groups:
+        acoustic = _acoustic_scores(row, causal_only=causal_only, w_pass2=w_pass2, gamma_bg=gamma_bg)
+        if not acoustic:
             ed_ac += n_w
             ed_oracle += n_w
             ed_lm_map += n_w
             ed_lm_mbr += n_w
             continue
 
-        texts = list(groups.keys())
+        texts = list(acoustic)
         text_eds = [word_errors(ref, t)[0] for t in texts]
         orc = min(text_eds)
         ed_oracle += orc
         by_day[day]["oracle_edits"] += orc
 
-        ac_scores = []
+        ac_scores = list(acoustic.values())
         lm_scores = []
-        for t in texts:
-            pairs = groups[t]
-            peak, bg = max(pairs, key=lambda pair: pair[0])
-            a = peak + math.log(sum(math.exp(x - peak) for x, _ in pairs))
-            ac_val = a - gamma_bg * bg
-            ac_scores.append(ac_val)
-            if lm_scores_by_text is not None:
-                if t in lm_scores_by_text:
-                    lm_val = lm_scores_by_text[t]
-                else:
-                    missing_lm_texts += 1
-                    lm_val = -12.0 * max(1, len(t.split()))
+        if lm_scores_by_text is not None:
+            for t, ac_val in acoustic.items():
+                lm_val = _lm_score(t, lm_scores_by_text, allow_missing_lm_penalty)
+                missing_lm_texts += int(t not in lm_scores_by_text)
                 lm_scores.append(ac_val + lam_lm * lm_val + beta_word * len(t.split()))
-            else:
-                lm_scores.append(ac_val)
 
         e_ac = text_eds[int(np.argmax(ac_scores))]
         ed_ac += e_ac
@@ -987,8 +1077,8 @@ def score_arm_predictions(
         "words": tot_words,
         "c32_top1_edits": ed_c32,
         "c32_top1_wer_pct": round(100.0 * ed_c32 / max(tot_words, 1), 3),
-        "f8_top1_edits": ed_f8,
-        "f8_top1_wer_pct": round(100.0 * ed_f8 / max(tot_words, 1), 3),
+        "f8_top1_edits": None if causal_only else ed_f8,
+        "f8_top1_wer_pct": None if causal_only else round(100.0 * ed_f8 / max(tot_words, 1), 3),
         "ac_map_edits": ed_ac,
         "ac_map_wer_pct": round(100.0 * ed_ac / max(tot_words, 1), 3),
         "oracle_edits": ed_oracle,
@@ -1019,6 +1109,8 @@ def rescore_adapted_candidates_with_lms(
     models_spec: str,
     device: str,
     batch_size: int,
+    causal_only: bool = True,
+    allow_missing_lm_penalty: bool = False,
 ) -> dict[str, Any]:
     """Score every unique candidate text in `days39_44_adapted_candidates.json` using BF16 LMs,
     updating exact end-to-end LM-rescored MAP & MBR WER for every adaptation arm."""
@@ -1030,8 +1122,8 @@ def rescore_adapted_candidates_with_lms(
             t
             for arm_trials in payload["arms"].values()
             for row in arm_trials.values()
-            for t in row["texts"]
-            if t
+            for idx in _candidate_indices(row, causal_only)
+            if (t := row["texts"][idx])
         }
     )
     print(f"[rescore-adapted] {len(unique_texts)} unique texts across {len(payload['arms'])} adaptation arms", flush=True)
@@ -1040,6 +1132,7 @@ def rescore_adapted_candidates_with_lms(
     cache_dir = multilm_dir / "lm_caches"
     specs = mlm.parse_model_specs(models_spec.split(","))
     lm_text_scores: dict[str, dict[str, float]] = {}
+    penalized: dict[str, list[str]] = {}
 
     for key, primary_id in specs:
         existing: dict[str, float] = {}
@@ -1060,14 +1153,17 @@ def rescore_adapted_candidates_with_lms(
                     break
                 except Exception as exc:
                     print(f"[rescore-adapted] WARNING: {key}={mid} failed: {exc}", flush=True)
-        if all(t in existing for t in unique_texts):
-            lm_text_scores[key] = {t: existing[t] for t in unique_texts}
+        penalized[key] = [t for t in unique_texts if t not in existing]
+        if penalized[key] and not allow_missing_lm_penalty:
+            raise KeyError(f"Missing LM score for {key} candidate {penalized[key][0]!r}")
+        lm_text_scores[key] = {t: existing[t] for t in unique_texts if t in existing}
 
     # Build cross-family equal-weight ensemble score across all successfully scored LMs
     if len(lm_text_scores) >= 2:
         keys = sorted(lm_text_scores.keys())
         lm_text_scores["crossfamily_mean"] = {
-            t: float(np.mean([lm_text_scores[k][t] for k in keys])) for t in unique_texts
+            t: float(np.mean([_lm_score(t, lm_text_scores[k], allow_missing_lm_penalty) for k in keys]))
+            for t in unique_texts
         }
 
     refs_by_id = {int(k): v for k, v in payload["references"].items()}
@@ -1079,11 +1175,15 @@ def rescore_adapted_candidates_with_lms(
         lm_eval_table[arm_name] = {}
         for lm_key, tscores in lm_text_scores.items():
             lm_eval_table[arm_name][lm_key] = score_arm_predictions(
-                arm_by_id, refs_by_id, days_by_id, lm_scores_by_text=tscores
+                arm_by_id, refs_by_id, days_by_id, lm_scores_by_text=tscores,
+                causal_only=causal_only, allow_missing_lm_penalty=allow_missing_lm_penalty,
             )
 
     payload["lm_scores"] = {k: {t: round(v, 5) for t, v in d.items()} for k, d in lm_text_scores.items()}
     payload["lm_rescored_summary"] = lm_eval_table
+    payload["lm_rescore_settings"] = dict(
+        causal_only=causal_only, allow_missing_lm_penalty=allow_missing_lm_penalty, penalized_texts=penalized,
+    )
     tmp = adapted_json.with_suffix(".tmp")
     tmp.write_text(json.dumps(payload))
     os.replace(tmp, adapted_json)
@@ -1093,7 +1193,10 @@ def rescore_adapted_candidates_with_lms(
     lines = [
         "# Track 4.4: Zero-Label Unsupervised Block Adaptation (`days 39–44`) — End-to-End LM Rescored",
         "",
-        f"- **LMs scored on all adapted candidates:** `{sorted(lm_text_scores.keys())}`",
+        f"- LMs evaluated `{sorted(lm_text_scores.keys())}`",
+        "- C-only proposals and scores." if causal_only else "- Bidirectional F8 proposals and scores enabled.",
+        f"- Missing LM scores penalized at −12 per word, by model `{ {k: len(v) for k, v in penalized.items()} }`"
+        if any(penalized.values()) else "- Complete LM coverage.",
         "",
         "| Arm | Setting | C32 Top-1 | Oracle | Best LM Key | LM MAP Edits (WER) | LM MBR Edits (WER) | Day 39 | Day 41 | Day 43 |",
         "|---|---|---:|---:|---|---:|---:|---:|---:|---:|",
@@ -1151,6 +1254,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--alphas", default="0.25,0.5,0.75,1.0")
     p.add_argument("--c-beam", type=int, default=32)
     p.add_argument("--f-beam", type=int, default=8)
+    p.add_argument("--causal-only", action=argparse.BooleanOptionalAction, default=True,
+                   help="Use only C hypotheses and scores. --no-causal-only enables bidirectional F8.")
+    p.add_argument("--allow-missing-lm-penalty", action="store_true",
+                   help="Explicitly substitute -12 per word for missing LM scores (default: raise).")
     p.add_argument("--max-tokens", type=int, default=48)
     p.add_argument("--device", default="cuda:0")
     p.add_argument("--rescore-models", default="qwen35_2b=Qwen/Qwen3.5-2B-Base,qwen35_9b=Qwen/Qwen3.5-9B-Base,opt_6_7b=facebook/opt-6.7b,llama31_8b=NousResearch/Meta-Llama-3.1-8B,olmo2_7b=allenai/OLMo-2-1124-7B")
@@ -1165,10 +1272,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     adapted_json = args.out_dir / "days39_44_adapted_candidates.json"
+    scoring = dict(causal_only=args.causal_only, allow_missing_lm_penalty=args.allow_missing_lm_penalty)
 
     if args.mode == "rescore-lms":
         rescore_adapted_candidates_with_lms(
-            adapted_json, args.out_dir, models_spec=args.rescore_models, device=args.device, batch_size=args.batch_size
+            adapted_json, args.out_dir, models_spec=args.rescore_models, device=args.device, batch_size=args.batch_size,
+            **scoring,
         )
         return 0
 
@@ -1182,7 +1291,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     alphas = [float(x) for x in args.alphas.split(",") if x.strip()]
     device = torch.device(args.device)
 
-    # Optional Wave-4 Qwen2B LM lookup (ONLY text -> logprob, zero references!) for unsupervised pseudo-label ranking
+    search = dict(c_beam=args.c_beam, f_beam=args.f_beam, max_tokens=args.max_tokens, causal_only=args.causal_only)
+    # Wave-4 Qwen2B LM lookup (ONLY text -> logprob, zero references!) for unsupervised pseudo-label ranking
     w8_text_lookup: dict[str, float] = {}
     if not args.wave4_json.is_file():
         raise ValueError("Causal adaptation requires Wave-4 physical trial metadata")
@@ -1196,7 +1306,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.checkpoint_dir, device, ckpt_name=args.ckpt_name, backbone_dir=args.backbone_dir
         )
 
-        train.preload()
         val.preload()
         for r, n in zip(w4["ledger"]["trials"], w4["nbest"]["trials"], strict=True):
             for j, lp in zip(n["lm_text"], n["w8"]["period"], strict=True):
@@ -1212,12 +1321,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             bg_enc = vector_encode(model, [zeros], [bg_day], bidirectional=False)
             background = ProjectedDecoder(model, valid_hidden(bg_enc, 0))
 
-        # Precompute per-day /train reference moments (strictly ZERO val data!)
         all_val_days = sorted(set(int(d) for d in val.days.tolist()))
-        train_moments: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
-        for d in all_val_days:
-            t_idx = train.indices([d])
-            train_moments[d] = compute_frame_moments([train.spikes(i) for i in t_idx])
+        reference_days = target_days + ([d for d in all_val_days if d < 39] if args.verify_days0_38 else [])
+        train_moments = build_train_references(train, val, reference_days)
 
         # Prepare target-day validation trials in exact chronological order
         target_by_day: dict[int, list[int]] = {}
@@ -1226,7 +1332,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             target_by_day[d] = chronological_order(v_idx, val.blocks, physical)
 
         target_ids = [i for d in target_days for i in target_by_day[d]]
-        refs_target = {i: val.reference(i) for i in target_ids}
         days_target = {i: int(val.days[i]) for i in target_ids}
 
         arms_output: dict[str, dict[int, dict[str, Any]]] = {}
@@ -1235,16 +1340,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         # 0. Baseline zero-shot (frozen soup3)
         print(f"[adapt] Running baseline_zero_shot on days {target_days} ({len(target_ids)} trials)...", flush=True)
         base_by_id: dict[int, dict[str, Any]] = {}
-        base_by_day: dict[int, list[dict[str, Any]]] = {}
         for d in target_days:
             ids_d = target_by_day[d]
             raw_d = [val.spikes(i) for i in ids_d]
             out_d = decode_and_score_trials(
                 model, tokenizer, raw_d, [d] * len(ids_d), background,
-                c_beam=args.c_beam, f_beam=args.f_beam, max_tokens=args.max_tokens,
+                **search,
             )
-            base_by_day[d] = out_d
             for i, row in zip(ids_d, out_d, strict=True):
+                # Validate baseline coverage before running expensive adaptation arms.
+                for idx in _candidate_indices(row, args.causal_only):
+                    text = row["texts"][idx]
+                    if text:
+                        _lm_score(text, w8_text_lookup, args.allow_missing_lm_penalty)
                 base_by_id[i] = row
         arms_output["baseline_zero_shot"] = base_by_id
         arm_meta["baseline_zero_shot"] = {"setting": "baseline"}
@@ -1264,7 +1372,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     out_d = run_moment_matching_arm(
                         model, tokenizer, raw_d, d, blk_d, ref_m, ref_s, background,
                         alpha=alpha, mode=mode, group_by_block=group_by_block,
-                        c_beam=args.c_beam, f_beam=args.f_beam, max_tokens=args.max_tokens,
+                        **search,
                     )
                     for i, row in zip(ids_d, out_d, strict=True):
                         out_map[i] = row
@@ -1284,7 +1392,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 out_d = run_moment_matching_arm(
                     model, tokenizer, raw_d, d, blk_d, ref_m, ref_s, background,
                     alpha=alpha, mode="offline", group_by_block=False,
-                    c_beam=args.c_beam, f_beam=args.f_beam, max_tokens=args.max_tokens,
+                    **search,
                 )
                 for i, row in zip(ids_d, out_d, strict=True):
                     out_map[i] = row
@@ -1300,7 +1408,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             ref_m, ref_s = train_moments[d]
             out_d = run_online_turn_gated_arm(
                 model, tokenizer, raw_d, d, ref_m, ref_s, background,
-                c_beam=args.c_beam, f_beam=args.f_beam, max_tokens=args.max_tokens,
+                day_blocks=[int(val.blocks[i]) for i in ids_d],
+                **search,
             )
             for i, row in zip(ids_d, out_d, strict=True):
                 online_map[i] = row
@@ -1328,8 +1437,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 out_d, fstats = run_unsup_ortho_arm(
                     model, tokenizer, raw_d, d, pseudo_rows, ref_m, ref_s, background,
                     condition=cond, mode=mode, gate_fraction=frac, steps=steps, lr=lr, l2_anchor=l2,
-                    warm_mm_alpha=warm_a, lm_scores_by_text=w8_text_lookup or None,
-                    c_beam=args.c_beam, f_beam=args.f_beam, max_tokens=args.max_tokens,
+                    day_blocks=[int(val.blocks[i]) for i in ids_d],
+                    warm_mm_alpha=warm_a, lm_scores_by_text=w8_text_lookup,
+                    allow_missing_lm_penalty=args.allow_missing_lm_penalty,
+                    **search,
                 )
                 fit_by_day[str(d)] = fstats
                 for i, row in zip(ids_d, out_d, strict=True):
@@ -1342,10 +1453,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             }
 
         # Score all target-day arms (post-hoc)
+        refs_target = {i: val.reference(i) for i in target_ids}
         summary_arms = {}
         for arm_name, arm_by_id in arms_output.items():
             st = score_arm_predictions(
-                arm_by_id, refs_target, days_target, lm_scores_by_text=w8_text_lookup or None
+                arm_by_id, refs_target, days_target, lm_scores_by_text=w8_text_lookup, **scoring,
             )
             summary_arms[arm_name] = {**arm_meta[arm_name], **st}
 
@@ -1367,7 +1479,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             print(
                 f"[adapt] Zero-regression check on days 0-38 ({len(early_ids)} trials) for "
-                f"baseline, {best_causal_arm}, {best_offline_arm} (C8+F8 fast check)...",
+                f"baseline, {best_causal_arm}, {best_offline_arm} (C8 fast check)...",
                 flush=True,
             )
             for tag, mode, alpha in [
@@ -1384,29 +1496,31 @@ def main(argv: Sequence[str] | None = None) -> int:
                     if mode == "baseline":
                         out_d = decode_and_score_trials(
                             model, tokenizer, raw_d, [d] * len(ids_d), background,
-                            c_beam=8, f_beam=8, max_tokens=args.max_tokens,
+                            c_beam=8, f_beam=8, max_tokens=args.max_tokens, causal_only=args.causal_only,
                         )
                     else:
                         out_d = run_moment_matching_arm(
                             model, tokenizer, raw_d, d, blk_d, ref_m, ref_s, background,
                             alpha=alpha, mode=mode, group_by_block=arm_meta[tag]["group_by_block"],
-                            c_beam=8, f_beam=8, max_tokens=args.max_tokens,
+                            c_beam=8, f_beam=8, max_tokens=args.max_tokens, causal_only=args.causal_only,
                         )
                     for i, row in zip(ids_d, out_d, strict=True):
                         out_early[i] = row
                 days0_38_check[tag] = score_arm_predictions(
-                    out_early, refs_early, days_early, lm_scores_by_text=w8_text_lookup or None
+                    out_early, refs_early, days_early, lm_scores_by_text=w8_text_lookup, **scoring,
                 )
 
     # Save full adapted days 39-44 candidate pools for downstream LM rescoring & Agent 1's combiner
     adapted_payload = {
         "schema_version": 1,
         "val_only": True,
+        **scoring,
+        "train_reference": "strictly earlier same-day blocks, else strictly earlier days",
         "checkpoint_dir": str(args.checkpoint_dir),
         "checkpoint_sha256": ckpt_sha,
         "target_days": target_days,
         "c_beam": args.c_beam,
-        "f_beam": args.f_beam,
+        "f_beam": 0 if args.causal_only else args.f_beam,
         "references": {str(k): v for k, v in refs_target.items()},
         "days": {str(k): v for k, v in days_target.items()},
         "arms": {
@@ -1420,6 +1534,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     summary_payload = {
         "val_only": True,
+        **scoring,
+        "train_reference": "strictly earlier same-day blocks, else strictly earlier days",
         "checkpoint_dir": str(args.checkpoint_dir),
         "checkpoint_sha256": ckpt_sha,
         "target_days": target_days,
@@ -1443,19 +1559,22 @@ def write_adapt_markdown(summary: dict[str, Any], path: Path) -> None:
     lines = [
         "# Track 4.4: Zero-Label Unsupervised Block Adaptation (`days 39–44`)",
         "",
-        "- **Strict Zero-Label Protocol:** `--val-only`; zero validation ground-truth labels used in any adaptation arm.",
-        "- **Causal vs. Offline Separation:** Causal past-turn arms observe ONLY turns `0..t-1` before decoding turn `t`; offline arms use the unlabeled target block.",
+        "- Adaptation uses no validation labels. Past-turn arms use only completed turns. Offline arms may use the full block or day.",
+        "- Training references use earlier same-day blocks, falling back to earlier days.",
+        "- C-only proposals and scores." if summary["causal_only"] else "- Bidirectional F8 proposals and scores enabled.",
+        "- Missing LM scores incur −12 per word." if summary["allow_missing_lm_penalty"] else "- Complete LM coverage required.",
         "",
         "| Arm | Regime | C32 Top-1 (WER) | F8 Top-1 | Ac-MAP | Pool Oracle (WER) | Day 39 | Day 41 | Day 43 |",
         "|---|---|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for name, st in summary["arms"].items():
+        f8 = st["f8_top1_edits"] if st["f8_top1_edits"] is not None else "—"
         d39 = st["by_day"].get("39", {}).get("c32_edits", "—")
         d41 = st["by_day"].get("41", {}).get("c32_edits", "—")
         d43 = st["by_day"].get("43", {}).get("c32_edits", "—")
         lines.append(
             f"| `{name}` | {st['setting']} | **{st['c32_top1_edits']}** ({st['c32_top1_wer_pct']:.2f}%) | "
-            f"{st['f8_top1_edits']} | {st['ac_map_edits']} | **{st['oracle_edits']}** ({st['oracle_wer_pct']:.2f}%) | "
+            f"{f8} | {st['ac_map_edits']} | **{st['oracle_edits']}** ({st['oracle_wer_pct']:.2f}%) | "
             f"{d39} | {d41} | {d43} |"
         )
     if summary.get("days0_38_zero_regression_check"):

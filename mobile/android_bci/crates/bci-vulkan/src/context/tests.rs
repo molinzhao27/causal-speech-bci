@@ -269,7 +269,8 @@ fn optional_cooperative_matrix_requires_probe_and_native_lanes() -> Result<()> {
 #[test]
 fn embedded_shader_variants_and_fixed_workgroup_sizes_match_the_abi() -> Result<()> {
     let coop = usize::from(SHADERS.iter().any(|s| s.0 == "coopmat"));
-    assert_eq!(SHADERS.len(), 13 + coop);
+    assert_eq!(SHADERS.len(), 14 + coop);
+    assert!(SHADERS.iter().any(|s| s.0 == "olmo2"));
     for (name, variants) in SHADERS {
         for (index, bytes) in variants.iter().enumerate() {
             let words = ash::util::read_spv(&mut Cursor::new(bytes))?;

@@ -148,6 +148,7 @@ impl WhisperTokenizer {
 }
 
 pub(crate) struct QwenTokenizer {
+    olmo: bool,
     bytes: Vec<u32>,
     added: Vec<(String, u32)>,
     ranks: HashMap<(u32, u32), (usize, u32)>,
@@ -263,10 +264,16 @@ fn split(text: &str, mut emit: impl FnMut(&str)) {
 impl QwenTokenizer {
     pub fn parse(metadata: &[u8], vocab: u32) -> Result<Self> {
         let r = json(metadata)?;
+        let olmo = vocab == 100352;
         let bos: u32 = get(&r, "bos")?;
         ensure(
             r["schema"] == 1
-                && r["regex"] == PATTERN
+                && r["regex"]
+                    == (if olmo {
+                        bci_core::olmo2::PATTERN
+                    } else {
+                        PATTERN
+                    })
                 && (256..vocab).contains(&bos)
                 && r["added"]["<|endoftext|>"] == bos,
             "Unsupported Qwen3.5 tokenizer",
@@ -282,9 +289,13 @@ impl QwenTokenizer {
             .into_iter()
             .collect::<Vec<_>>();
         ensure(
-            added
-                .iter()
-                .all(|(name, id)| name.starts_with('<') && (bos..vocab).contains(id)),
+            added.iter().all(|(name, id)| {
+                if olmo {
+                    !name.is_empty() && (100256..100352).contains(id)
+                } else {
+                    name.starts_with('<') && (bos..vocab).contains(id)
+                }
+            }),
             "Invalid Qwen special token",
         )?;
         added.sort_by_key(|(s, _)| std::cmp::Reverse(s.len()));
@@ -293,6 +304,7 @@ impl QwenTokenizer {
             .map_err(|_| pack_error("Invalid Qwen merge encoding"))?;
         ensure(
             data.len() % 12 == 0
+                && (!olmo || (bos == 100257 && data.len() == 1200000))
                 && (vocab != 248320 || (bos == 248044 && data.len() == 247587 * 12)),
             "Incomplete Qwen merges",
         )?;
@@ -306,6 +318,7 @@ impl QwenTokenizer {
             )?;
         }
         let mut tok = Self {
+            olmo,
             bytes,
             added,
             ranks,
@@ -315,7 +328,7 @@ impl QwenTokenizer {
         };
         for (i, (prefix, suffix, question)) in [
             ("", "", ""),
-            ("\n", ".", "?"),
+            (if olmo { "" } else { "\n" }, ".", "?"),
             ("The person said: \"", ".\"", "?\""),
         ]
         .into_iter()
@@ -350,12 +363,22 @@ impl QwenTokenizer {
             ids.remove(i + 1);
         }
     }
+    fn ordinary(&self, text: &str, ids: &mut Vec<u32>) {
+        if self.olmo {
+            for piece in bci_core::Qwen35Tokenizer::split_pieces(text, true) {
+                self.merge(&piece, ids);
+            }
+        } else {
+            split(text, |piece| self.merge(piece, ids));
+        }
+    }
+
     fn encode(&self, mut s: &str, ids: &mut Vec<u32>) {
         let mut from = 0;
-        while let Some(i) = s[from..].find('<').map(|x| x + from) {
+        while let Some(i) = s[from..].find(['<', '|']).map(|x| x + from) {
             if let Some((special, id)) = self.added.iter().find(|(key, _)| s[i..].starts_with(key))
             {
-                split(&s[..i], |piece| self.merge(piece, ids));
+                self.ordinary(&s[..i], ids);
                 ids.push(*id);
                 s = &s[i + special.len()..];
                 from = 0;
@@ -363,7 +386,7 @@ impl QwenTokenizer {
                 from = i + 1;
             }
         }
-        split(s, |piece| self.merge(piece, ids));
+        self.ordinary(s, ids);
     }
     pub fn sequence(
         &self,
@@ -374,6 +397,20 @@ impl QwenTokenizer {
         let idx = format as usize;
         let mut ids = self.prefixes[idx].clone();
         let start = ids.len();
+        if self.olmo {
+            let text = candidate.trim();
+            if !text.is_empty() {
+                if format == Qwen35Format::RawLower {
+                    self.encode(text, &mut ids);
+                } else {
+                    self.encode(&bci_core::olmo2::sentence(text), &mut ids);
+                }
+                if include_suffix {
+                    ids.extend_from_slice(&self.suffixes[format as usize]);
+                }
+            }
+            return Sequence { ids, start };
+        }
         let mut text = candidate.chars().collect::<Vec<_>>();
         if format != Qwen35Format::RawLower && !text.is_empty() {
             for i in 0..text.len() {
@@ -403,7 +440,7 @@ impl QwenTokenizer {
         for turn in turns.iter().filter(|s| !s.trim().is_empty()) {
             let seq = self.sequence(turn, format, true);
             prior.extend_from_slice(&seq.ids[1..]);
-            if format != Qwen35Format::SentPeriod {
+            if self.olmo || format != Qwen35Format::SentPeriod {
                 self.encode("\n", &mut prior);
             }
         }
@@ -416,6 +453,12 @@ impl QwenTokenizer {
     /// again. A quote may share a token with the punctuation.
     pub fn question(&self, period: &Sequence, format: Qwen35Format) -> Sequence {
         let i = format as usize;
+        if period.ids.len() == period.start {
+            return Sequence {
+                ids: period.ids.clone(),
+                start: period.start,
+            };
+        }
         let end = period.ids.len() - self.suffixes[i].len();
         let mut ids = period.ids[..end].to_vec();
         ids.extend_from_slice(&self.questions[i]);

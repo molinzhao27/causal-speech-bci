@@ -131,6 +131,13 @@ def strip_archived(row, names):
 
 def check_run(info):
     opts = {**info.get("settings", {}), **info, **info.get("config", {})}
+    manifest = dict(info.get("manifest") or {})
+    held_out = info.get("holdout_cal_split", False)
+    if held_out:
+        expected = dict(holdout_cal_split=True, n_inner_train=6861, n_internal_cal=1211,
+                        internal_cal_sha256=phase.T15_CAL_SPLIT_SHA256)
+        if any(info.get(k) != v or manifest.pop(k, None) != v for k, v in expected.items()):
+            raise ValueError("Unverified held-out T15 calibration split")
     if (
         info.get("model_kind") != "causal_fettuccine_whisper"
         or info.get("causal_unet") is not True
@@ -138,11 +145,11 @@ def check_run(info):
         or opts.get("unet_causal_mode") not in cw.FRAME_CAUSAL_MODES
         or info.get("dataset") != "brandman_2024_text"
         or info.get("in_channels") != 512
-        or info.get("n_train") != 8072
+        or info.get("n_train") != (6861 if held_out else 8072)
         or info.get("extra_day_ids")
         or opts.get("extra_train_audit")
         or opts.get("extra_train_h5")
-        or phase.fingerprint(info.get("manifest")) != ALL45
+        or phase.fingerprint(manifest) != ALL45
     ):
         raise ValueError("Expected frame-causal zero-lookahead official T15 All-45 run")
 
@@ -265,7 +272,7 @@ def generate(args):
         splits = {s: fd.CacheSplit(cache, s) for s in ("train", "val")}
         wave = phase.wave4(args.wave4)
         meta = phase.cohort(splits["train"], splits["val"], wave)
-        meta.update(val_only=True, workers=args.workers, inherited={"profile": {"noise_sd": 1.65}})
+        meta.update(val_only=True, workers=args.workers, inherited={"profile": {"noise_sd": args.cal_noise}})
         check_cohort(meta, wave)
         experts, sources = {}, {}
         for k, path in paths.items():
@@ -279,6 +286,7 @@ def generate(args):
             weights=weights,
             code=code_hashes(),
             cohort=COHORT,
+            cal_noise=args.cal_noise,
             causal=True,
         )
         info["signature"] = phase.fingerprint(info)
@@ -293,8 +301,8 @@ def generate(args):
                     if idx % args.workers != args.worker_id:
                         continue
                     raw = data.spikes(i).float()
-                    if split == "train":
-                        raw = phase.noisy_train(raw, i, noise_sd=1.65)
+                    if split == "train" and args.cal_noise:
+                        raw = phase.noisy_train(raw, i, noise_sd=args.cal_noise)
                     row = generate_case(experts, weights, raw.to(args.device), int(data.days[i]), split, i)
                     row["signature"] = info["signature"]
                     print(json.dumps(row, allow_nan=False, separators=(",", ":")), file=stream, flush=True)
@@ -329,6 +337,7 @@ def read_generation(work, wave, archived, requested, hashes):
         models = origin["models"]
         if (
             origin.get("causal") is not True
+            or origin.get("cal_noise", 1.65) != meta.get("inherited", {}).get("profile", {}).get("noise_sd", 1.65)
             or origin["code"] != code_hashes()
             or origin["signature"] != phase.fingerprint({k: v for k, v in origin.items() if k != "signature"})
             or (requested and requested.split(",") != list(names))
@@ -340,6 +349,7 @@ def read_generation(work, wave, archived, requested, hashes):
     if archived and not meta.get("inherited"):
         matched = work / "matched"
         profile = read(matched / "profile.json")
+        meta["inherited"] = {"profile": profile}
         sources = [
             (work, origin["signature"], {"val"}),
             (matched, phase.fingerprint([origin["signature"], profile]), {"train"}),
@@ -399,7 +409,17 @@ def check_ctc(payload):
         raise ValueError("CTC sidecar must explicitly declare causal=true for every model")
 
 
+def require_w8(args):
+    if args.w8_cache is None and not getattr(args, "allow_missing_w8", False):
+        raise ValueError("--w8-cache is required for scoring (legacy runs may use --allow-missing-w8)")
+
+
+def valid_score(value):
+    return type(value) in (float, int) and math.isfinite(value)
+
+
 def attach_caches(args, work, rows, wave, hashes):
+    require_w8(args)
     by_trial = {(r["split"], r["trial"]): r for r in rows}
     for alias, path, _ in phase.ctc_sources(args.extra_ctc_json):
         if not alias:
@@ -420,17 +440,22 @@ def attach_caches(args, work, rows, wave, hashes):
     w8 = args.w8_cache or work / "w8.jsonl"
     if args.w8_cache or w8.exists():
         parity = w8.with_name("w8_check.json")
+        if not w8.is_file() or not parity.is_file():
+            raise ValueError("Missing W8 cache or parity report")
         check = json.loads(parity.read_text())
         cache = phase.ScoreCache(w8).data
         if (
             check["weight_sha256"] != phase.W8_SHA
             or check["count"] != len(cache)
             or check["format"] != "sentPeriod"
-            or max(check["checks"].values()) > 1e-3
+            or not check.get("checks")
+            or any(not valid_score(v) or not 0 <= v <= 1e-3 for v in check["checks"].values())
             or check["tokenizer_sha256"] != wave["capacity"]["packs"]["w8"]["tokenizerSHA256"]
         ):
             raise ValueError("Unverified W8 cache")
         hashes.update({str(p): phase.file_sha256(p) for p in (w8, parity)})
+        if any(t not in cache or not valid_score(cache[t].get("lp")) for t in texts):
+            raise ValueError("Missing W8 candidate score")
         lms["qwen"] = {t: cache[t]["lp"] for t in texts}
     if args.cross_family:
         directory = args.cross_dir or work / "crosslm"
@@ -443,9 +468,15 @@ def attach_caches(args, work, rows, wave, hashes):
                 raise ValueError("Expected validation-only cross-family cache")
         models = phase.resolve_cross_family(args.cross_family_models)
         family = dict.fromkeys(texts, 0.0)
+        clean_models = [k for k in models if k != "spoken_qwen2b_lora"]
+        clean = dict.fromkeys(texts, 0.0) if len(clean_models) < len(models) else None
         for k, model_id in models.items():
+            if manifest is not None and k not in manifest["models"]:
+                raise ValueError(f"Missing LM cache for {k}")
             entry = manifest["models"][k] if manifest else None
             path = directory / (entry["filename"] if entry else f"{k}.json")
+            if not path.is_file():
+                raise ValueError(f"Missing LM cache for {k}")
             hashes[str(path)] = phase.file_sha256(path)
             obj = json.loads(path.read_text())
             if (
@@ -454,11 +485,16 @@ def attach_caches(args, work, rows, wave, hashes):
                 or obj["model_id"] != model_id
                 or obj["model_key"] != k
                 or not 0 <= obj["batch_parity_diff"] <= 0.5
-                or not texts <= obj["text_scores"].keys()
+                or not isinstance(obj.get("text_scores"), dict)
+                or any(not valid_score(obj["text_scores"].get(t)) for t in texts)
             ):
                 raise ValueError(f"Invalid or incomplete LM cache for {k}")
             for t in texts:
                 family[t] += obj["text_scores"][t] / len(models)
+                if clean is not None and k in clean_models:
+                    clean[t] += obj["text_scores"][t] / len(clean_models)
+        if clean is not None and clean_models:
+            lms["clean_family"] = clean
         lms["family"] = family
     if args.spoken_qwen2b_w4e8:
         path = args.spoken_qwen2b_w4e8
@@ -471,6 +507,10 @@ def attach_caches(args, work, rows, wave, hashes):
         ):
             raise ValueError("Expected spoken_qwen2b_w4e8 validation cache with pack below 2.0 GB")
         hashes[str(path)] = phase.file_sha256(path)
+        if not isinstance(obj.get("text_scores"), dict) or any(
+            not valid_score(obj["text_scores"].get(t)) for t in texts
+        ):
+            raise ValueError("Missing spoken LM candidate score")
         lms["spoken"] = {t: obj["text_scores"][t] for t in texts}
     if any(not np.isfinite(list(scores.values())).all() for scores in lms.values()):
         raise ValueError("Nonfinite LM score")
@@ -525,8 +565,10 @@ def aligned_word_support(row, active, texts):
     }
 
 
-def rank_data(rows, active, lms, columns=(), *, fusion=False):
+def rank_data(rows, active, lms, columns=(), *, fusion=False, prior_mode="wave4"):
     check_experts(active)
+    if prior_mode not in ("wave4", "zero"):
+        raise ValueError("Invalid prior mode")
     sources = BASE_CAUSAL + tuple(k + "32" for k in active[1:]) + (("E_causal",) if fusion else ())
     features = (
         *active,
@@ -562,7 +604,10 @@ def rank_data(rows, active, lms, columns=(), *, fusion=False):
                 path_x.append([0.0] * len(features))
                 other_x.append([0.0] * len(features))
                 continue
-            extra = {k: table[t] for k, table in lms.items()}
+            try:
+                extra = {k: table[t] for k, table in lms.items()}
+            except KeyError as exc:
+                raise ValueError("Missing candidate LM score") from exc
             if "family" in extra and "qwen" in extra:
                 extra["family"] = extra["family"] - extra["qwen"]
             extra.update({k: r["extra_ctc"][k][t] for k in columns})
@@ -571,7 +616,12 @@ def rank_data(rows, active, lms, columns=(), *, fusion=False):
                 groups.append(len(starts) - 1)
                 path0.append(1.00 * lp["C"][i])
                 path_x.append([lp[k][i] if k in active else 0.0 for k in features])
-                other0.append(-0.22 * lp["bg"][i] + 0.60 * extra.get("qwen", 0.0) - extra["words"])
+                # An absent Qwen column is allowed only in explicitly cache-free legacy runs.
+                prior = 0.0
+                if prior_mode == "wave4":
+                    qwen = extra["qwen"] if "qwen" in lms else 0.0
+                    prior = -0.22 * lp["bg"][i] + 0.60 * qwen - extra["words"]
+                other0.append(prior)
                 extra.update({bg(k): -lp[bg(k)][i] for k in active})
                 extra.update({k: v[i] for k, v in r["ctc"].items()})
                 other_x.append([extra.get(k, 0.0) for k in features])
@@ -610,14 +660,14 @@ def fit_weights(data, errors, active, names, ws, ag=True):
     return result.x / scale
 
 
-def fit_ranker(rows, meta, active, lms, columns=(), *, fusion=False):
+def fit_ranker(rows, meta, active, lms, columns=(), *, fusion=False, prior_mode="wave4"):
     if any(r["split"] != "train" for r in rows) or [r["trial"] for r in rows] != meta["calibration"]:
         raise ValueError("Expected exactly the ordered train calibration split")
     labels = [normalize(meta["cal_labels"][str(r["trial"])]) for r in rows]
     folds = np.array([int(phase.fingerprint(t)[:12], 16) % 3 for t in labels])
     if len(set(folds)) != 3:
         raise ValueError("Expected three nonempty prompt folds")
-    names, data = rank_data(rows, active, lms, columns, fusion=fusion)
+    names, data = rank_data(rows, active, lms, columns, fusion=fusion, prior_mode=prior_mode)
     errors = np.array([word_errors(ref, t)[0] for ref, ts in zip(labels, data.texts, strict=True) for t in ts])
     ag_choices = (False, True) if "agreement" in names else (False,)
     oof = {}
@@ -650,6 +700,26 @@ def fit_ranker(rows, meta, active, lms, columns=(), *, fusion=False):
     )
 
 
+def day_sign_flip_p(errors, baseline, days):
+    """Exact two-sided randomization test of the paired total edit difference.
+
+    Convolve the two equally likely signs for each whole day. Python integers
+    retain the exact multiplicities, including ties, without enumerating 2**41 draws.
+    """
+    deltas = Counter()
+    for err, base, day in zip(errors, baseline, days, strict=True):
+        deltas[day] += int(err) - int(base)
+    observed = abs(sum(deltas.values()))
+    counts = {0: 1}
+    for delta in deltas.values():
+        updated = Counter()
+        for total, n in counts.items():
+            updated[total + delta] += n
+            updated[total - delta] += n
+        counts = updated
+    return sum(n for total, n in counts.items() if abs(total) >= observed) / (1 << len(deltas))
+
+
 def metrics(errors, days, words, seen):
     ids = np.arange(len(errors))
     masks = {
@@ -666,21 +736,24 @@ def metrics(errors, days, words, seen):
         return dict(edits=edits, words=n, wer_pct=100 * edits / n if n else None)
 
     ci = phase.paired(errors, np.zeros_like(errors), days, words)["day_bootstrap_pp95"]
-    return dict(**summary(ids), day_bootstrap_95_pct=ci, strata={k: summary(m) for k, m in masks.items()})
+    strata = {k: summary(m) for k, m in masks.items()}
+    return dict(**summary(ids), day_bootstrap_95_pct=ci, strata=strata,
+                unseen_prompt_edits=strata["unseen"]["edits"], unseen_prompt_wer=strata["unseen"]["wer_pct"])
 
 
 def evaluate(args, archived):
+    require_w8(args)
     work = args.archive_work if archived else args.out_dir / "_causal_work"
     wave = phase.wave4(args.wave4)
     hashes = {str(args.wave4.resolve()): phase.file_sha256(args.wave4)}
     meta, models, rows = read_generation(work, wave, archived, args.experts, hashes)
+    noise = meta.get("inherited", {}).get("profile", {}).get("noise_sd", 1.65)
+    if args.cal_noise != noise:
+        raise ValueError(f"Calibration noise differs from generation ({noise}); pass the matching --cal-noise")
     columns, lms = attach_caches(args, work, rows, wave, hashes)
     train, val = rows[: -phase.NUM_VAL], rows[-phase.NUM_VAL :]
-    refs = [r["text"][0] for r in wave["ledger"]["trials"]]
-    days = np.array([r["day"] for r in val])
-    words = np.array([len(ref.split()) for ref in refs])
     names = tuple(models)
-    main = {k: v for k, v in lms.items() if k != "spoken"}
+    main = {k: v for k, v in lms.items() if k not in ("spoken", "clean_family")}
     plans = {}
     for i in range(1, len(names) + 1):
         active = names[:i]
@@ -692,10 +765,37 @@ def evaluate(args, archived):
         plans[key + "+E_causal"] = names, main, columns, True
     if "spoken" in lms:
         plans["spoken_qwen2b_w4e8"] = ("C",), {"qwen": lms["spoken"]}, (), False
-    results = {}
+    # Without server LMs the ordinary rows are already the exact W8 controls.
+    device_rows = {}
+    if "qwen" in main:
+        device_lm = {"qwen": main["qwen"]}
+        for active in (("C",), ("C", "R", "M")):
+            if not set(active) <= set(names):
+                continue
+            key = "+".join(k + "32" for k in active)
+            label = key
+            if "family" in main or key not in plans:
+                label = "on_device_w8_only" if len(active) == 1 else "on_device_w8_only+" + key
+                plans[label] = active, device_lm, (), False
+            device_rows[key] = label
+    if "clean_family" in lms:
+        clean = dict(main, family=lms["clean_family"])
+        plans["clean_no_spoken_lora"] = names, clean, (), False
+
+    # Freeze the arm using only training folds, with plan order as the tie break.
+    fits = {}
     for label, (active, lm, cols, fusion) in plans.items():
-        fit = fit_ranker(train, meta, active, lm, cols, fusion=fusion)
-        features, data = rank_data(val, active, lm, cols, fusion=fusion)
+        fits[label] = fit_ranker(train, meta, active, lm, cols, fusion=fusion, prior_mode=args.prior_mode)
+    selected = min(fits, key=lambda label: min(fits[label]["oof_edits"].values()))
+
+    refs = [r["text"][0] for r in wave["ledger"]["trials"]]
+    days = np.array([r["day"] for r in val])
+    words = np.array([len(ref.split()) for ref in refs])
+    results = {}
+    server_lms = list(phase.resolve_cross_family(args.cross_family_models)) if args.cross_family else []
+    for label, (active, lm, cols, fusion) in plans.items():
+        fit = fits[label]
+        features, data = rank_data(val, active, lm, cols, fusion=fusion, prior_mode=args.prior_mode)
         if list(features) != fit["names"]:
             raise ValueError("Training/validation feature mismatch")
         predictions = [
@@ -706,13 +806,20 @@ def evaluate(args, archived):
         if label == "C32":
             baseline = errors
         paired = phase.paired(errors, baseline, days, words)
+        paired["day_sign_flip_p"] = day_sign_flip_p(errors, baseline, days)
         stats = metrics(errors, days, words, meta["seen_ids"])
-        results[label] = dict(**stats, paired_vs_C32=paired, fit=fit, predictions=predictions)
+        used = server_lms if "family" in lm else []
+        if label == "clean_no_spoken_lora":
+            used = [k for k in used if k != "spoken_qwen2b_lora"]
+        results[label] = dict(**stats, paired_vs_C32=paired, fit=fit, predictions=predictions, server_lms=used)
         print(label, stats["edits"], stats["wer_pct"], "ws", fit["ws"], flush=True)
     settings = dict(
         archive_work=str(work.resolve()),
         wave4=str(args.wave4.resolve()),
         experts=args.experts,
+        allow_missing_w8=args.allow_missing_w8,
+        prior_mode=args.prior_mode,
+        cal_noise=noise,
         cross_family=args.cross_family,
         cross_family_models=args.cross_family_models,
         extra_ctc_json=[f"{name}={path.resolve()}" for name, path, _ in phase.ctc_sources(args.extra_ctc_json)],
@@ -729,6 +836,13 @@ def evaluate(args, archived):
         code_sha256=code_hashes(),
         models=models,
         inputs_sha256=hashes,
+        on_device_w8_only=device_rows,
+        selected_by_oof_arm=selected,
+        selected_by_oof_train_edits=min(fits[selected]["oof_edits"].values()),
+        selected_by_oof_val_edits=results[selected]["edits"],
+        selected_by_oof_val_wer=results[selected]["wer_pct"],
+        unseen_prompt_edits=results[selected]["unseen_prompt_edits"],
+        unseen_prompt_wer=results[selected]["unseen_prompt_wer"],
         results=results,
     )
 
@@ -754,6 +868,9 @@ def parser():
     p.add_argument("--cross-family-models")
     p.add_argument("--cross-dir", "--cross-family-dir", "--lm-cache-dir", type=Path)
     p.add_argument("--w8-cache", type=Path)
+    p.add_argument("--allow-missing-w8", action="store_true", help="Legacy replay without an explicit W8 cache")
+    p.add_argument("--prior-mode", choices=("wave4", "zero"), default="wave4")
+    p.add_argument("--cal-noise", type=float, default=1.65, help="0 bypasses all calibration perturbations")
     p.add_argument("--spoken-qwen2b-w4e8", type=Path)
     return p
 
@@ -761,6 +878,8 @@ def parser():
 def main(argv=None):
     cli = parser()
     args = cli.parse_args(argv)
+    if not 0 <= args.cal_noise < math.inf:
+        raise ValueError("Expected finite nonnegative --cal-noise")
     for field in ("out_dir", "archive_work", "wave4", "cross_dir", "w8_cache", "spoken_qwen2b_w4e8"):
         if getattr(args, field):
             setattr(args, field, getattr(args, field).resolve())
@@ -785,7 +904,7 @@ def main(argv=None):
         with ledger.open() as stream:
             initial = json.loads(next(stream))
         if initial["frozen_sha256"] != phase.file_sha256(frozen) or initial["code_sha256"] != code_hashes():
-            raise ValueError("Frozen input or evaluator changed")
+            raise ValueError("REPLAY_MISMATCH: Frozen input or evaluator changed")
         original = json.loads(frozen.read_text())
         archived = original["archived"]
         # Reconstruct optional score sources from the immutable combination.
@@ -804,7 +923,7 @@ def main(argv=None):
     report = evaluate(args, archived)
     if verify:
         if phase.fingerprint(report) != phase.fingerprint(original):
-            raise ValueError("Independent refit or input fingerprint differs from frozen result")
+            raise ValueError("REPLAY_MISMATCH: Independent refit or input fingerprint differs from frozen result")
     else:
         args.out_dir.mkdir(parents=True, exist_ok=True)
         with frozen.open("x") as f:
@@ -814,14 +933,15 @@ def main(argv=None):
         entries[name] = {k: v for k, v in row.items() if k != "predictions"}
         passed = row["wer_pct"] < 3.0 and row["paired_vs_C32"]["day_bootstrap_pp95"][1] < 0
         entries[name]["gate"] = (
-            ("PROMOTE_CONFIRMED" if verify else "HOLD_PROVISIONAL") if passed else "REJECTED_NOISE"
+            ("REPLAY_VERIFIED" if verify else "PENDING") if passed else "REJECTED_NOISE"
         )
     record = dict(
         report,
         results=entries,
         stage=args.stage,
         frozen_sha256=phase.file_sha256(frozen),
-        scope="T15 validation, prepared inputs and cued turn ends, paired vs fitted C32",
+        replay_status="REPLAY_VERIFIED" if verify else "PENDING",
+        scope="causal-encoder, cued turn-end decoding on prepared features (BIT-val development; BIT-test locked)",
     )
     with ledger.open("a") as f:
         f.write(json.dumps(record, allow_nan=False) + "\n")

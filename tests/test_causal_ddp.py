@@ -169,3 +169,49 @@ def test_world_size_one_is_legacy_path(case, tmp_path, monkeypatch):
         for row in state["history"]:
             row.pop("wall_s")
     assert_state_equal(legacy, one)
+
+
+def test_ddp_production_augmentations_and_conversation(case, tmp_path):
+    """Exercise real dropout, silence donors, pause recovery and stem alignment on both ranks."""
+    args = train.parser().parse_args([*case, "--out", str(tmp_path / "production")])
+    with np.load(args.alignments) as src:
+        arrays = dict(src)
+    with h5py.File(args.cache, "r+") as cache:
+        for split in ("train", "val"):
+            # Give both days usable pre-speech silence and a six-word recovery probe.
+            texts = list(cache[f"{split}/sentence"].asstr()[:])
+            for i in ([1, 2] if split == "train" else [0, 1]):
+                texts[i] = "Hello world today now world today"
+                cache[f"{split}/sentence"][i] = texts[i]
+            intervals, offsets = [], [0]
+            for i, text in enumerate(texts):
+                start = 540 if arrays[f"{split}/n_bins"][i] >= 64 else 100
+                intervals.extend((start + j * 100, start + j * 100 + 80) for j in range(len(text.split())))
+                offsets.append(len(intervals))
+            arrays[f"{split}/sentences"] = np.array(texts)
+            arrays[f"{split}/word_intervals_ms"] = np.array(intervals)
+            arrays[f"{split}/word_intervals_offsets"] = np.array(offsets)
+    np.savez(args.alignments, **arrays)
+    sidecar = args.alignments.with_suffix(".json")
+    fd.write_json(sidecar, dict(json.loads(sidecar.read_text()), npz_sha256=train.align_mod.file_sha256(args.alignments)))
+    flags = [
+        *case, "--max-source-positions", "512", "--word-end-margin-ms", "0", "--stop-token", "nocaptions",
+        "--lora-dropout", ".25", "--encoder-dropout", ".1", "--day-input-mode", "shift_scale_ortho",
+        "--day-identity-dropout", ".1", "--word-gain-sd", ".1", "--full-jitter-max", "4",
+        "--dual-view-crop-weight", ".25", "--midpause-aug-prob", ".2", "--twoturn-aug-prob", ".2",
+        "--long-silence-neg-prob", ".2", "--long-silence-quanta-range", "4,8",
+        "--audio-rehearsal-cache", str(tmp_path / "mel.h5"), "--audio-rehearsal-prob", "1",
+        "--audio-rehearsal-batch-size", "3", "--stem-align-weight", ".25",
+        "--conv-recall-floor", "0", "--conv-recall-tolerance", "1", "--conv-max-wer-regression", "1",
+    ]
+    last = _distributed(flags, args.out)
+    info = fd.read_run_info(args.out)
+    assert info["world_size"] == 2
+    for row in last["history"]:
+        assert row["val_prefix"]["post_pause_recovery_words"] > 0
+        assert row["audio_steps"] == row["steps"] == 3
+        assert all(math.isfinite(v) for k, v in row.items() if k.endswith("loss"))
+    assert any(row["stem_align_loss"] > 0 for row in last["history"])
+    assert any(row["conv_eligible"] for row in last["history"])
+    for name, key in (("BEST", "best_ckpt_epoch"), ("BEST_WER", "best_wer_ckpt_epoch")):
+        assert torch.load(args.out / f"{name}.pt", weights_only=True)["epoch"] == info[key]

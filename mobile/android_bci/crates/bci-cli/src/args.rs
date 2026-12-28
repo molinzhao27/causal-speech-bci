@@ -12,6 +12,7 @@ Usage
   bci_replay_rs --val-only --sirloin PACK --studio-pack JSON [--paired-arrivals] [--qwen35 PACK]
   bci_replay_rs --val-only --fettuccine PACK --corpus JSON [options]
   bci_replay_rs --val-only --qwen35 PACK --corpus JSON [options]
+  bci_replay_rs --val-only --olmo2 PACK --corpus JSON [--incremental-olmo2] [options]
   bci_replay_rs --val-only --self-test [--backend cpu|vulkan] [--out FILE]
   bci_replay_rs --val-only --thermal-sample [--out FILE]
 
@@ -26,6 +27,7 @@ Options
   --revision-reuse (alias --reuse-frontend)  --revision-draft
   --mbr  --mbr-temperature T  --turn-beam 8|16
   --incremental-qwen        Cache Qwen prefixes or verify standalone Qwen parity
+  --incremental-olmo2       Same checks for OLMo-2. Use --live-olmo2 for Studio.
   --pass2-union-beam 0|8|16  Blend causal and revision searches (default off)
   --pass2-weight FLOAT       Revision weight in [0,1] (default 0.5)
   --truecase                 Restore names for Qwen and score both . and ?
@@ -130,9 +132,14 @@ impl Command {
         let mut soak_seconds = None;
         let mut mbr_temperature = None;
         let mut flags = HashSet::new();
+        let mut require_olmo = false;
         let mut args = args.iter().map(String::as_str);
         while let Some(arg) = args.next() {
+            require_olmo |= matches!(arg, "--olmo2" | "--incremental-olmo2" | "--live-olmo2");
             let key = match arg {
+                "--olmo2" => "--qwen35",
+                "--incremental-olmo2" => "--incremental-qwen",
+                "--live-olmo2" => "--live-qwen",
                 "--reuse-frontend" => "--revision-reuse",
                 "--enable-coopmat" => "--coopmat",
                 "--force-virtual-subgroup-16" => "--force-virtual-subgroup16",
@@ -241,6 +248,13 @@ impl Command {
         }
 
         options.validate()?;
+        if require_olmo
+            && !qwen
+                .as_ref()
+                .is_some_and(|p| p.join(bci_core::olmo2::MANIFEST).is_file())
+        {
+            return Err(invalid("OLMo-2 requires a pack with olmo2_manifest.json"));
+        }
         if flags.contains("--separate-arrivals") && studio.is_none() {
             return Err(invalid("--separate-arrivals requires --studio-pack"));
         }

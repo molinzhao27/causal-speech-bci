@@ -1,0 +1,1384 @@
+{
+  "val_only": true,
+  "checkpoint_dir": "/group/dastarrgrp/molinz/bit-experiments/checkpoints/sirloin_v3_stationary_s2conv_t15aug_14ep_small_soup3",
+  "checkpoint_sha256": "0fba28aeeb390955ac968ff1867644b9646ed108ee46dab4e082cf9b5dff1980",
+  "target_days": [
+    39,
+    40,
+    41,
+    42,
+    43,
+    44
+  ],
+  "arms": {
+    "baseline_zero_shot": {
+      "setting": "baseline",
+      "trials": 84,
+      "words": 566,
+      "c32_top1_edits": 62,
+      "c32_top1_wer_pct": 10.954,
+      "f8_top1_edits": 63,
+      "f8_top1_wer_pct": 11.131,
+      "ac_map_edits": 69,
+      "ac_map_wer_pct": 12.191,
+      "oracle_edits": 18,
+      "oracle_wer_pct": 3.18,
+      "by_day": {
+        "39": {
+          "words": 82,
+          "trials": 10,
+          "c32_edits": 16,
+          "oracle_edits": 5,
+          "ac_map_edits": 18,
+          "lm_map_edits": 12,
+          "lm_mbr_edits": 13
+        },
+        "40": {
+          "words": 157,
+          "trials": 25,
+          "c32_edits": 2,
+          "oracle_edits": 0,
+          "ac_map_edits": 2,
+          "lm_map_edits": 1,
+          "lm_mbr_edits": 1
+        },
+        "41": {
+          "words": 66,
+          "trials": 11,
+          "c32_edits": 16,
+          "oracle_edits": 8,
+          "ac_map_edits": 16,
+          "lm_map_edits": 11,
+          "lm_mbr_edits": 11
+        },
+        "42": {
+          "words": 84,
+          "trials": 11,
+          "c32_edits": 6,
+          "oracle_edits": 0,
+          "ac_map_edits": 7,
+          "lm_map_edits": 0,
+          "lm_mbr_edits": 0
+        },
+        "43": {
+          "words": 93,
+          "trials": 13,
+          "c32_edits": 15,
+          "oracle_edits": 5,
+          "ac_map_edits": 18,
+          "lm_map_edits": 11,
+          "lm_mbr_edits": 10
+        },
+        "44": {
+          "words": 84,
+          "trials": 14,
+          "c32_edits": 7,
+          "oracle_edits": 0,
+          "ac_map_edits": 8,
+          "lm_map_edits": 5,
+          "lm_mbr_edits": 5
+        }
+      },
+      "lm_map_edits": 40,
+      "lm_map_wer_pct": 7.067,
+      "lm_mbr_edits": 40,
+      "lm_mbr_wer_pct": 7.067,
+      "missing_lm_texts": 120
+    },
+    "mm_causal_a0.25": {
+      "setting": "causal",
+      "alpha": 0.25,
+      "group_by_block": true,
+      "trials": 84,
+      "words": 566,
+      "c32_top1_edits": 63,
+      "c32_top1_wer_pct": 11.131,
+      "f8_top1_edits": 61,
+      "f8_top1_wer_pct": 10.777,
+      "ac_map_edits": 68,
+      "ac_map_wer_pct": 12.014,
+      "oracle_edits": 15,
+      "oracle_wer_pct": 2.65,
+      "by_day": {
+        "39": {
+          "words": 82,
+          "trials": 10,
+          "c32_edits": 17,
+          "oracle_edits": 5,
+          "ac_map_edits": 18,
+          "lm_map_edits": 10,
+          "lm_mbr_edits": 10
+        },
+        "40": {
+          "words": 157,
+          "trials": 25,
+          "c32_edits": 2,
+          "oracle_edits": 0,
+          "ac_map_edits": 2,
+          "lm_map_edits": 1,
+          "lm_mbr_edits": 1
+        },
+        "41": {
+          "words": 66,
+          "trials": 11,
+          "c32_edits": 14,
+          "oracle_edits": 5,
+          "ac_map_edits": 15,
+          "lm_map_edits": 12,
+          "lm_mbr_edits": 13
+        },
+        "42": {
+          "words": 84,
+          "trials": 11,
+          "c32_edits": 7,
+          "oracle_edits": 0,
+          "ac_map_edits": 8,
+          "lm_map_edits": 0,
+          "lm_mbr_edits": 0
+        },
+        "43": {
+          "words": 93,
+          "trials": 13,
+          "c32_edits": 16,
+          "oracle_edits": 5,
+          "ac_map_edits": 17,
+          "lm_map_edits": 10,
+          "lm_mbr_edits": 10
+        },
+        "44": {
+          "words": 84,
+          "trials": 14,
+          "c32_edits": 7,
+          "oracle_edits": 0,
+          "ac_map_edits": 8,
+          "lm_map_edits": 5,
+          "lm_mbr_edits": 5
+        }
+      },
+      "lm_map_edits": 38,
+      "lm_map_wer_pct": 6.714,
+      "lm_mbr_edits": 39,
+      "lm_mbr_wer_pct": 6.89,
+      "missing_lm_texts": 297
+    },
+    "mm_causal_a0.5": {
+      "setting": "causal",
+      "alpha": 0.5,
+      "group_by_block": true,
+      "trials": 84,
+      "words": 566,
+      "c32_top1_edits": 62,
+      "c32_top1_wer_pct": 10.954,
+      "f8_top1_edits": 61,
+      "f8_top1_wer_pct": 10.777,
+      "ac_map_edits": 65,
+      "ac_map_wer_pct": 11.484,
+      "oracle_edits": 19,
+      "oracle_wer_pct": 3.357,
+      "by_day": {
+        "39": {
+          "words": 82,
+          "trials": 10,
+          "c32_edits": 18,
+          "oracle_edits": 5,
+          "ac_map_edits": 18,
+          "lm_map_edits": 11,
+          "lm_mbr_edits": 11
+        },
+        "40": {
+          "words": 157,
+          "trials": 25,
+          "c32_edits": 2,
+          "oracle_edits": 0,
+          "ac_map_edits": 2,
+          "lm_map_edits": 1,
+          "lm_mbr_edits": 1
+        },
+        "41": {
+          "words": 66,
+          "trials": 11,
+          "c32_edits": 11,
+          "oracle_edits": 6,
+          "ac_map_edits": 12,
+          "lm_map_edits": 10,
+          "lm_mbr_edits": 10
+        },
+        "42": {
+          "words": 84,
+          "trials": 11,
+          "c32_edits": 7,
+          "oracle_edits": 1,
+          "ac_map_edits": 8,
+          "lm_map_edits": 2,
+          "lm_mbr_edits": 2
+        },
+        "43": {
+          "words": 93,
+          "trials": 13,
+          "c32_edits": 16,
+          "oracle_edits": 6,
+          "ac_map_edits": 17,
+          "lm_map_edits": 11,
+          "lm_mbr_edits": 10
+        },
+        "44": {
+          "words": 84,
+          "trials": 14,
+          "c32_edits": 8,
+          "oracle_edits": 1,
+          "ac_map_edits": 8,
+          "lm_map_edits": 6,
+          "lm_mbr_edits": 6
+        }
+      },
+      "lm_map_edits": 41,
+      "lm_map_wer_pct": 7.244,
+      "lm_mbr_edits": 40,
+      "lm_mbr_wer_pct": 7.067,
+      "missing_lm_texts": 443
+    },
+    "mm_causal_a0.75": {
+      "setting": "causal",
+      "alpha": 0.75,
+      "group_by_block": true,
+      "trials": 84,
+      "words": 566,
+      "c32_top1_edits": 67,
+      "c32_top1_wer_pct": 11.837,
+      "f8_top1_edits": 62,
+      "f8_top1_wer_pct": 10.954,
+      "ac_map_edits": 66,
+      "ac_map_wer_pct": 11.661,
+      "oracle_edits": 20,
+      "oracle_wer_pct": 3.534,
+      "by_day": {
+        "39": {
+          "words": 82,
+          "trials": 10,
+          "c32_edits": 19,
+          "oracle_edits": 6,
+          "ac_map_edits": 17,
+          "lm_map_edits": 10,
+          "lm_mbr_edits": 10
+        },
+        "40": {
+          "words": 157,
+          "trials": 25,
+          "c32_edits": 2,
+          "oracle_edits": 0,
+          "ac_map_edits": 2,
+          "lm_map_edits": 1,
+          "lm_mbr_edits": 1
+        },
+        "41": {
+          "words": 66,
+          "trials": 11,
+          "c32_edits": 14,
+          "oracle_edits": 6,
+          "ac_map_edits": 15,
+          "lm_map_edits": 11,
+          "lm_mbr_edits": 11
+        },
+        "42": {
+          "words": 84,
+          "trials": 11,
+          "c32_edits": 8,
+          "oracle_edits": 1,
+          "ac_map_edits": 8,
+          "lm_map_edits": 2,
+          "lm_mbr_edits": 2
+        },
+        "43": {
+          "words": 93,
+          "trials": 13,
+          "c32_edits": 16,
+          "oracle_edits": 6,
+          "ac_map_edits": 16,
+          "lm_map_edits": 12,
+          "lm_mbr_edits": 11
+        },
+        "44": {
+          "words": 84,
+          "trials": 14,
+          "c32_edits": 8,
+          "oracle_edits": 1,
+          "ac_map_edits": 8,
+          "lm_map_edits": 6,
+          "lm_mbr_edits": 6
+        }
+      },
+      "lm_map_edits": 42,
+      "lm_map_wer_pct": 7.42,
+      "lm_mbr_edits": 41,
+      "lm_mbr_wer_pct": 7.244,
+      "missing_lm_texts": 615
+    },
+    "mm_causal_a1": {
+      "setting": "causal",
+      "alpha": 1.0,
+      "group_by_block": true,
+      "trials": 84,
+      "words": 566,
+      "c32_top1_edits": 75,
+      "c32_top1_wer_pct": 13.251,
+      "f8_top1_edits": 62,
+      "f8_top1_wer_pct": 10.954,
+      "ac_map_edits": 79,
+      "ac_map_wer_pct": 13.958,
+      "oracle_edits": 22,
+      "oracle_wer_pct": 3.887,
+      "by_day": {
+        "39": {
+          "words": 82,
+          "trials": 10,
+          "c32_edits": 21,
+          "oracle_edits": 6,
+          "ac_map_edits": 19,
+          "lm_map_edits": 12,
+          "lm_mbr_edits": 12
+        },
+        "40": {
+          "words": 157,
+          "trials": 25,
+          "c32_edits": 2,
+          "oracle_edits": 0,
+          "ac_map_edits": 2,
+          "lm_map_edits": 1,
+          "lm_mbr_edits": 1
+        },
+        "41": {
+          "words": 66,
+          "trials": 11,
+          "c32_edits": 18,
+          "oracle_edits": 8,
+          "ac_map_edits": 21,
+          "lm_map_edits": 15,
+          "lm_mbr_edits": 16
+        },
+        "42": {
+          "words": 84,
+          "trials": 11,
+          "c32_edits": 8,
+          "oracle_edits": 1,
+          "ac_map_edits": 8,
+          "lm_map_edits": 2,
+          "lm_mbr_edits": 2
+        },
+        "43": {
+          "words": 93,
+          "trials": 13,
+          "c32_edits": 17,
+          "oracle_edits": 6,
+          "ac_map_edits": 19,
+          "lm_map_edits": 15,
+          "lm_mbr_edits": 15
+        },
+        "44": {
+          "words": 84,
+          "trials": 14,
+          "c32_edits": 9,
+          "oracle_edits": 1,
+          "ac_map_edits": 10,
+          "lm_map_edits": 6,
+          "lm_mbr_edits": 6
+        }
+      },
+      "lm_map_edits": 51,
+      "lm_map_wer_pct": 9.011,
+      "lm_mbr_edits": 52,
+      "lm_mbr_wer_pct": 9.187,
+      "missing_lm_texts": 763
+    },
+    "mm_offline_a0.25": {
+      "setting": "offline",
+      "alpha": 0.25,
+      "group_by_block": true,
+      "trials": 84,
+      "words": 566,
+      "c32_top1_edits": 65,
+      "c32_top1_wer_pct": 11.484,
+      "f8_top1_edits": 63,
+      "f8_top1_wer_pct": 11.131,
+      "ac_map_edits": 70,
+      "ac_map_wer_pct": 12.367,
+      "oracle_edits": 15,
+      "oracle_wer_pct": 2.65,
+      "by_day": {
+        "39": {
+          "words": 82,
+          "trials": 10,
+          "c32_edits": 17,
+          "oracle_edits": 5,
+          "ac_map_edits": 18,
+          "lm_map_edits": 10,
+          "lm_mbr_edits": 10
+        },
+        "40": {
+          "words": 157,
+          "trials": 25,
+          "c32_edits": 2,
+          "oracle_edits": 0,
+          "ac_map_edits": 2,
+          "lm_map_edits": 1,
+          "lm_mbr_edits": 1
+        },
+        "41": {
+          "words": 66,
+          "trials": 11,
+          "c32_edits": 16,
+          "oracle_edits": 5,
+          "ac_map_edits": 16,
+          "lm_map_edits": 12,
+          "lm_mbr_edits": 13
+        },
+        "42": {
+          "words": 84,
+          "trials": 11,
+          "c32_edits": 7,
+          "oracle_edits": 0,
+          "ac_map_edits": 7,
+          "lm_map_edits": 0,
+          "lm_mbr_edits": 0
+        },
+        "43": {
+          "words": 93,
+          "trials": 13,
+          "c32_edits": 16,
+          "oracle_edits": 5,
+          "ac_map_edits": 19,
+          "lm_map_edits": 10,
+          "lm_mbr_edits": 10
+        },
+        "44": {
+          "words": 84,
+          "trials": 14,
+          "c32_edits": 7,
+          "oracle_edits": 0,
+          "ac_map_edits": 8,
+          "lm_map_edits": 5,
+          "lm_mbr_edits": 5
+        }
+      },
+      "lm_map_edits": 38,
+      "lm_map_wer_pct": 6.714,
+      "lm_mbr_edits": 39,
+      "lm_mbr_wer_pct": 6.89,
+      "missing_lm_texts": 240
+    },
+    "mm_offline_a0.5": {
+      "setting": "offline",
+      "alpha": 0.5,
+      "group_by_block": true,
+      "trials": 84,
+      "words": 566,
+      "c32_top1_edits": 63,
+      "c32_top1_wer_pct": 11.131,
+      "f8_top1_edits": 60,
+      "f8_top1_wer_pct": 10.601,
+      "ac_map_edits": 69,
+      "ac_map_wer_pct": 12.191,
+      "oracle_edits": 13,
+      "oracle_wer_pct": 2.297,
+      "by_day": {
+        "39": {
+          "words": 82,
+          "trials": 10,
+          "c32_edits": 17,
+          "oracle_edits": 5,
+          "ac_map_edits": 18,
+          "lm_map_edits": 10,
+          "lm_mbr_edits": 11
+        },
+        "40": {
+          "words": 157,
+          "trials": 25,
+          "c32_edits": 2,
+          "oracle_edits": 0,
+          "ac_map_edits": 2,
+          "lm_map_edits": 1,
+          "lm_mbr_edits": 1
+        },
+        "41": {
+          "words": 66,
+          "trials": 11,
+          "c32_edits": 13,
+          "oracle_edits": 2,
+          "ac_map_edits": 17,
+          "lm_map_edits": 10,
+          "lm_mbr_edits": 10
+        },
+        "42": {
+          "words": 84,
+          "trials": 11,
+          "c32_edits": 7,
+          "oracle_edits": 1,
+          "ac_map_edits": 7,
+          "lm_map_edits": 2,
+          "lm_mbr_edits": 2
+        },
+        "43": {
+          "words": 93,
+          "trials": 13,
+          "c32_edits": 16,
+          "oracle_edits": 5,
+          "ac_map_edits": 17,
+          "lm_map_edits": 10,
+          "lm_mbr_edits": 10
+        },
+        "44": {
+          "words": 84,
+          "trials": 14,
+          "c32_edits": 8,
+          "oracle_edits": 0,
+          "ac_map_edits": 8,
+          "lm_map_edits": 5,
+          "lm_mbr_edits": 5
+        }
+      },
+      "lm_map_edits": 38,
+      "lm_map_wer_pct": 6.714,
+      "lm_mbr_edits": 39,
+      "lm_mbr_wer_pct": 6.89,
+      "missing_lm_texts": 358
+    },
+    "mm_offline_a0.75": {
+      "setting": "offline",
+      "alpha": 0.75,
+      "group_by_block": true,
+      "trials": 84,
+      "words": 566,
+      "c32_top1_edits": 61,
+      "c32_top1_wer_pct": 10.777,
+      "f8_top1_edits": 56,
+      "f8_top1_wer_pct": 9.894,
+      "ac_map_edits": 65,
+      "ac_map_wer_pct": 11.484,
+      "oracle_edits": 11,
+      "oracle_wer_pct": 1.943,
+      "by_day": {
+        "39": {
+          "words": 82,
+          "trials": 10,
+          "c32_edits": 17,
+          "oracle_edits": 5,
+          "ac_map_edits": 18,
+          "lm_map_edits": 10,
+          "lm_mbr_edits": 11
+        },
+        "40": {
+          "words": 157,
+          "trials": 25,
+          "c32_edits": 2,
+          "oracle_edits": 0,
+          "ac_map_edits": 2,
+          "lm_map_edits": 1,
+          "lm_mbr_edits": 1
+        },
+        "41": {
+          "words": 66,
+          "trials": 11,
+          "c32_edits": 11,
+          "oracle_edits": 0,
+          "ac_map_edits": 13,
+          "lm_map_edits": 6,
+          "lm_mbr_edits": 6
+        },
+        "42": {
+          "words": 84,
+          "trials": 11,
+          "c32_edits": 6,
+          "oracle_edits": 1,
+          "ac_map_edits": 7,
+          "lm_map_edits": 2,
+          "lm_mbr_edits": 2
+        },
+        "43": {
+          "words": 93,
+          "trials": 13,
+          "c32_edits": 16,
+          "oracle_edits": 5,
+          "ac_map_edits": 17,
+          "lm_map_edits": 10,
+          "lm_mbr_edits": 10
+        },
+        "44": {
+          "words": 84,
+          "trials": 14,
+          "c32_edits": 9,
+          "oracle_edits": 0,
+          "ac_map_edits": 8,
+          "lm_map_edits": 5,
+          "lm_mbr_edits": 5
+        }
+      },
+      "lm_map_edits": 34,
+      "lm_map_wer_pct": 6.007,
+      "lm_mbr_edits": 35,
+      "lm_mbr_wer_pct": 6.184,
+      "missing_lm_texts": 464
+    },
+    "mm_offline_a1": {
+      "setting": "offline",
+      "alpha": 1.0,
+      "group_by_block": true,
+      "trials": 84,
+      "words": 566,
+      "c32_top1_edits": 66,
+      "c32_top1_wer_pct": 11.661,
+      "f8_top1_edits": 57,
+      "f8_top1_wer_pct": 10.071,
+      "ac_map_edits": 68,
+      "ac_map_wer_pct": 12.014,
+      "oracle_edits": 13,
+      "oracle_wer_pct": 2.297,
+      "by_day": {
+        "39": {
+          "words": 82,
+          "trials": 10,
+          "c32_edits": 17,
+          "oracle_edits": 5,
+          "ac_map_edits": 18,
+          "lm_map_edits": 10,
+          "lm_mbr_edits": 10
+        },
+        "40": {
+          "words": 157,
+          "trials": 25,
+          "c32_edits": 2,
+          "oracle_edits": 0,
+          "ac_map_edits": 2,
+          "lm_map_edits": 1,
+          "lm_mbr_edits": 1
+        },
+        "41": {
+          "words": 66,
+          "trials": 11,
+          "c32_edits": 15,
+          "oracle_edits": 2,
+          "ac_map_edits": 17,
+          "lm_map_edits": 7,
+          "lm_mbr_edits": 7
+        },
+        "42": {
+          "words": 84,
+          "trials": 11,
+          "c32_edits": 7,
+          "oracle_edits": 1,
+          "ac_map_edits": 6,
+          "lm_map_edits": 2,
+          "lm_mbr_edits": 2
+        },
+        "43": {
+          "words": 93,
+          "trials": 13,
+          "c32_edits": 16,
+          "oracle_edits": 5,
+          "ac_map_edits": 16,
+          "lm_map_edits": 11,
+          "lm_mbr_edits": 11
+        },
+        "44": {
+          "words": 84,
+          "trials": 14,
+          "c32_edits": 9,
+          "oracle_edits": 0,
+          "ac_map_edits": 9,
+          "lm_map_edits": 5,
+          "lm_mbr_edits": 5
+        }
+      },
+      "lm_map_edits": 36,
+      "lm_map_wer_pct": 6.36,
+      "lm_mbr_edits": 36,
+      "lm_mbr_wer_pct": 6.36,
+      "missing_lm_texts": 550
+    },
+    "mm_offline_day_a0.5": {
+      "setting": "offline",
+      "alpha": 0.5,
+      "group_by_block": false,
+      "trials": 84,
+      "words": 566,
+      "c32_top1_edits": 62,
+      "c32_top1_wer_pct": 10.954,
+      "f8_top1_edits": 63,
+      "f8_top1_wer_pct": 11.131,
+      "ac_map_edits": 67,
+      "ac_map_wer_pct": 11.837,
+      "oracle_edits": 15,
+      "oracle_wer_pct": 2.65,
+      "by_day": {
+        "39": {
+          "words": 82,
+          "trials": 10,
+          "c32_edits": 17,
+          "oracle_edits": 5,
+          "ac_map_edits": 18,
+          "lm_map_edits": 10,
+          "lm_mbr_edits": 11
+        },
+        "40": {
+          "words": 157,
+          "trials": 25,
+          "c32_edits": 2,
+          "oracle_edits": 0,
+          "ac_map_edits": 2,
+          "lm_map_edits": 1,
+          "lm_mbr_edits": 1
+        },
+        "41": {
+          "words": 66,
+          "trials": 11,
+          "c32_edits": 12,
+          "oracle_edits": 3,
+          "ac_map_edits": 13,
+          "lm_map_edits": 10,
+          "lm_mbr_edits": 11
+        },
+        "42": {
+          "words": 84,
+          "trials": 11,
+          "c32_edits": 7,
+          "oracle_edits": 1,
+          "ac_map_edits": 7,
+          "lm_map_edits": 2,
+          "lm_mbr_edits": 2
+        },
+        "43": {
+          "words": 93,
+          "trials": 13,
+          "c32_edits": 16,
+          "oracle_edits": 6,
+          "ac_map_edits": 19,
+          "lm_map_edits": 10,
+          "lm_mbr_edits": 10
+        },
+        "44": {
+          "words": 84,
+          "trials": 14,
+          "c32_edits": 8,
+          "oracle_edits": 0,
+          "ac_map_edits": 8,
+          "lm_map_edits": 5,
+          "lm_mbr_edits": 5
+        }
+      },
+      "lm_map_edits": 38,
+      "lm_map_wer_pct": 6.714,
+      "lm_mbr_edits": 40,
+      "lm_mbr_wer_pct": 7.067,
+      "missing_lm_texts": 340
+    },
+    "mm_offline_day_a0.75": {
+      "setting": "offline",
+      "alpha": 0.75,
+      "group_by_block": false,
+      "trials": 84,
+      "words": 566,
+      "c32_top1_edits": 59,
+      "c32_top1_wer_pct": 10.424,
+      "f8_top1_edits": 56,
+      "f8_top1_wer_pct": 9.894,
+      "ac_map_edits": 67,
+      "ac_map_wer_pct": 11.837,
+      "oracle_edits": 13,
+      "oracle_wer_pct": 2.297,
+      "by_day": {
+        "39": {
+          "words": 82,
+          "trials": 10,
+          "c32_edits": 17,
+          "oracle_edits": 5,
+          "ac_map_edits": 18,
+          "lm_map_edits": 10,
+          "lm_mbr_edits": 11
+        },
+        "40": {
+          "words": 157,
+          "trials": 25,
+          "c32_edits": 2,
+          "oracle_edits": 0,
+          "ac_map_edits": 2,
+          "lm_map_edits": 1,
+          "lm_mbr_edits": 1
+        },
+        "41": {
+          "words": 66,
+          "trials": 11,
+          "c32_edits": 9,
+          "oracle_edits": 1,
+          "ac_map_edits": 14,
+          "lm_map_edits": 5,
+          "lm_mbr_edits": 5
+        },
+        "42": {
+          "words": 84,
+          "trials": 11,
+          "c32_edits": 6,
+          "oracle_edits": 1,
+          "ac_map_edits": 7,
+          "lm_map_edits": 2,
+          "lm_mbr_edits": 2
+        },
+        "43": {
+          "words": 93,
+          "trials": 13,
+          "c32_edits": 16,
+          "oracle_edits": 6,
+          "ac_map_edits": 18,
+          "lm_map_edits": 10,
+          "lm_mbr_edits": 10
+        },
+        "44": {
+          "words": 84,
+          "trials": 14,
+          "c32_edits": 9,
+          "oracle_edits": 0,
+          "ac_map_edits": 8,
+          "lm_map_edits": 5,
+          "lm_mbr_edits": 5
+        }
+      },
+      "lm_map_edits": 33,
+      "lm_map_wer_pct": 5.83,
+      "lm_mbr_edits": 34,
+      "lm_mbr_wer_pct": 6.007,
+      "missing_lm_texts": 445
+    },
+    "online_turn_gated_scaler": {
+      "setting": "causal",
+      "trials": 84,
+      "words": 566,
+      "c32_top1_edits": 71,
+      "c32_top1_wer_pct": 12.544,
+      "f8_top1_edits": 73,
+      "f8_top1_wer_pct": 12.898,
+      "ac_map_edits": 77,
+      "ac_map_wer_pct": 13.604,
+      "oracle_edits": 20,
+      "oracle_wer_pct": 3.534,
+      "by_day": {
+        "39": {
+          "words": 82,
+          "trials": 10,
+          "c32_edits": 17,
+          "oracle_edits": 7,
+          "ac_map_edits": 17,
+          "lm_map_edits": 10,
+          "lm_mbr_edits": 10
+        },
+        "40": {
+          "words": 157,
+          "trials": 25,
+          "c32_edits": 2,
+          "oracle_edits": 0,
+          "ac_map_edits": 2,
+          "lm_map_edits": 1,
+          "lm_mbr_edits": 1
+        },
+        "41": {
+          "words": 66,
+          "trials": 11,
+          "c32_edits": 17,
+          "oracle_edits": 6,
+          "ac_map_edits": 21,
+          "lm_map_edits": 12,
+          "lm_mbr_edits": 11
+        },
+        "42": {
+          "words": 84,
+          "trials": 11,
+          "c32_edits": 8,
+          "oracle_edits": 0,
+          "ac_map_edits": 8,
+          "lm_map_edits": 0,
+          "lm_mbr_edits": 0
+        },
+        "43": {
+          "words": 93,
+          "trials": 13,
+          "c32_edits": 18,
+          "oracle_edits": 7,
+          "ac_map_edits": 22,
+          "lm_map_edits": 15,
+          "lm_mbr_edits": 14
+        },
+        "44": {
+          "words": 84,
+          "trials": 14,
+          "c32_edits": 9,
+          "oracle_edits": 0,
+          "ac_map_edits": 7,
+          "lm_map_edits": 5,
+          "lm_mbr_edits": 5
+        }
+      },
+      "lm_map_edits": 43,
+      "lm_map_wer_pct": 7.597,
+      "lm_mbr_edits": 41,
+      "lm_mbr_wer_pct": 7.244,
+      "missing_lm_texts": 603
+    },
+    "unsup_ortho4x128_offline": {
+      "setting": "offline",
+      "condition": "ortho4x128",
+      "gate_fraction": 0.6,
+      "steps": 20,
+      "lr": 0.001,
+      "l2_anchor": 0.01,
+      "warm_mm_alpha": null,
+      "fit_by_day": {
+        "39": {
+          "steps": 20,
+          "n_support": 6,
+          "final_loss": 0.2046,
+          "param_l2": 1.8676
+        },
+        "40": {
+          "steps": 20,
+          "n_support": 15,
+          "final_loss": 1.9824,
+          "param_l2": 1.4957
+        },
+        "41": {
+          "steps": 20,
+          "n_support": 7,
+          "final_loss": 1.4388,
+          "param_l2": 1.6031
+        },
+        "42": {
+          "steps": 20,
+          "n_support": 7,
+          "final_loss": 0.7107,
+          "param_l2": 1.7056
+        },
+        "43": {
+          "steps": 20,
+          "n_support": 8,
+          "final_loss": 0.3552,
+          "param_l2": 1.787
+        },
+        "44": {
+          "steps": 20,
+          "n_support": 9,
+          "final_loss": 0.7516,
+          "param_l2": 1.6701
+        }
+      },
+      "trials": 84,
+      "words": 566,
+      "c32_top1_edits": 95,
+      "c32_top1_wer_pct": 16.784,
+      "f8_top1_edits": 90,
+      "f8_top1_wer_pct": 15.901,
+      "ac_map_edits": 101,
+      "ac_map_wer_pct": 17.845,
+      "oracle_edits": 36,
+      "oracle_wer_pct": 6.36,
+      "by_day": {
+        "39": {
+          "words": 82,
+          "trials": 10,
+          "c32_edits": 20,
+          "oracle_edits": 10,
+          "ac_map_edits": 20,
+          "lm_map_edits": 17,
+          "lm_mbr_edits": 17
+        },
+        "40": {
+          "words": 157,
+          "trials": 25,
+          "c32_edits": 10,
+          "oracle_edits": 1,
+          "ac_map_edits": 13,
+          "lm_map_edits": 3,
+          "lm_mbr_edits": 3
+        },
+        "41": {
+          "words": 66,
+          "trials": 11,
+          "c32_edits": 21,
+          "oracle_edits": 10,
+          "ac_map_edits": 24,
+          "lm_map_edits": 15,
+          "lm_mbr_edits": 15
+        },
+        "42": {
+          "words": 84,
+          "trials": 11,
+          "c32_edits": 10,
+          "oracle_edits": 4,
+          "ac_map_edits": 10,
+          "lm_map_edits": 7,
+          "lm_mbr_edits": 7
+        },
+        "43": {
+          "words": 93,
+          "trials": 13,
+          "c32_edits": 23,
+          "oracle_edits": 9,
+          "ac_map_edits": 23,
+          "lm_map_edits": 19,
+          "lm_mbr_edits": 19
+        },
+        "44": {
+          "words": 84,
+          "trials": 14,
+          "c32_edits": 11,
+          "oracle_edits": 2,
+          "ac_map_edits": 11,
+          "lm_map_edits": 9,
+          "lm_mbr_edits": 8
+        }
+      },
+      "lm_map_edits": 70,
+      "lm_map_wer_pct": 12.367,
+      "lm_mbr_edits": 69,
+      "lm_mbr_wer_pct": 12.191,
+      "missing_lm_texts": 1500
+    },
+    "unsup_ss_ortho4x128_offline": {
+      "setting": "offline",
+      "condition": "shift_scale_ortho4x128",
+      "gate_fraction": 0.6,
+      "steps": 20,
+      "lr": 0.001,
+      "l2_anchor": 0.01,
+      "warm_mm_alpha": null,
+      "fit_by_day": {
+        "39": {
+          "steps": 20,
+          "n_support": 6,
+          "final_loss": 0.205,
+          "param_l2": 1.8568
+        },
+        "40": {
+          "steps": 20,
+          "n_support": 15,
+          "final_loss": 1.8619,
+          "param_l2": 1.4046
+        },
+        "41": {
+          "steps": 20,
+          "n_support": 7,
+          "final_loss": 0.9495,
+          "param_l2": 1.5879
+        },
+        "42": {
+          "steps": 20,
+          "n_support": 7,
+          "final_loss": 0.7258,
+          "param_l2": 1.7105
+        },
+        "43": {
+          "steps": 20,
+          "n_support": 8,
+          "final_loss": 0.3617,
+          "param_l2": 1.6893
+        },
+        "44": {
+          "steps": 20,
+          "n_support": 9,
+          "final_loss": 0.7158,
+          "param_l2": 1.6787
+        }
+      },
+      "trials": 84,
+      "words": 566,
+      "c32_top1_edits": 92,
+      "c32_top1_wer_pct": 16.254,
+      "f8_top1_edits": 88,
+      "f8_top1_wer_pct": 15.548,
+      "ac_map_edits": 97,
+      "ac_map_wer_pct": 17.138,
+      "oracle_edits": 37,
+      "oracle_wer_pct": 6.537,
+      "by_day": {
+        "39": {
+          "words": 82,
+          "trials": 10,
+          "c32_edits": 20,
+          "oracle_edits": 9,
+          "ac_map_edits": 21,
+          "lm_map_edits": 17,
+          "lm_mbr_edits": 17
+        },
+        "40": {
+          "words": 157,
+          "trials": 25,
+          "c32_edits": 10,
+          "oracle_edits": 2,
+          "ac_map_edits": 10,
+          "lm_map_edits": 2,
+          "lm_mbr_edits": 2
+        },
+        "41": {
+          "words": 66,
+          "trials": 11,
+          "c32_edits": 22,
+          "oracle_edits": 10,
+          "ac_map_edits": 25,
+          "lm_map_edits": 18,
+          "lm_mbr_edits": 18
+        },
+        "42": {
+          "words": 84,
+          "trials": 11,
+          "c32_edits": 8,
+          "oracle_edits": 3,
+          "ac_map_edits": 10,
+          "lm_map_edits": 4,
+          "lm_mbr_edits": 4
+        },
+        "43": {
+          "words": 93,
+          "trials": 13,
+          "c32_edits": 22,
+          "oracle_edits": 12,
+          "ac_map_edits": 22,
+          "lm_map_edits": 22,
+          "lm_mbr_edits": 23
+        },
+        "44": {
+          "words": 84,
+          "trials": 14,
+          "c32_edits": 10,
+          "oracle_edits": 1,
+          "ac_map_edits": 9,
+          "lm_map_edits": 7,
+          "lm_mbr_edits": 6
+        }
+      },
+      "lm_map_edits": 70,
+      "lm_map_wer_pct": 12.367,
+      "lm_mbr_edits": 70,
+      "lm_mbr_wer_pct": 12.367,
+      "missing_lm_texts": 1457
+    },
+    "mm0.5_plus_unsup_ortho4x128_offline": {
+      "setting": "offline",
+      "condition": "ortho4x128",
+      "gate_fraction": 0.6,
+      "steps": 20,
+      "lr": 0.001,
+      "l2_anchor": 0.01,
+      "warm_mm_alpha": 0.5,
+      "fit_by_day": {
+        "39": {
+          "steps": 20,
+          "n_support": 6,
+          "final_loss": 0.3091,
+          "param_l2": 1.8138
+        },
+        "40": {
+          "steps": 20,
+          "n_support": 15,
+          "final_loss": 0.8659,
+          "param_l2": 1.5432
+        },
+        "41": {
+          "steps": 20,
+          "n_support": 7,
+          "final_loss": 1.2264,
+          "param_l2": 1.7984
+        },
+        "42": {
+          "steps": 20,
+          "n_support": 7,
+          "final_loss": 0.7079,
+          "param_l2": 1.7658
+        },
+        "43": {
+          "steps": 20,
+          "n_support": 8,
+          "final_loss": 0.3126,
+          "param_l2": 1.5672
+        },
+        "44": {
+          "steps": 20,
+          "n_support": 9,
+          "final_loss": 0.5207,
+          "param_l2": 1.7042
+        }
+      },
+      "trials": 84,
+      "words": 566,
+      "c32_top1_edits": 91,
+      "c32_top1_wer_pct": 16.078,
+      "f8_top1_edits": 75,
+      "f8_top1_wer_pct": 13.251,
+      "ac_map_edits": 97,
+      "ac_map_wer_pct": 17.138,
+      "oracle_edits": 31,
+      "oracle_wer_pct": 5.477,
+      "by_day": {
+        "39": {
+          "words": 82,
+          "trials": 10,
+          "c32_edits": 19,
+          "oracle_edits": 7,
+          "ac_map_edits": 22,
+          "lm_map_edits": 15,
+          "lm_mbr_edits": 14
+        },
+        "40": {
+          "words": 157,
+          "trials": 25,
+          "c32_edits": 8,
+          "oracle_edits": 0,
+          "ac_map_edits": 9,
+          "lm_map_edits": 1,
+          "lm_mbr_edits": 1
+        },
+        "41": {
+          "words": 66,
+          "trials": 11,
+          "c32_edits": 25,
+          "oracle_edits": 6,
+          "ac_map_edits": 26,
+          "lm_map_edits": 11,
+          "lm_mbr_edits": 11
+        },
+        "42": {
+          "words": 84,
+          "trials": 11,
+          "c32_edits": 11,
+          "oracle_edits": 5,
+          "ac_map_edits": 12,
+          "lm_map_edits": 6,
+          "lm_mbr_edits": 6
+        },
+        "43": {
+          "words": 93,
+          "trials": 13,
+          "c32_edits": 18,
+          "oracle_edits": 12,
+          "ac_map_edits": 18,
+          "lm_map_edits": 16,
+          "lm_mbr_edits": 16
+        },
+        "44": {
+          "words": 84,
+          "trials": 14,
+          "c32_edits": 10,
+          "oracle_edits": 1,
+          "ac_map_edits": 10,
+          "lm_map_edits": 5,
+          "lm_mbr_edits": 5
+        }
+      },
+      "lm_map_edits": 54,
+      "lm_map_wer_pct": 9.541,
+      "lm_mbr_edits": 53,
+      "lm_mbr_wer_pct": 9.364,
+      "missing_lm_texts": 1469
+    },
+    "unsup_ss_ortho4x128_causal": {
+      "setting": "causal",
+      "condition": "shift_scale_ortho4x128",
+      "gate_fraction": 0.75,
+      "steps": 15,
+      "lr": 0.001,
+      "l2_anchor": 0.02,
+      "warm_mm_alpha": null,
+      "fit_by_day": {
+        "39": {
+          "causal_updates": 8,
+          "mean_param_l2": 1.5706
+        },
+        "40": {
+          "causal_updates": 23,
+          "mean_param_l2": 1.3849
+        },
+        "41": {
+          "causal_updates": 9,
+          "mean_param_l2": 1.4648
+        },
+        "42": {
+          "causal_updates": 9,
+          "mean_param_l2": 1.4294
+        },
+        "43": {
+          "causal_updates": 11,
+          "mean_param_l2": 1.5958
+        },
+        "44": {
+          "causal_updates": 12,
+          "mean_param_l2": 1.4405
+        }
+      },
+      "trials": 84,
+      "words": 566,
+      "c32_top1_edits": 72,
+      "c32_top1_wer_pct": 12.721,
+      "f8_top1_edits": 68,
+      "f8_top1_wer_pct": 12.014,
+      "ac_map_edits": 78,
+      "ac_map_wer_pct": 13.781,
+      "oracle_edits": 25,
+      "oracle_wer_pct": 4.417,
+      "by_day": {
+        "39": {
+          "words": 82,
+          "trials": 10,
+          "c32_edits": 17,
+          "oracle_edits": 7,
+          "ac_map_edits": 17,
+          "lm_map_edits": 10,
+          "lm_mbr_edits": 10
+        },
+        "40": {
+          "words": 157,
+          "trials": 25,
+          "c32_edits": 4,
+          "oracle_edits": 0,
+          "ac_map_edits": 3,
+          "lm_map_edits": 1,
+          "lm_mbr_edits": 1
+        },
+        "41": {
+          "words": 66,
+          "trials": 11,
+          "c32_edits": 20,
+          "oracle_edits": 11,
+          "ac_map_edits": 24,
+          "lm_map_edits": 13,
+          "lm_mbr_edits": 13
+        },
+        "42": {
+          "words": 84,
+          "trials": 11,
+          "c32_edits": 7,
+          "oracle_edits": 0,
+          "ac_map_edits": 8,
+          "lm_map_edits": 0,
+          "lm_mbr_edits": 0
+        },
+        "43": {
+          "words": 93,
+          "trials": 13,
+          "c32_edits": 16,
+          "oracle_edits": 7,
+          "ac_map_edits": 20,
+          "lm_map_edits": 11,
+          "lm_mbr_edits": 11
+        },
+        "44": {
+          "words": 84,
+          "trials": 14,
+          "c32_edits": 8,
+          "oracle_edits": 0,
+          "ac_map_edits": 6,
+          "lm_map_edits": 6,
+          "lm_mbr_edits": 6
+        }
+      },
+      "lm_map_edits": 41,
+      "lm_map_wer_pct": 7.244,
+      "lm_mbr_edits": 41,
+      "lm_mbr_wer_pct": 7.244,
+      "missing_lm_texts": 921
+    }
+  },
+  "days0_38_zero_regression_check": {}
+}

@@ -1027,7 +1027,8 @@ pub(crate) struct QwenPack {
 }
 
 fn check_qwen(m: &Qwen35Manifest) -> Result<()> {
-    let tiny = (m.hidden, m.intermediate, m.vocabulary, m.num_layers) == (64, 128, 320, 2);
+    let tiny = !m.is_olmo2()
+        && (m.hidden, m.intermediate, m.vocabulary, m.num_layers) == (64, 128, 320, 2);
     let full = matches!(
         (
             m.model_name.as_str(),
@@ -1103,6 +1104,26 @@ fn check_qwen(m: &Qwen35Manifest) -> Result<()> {
 
 pub(crate) fn qwen(source: &PackSource) -> Result<QwenPack> {
     let files = Files(source);
+    if bci_core::olmo2::detected(source) {
+        let manifest = bci_core::olmo2::manifest(&files.manifest(bci_core::olmo2::MANIFEST)?)?;
+        let meta = files.read(
+            "olmo2_tokenizer.json",
+            4 * MIB,
+            Some(&manifest.tokenizer_sha256),
+        )?;
+        let tokens = QwenTokenizer::load(&meta, manifest.vocabulary)?;
+        let weights = files.weights(
+            "olmo2_weights.bin",
+            manifest.weight_bytes,
+            &manifest.weight_sha256,
+            None,
+        )?;
+        return Ok(QwenPack {
+            manifest,
+            weights,
+            tokens,
+        });
+    }
     let root = files.manifest("qwen35_manifest.json")?;
     let schema: u32 = field(&root, "schema")?;
     ensure_pack(

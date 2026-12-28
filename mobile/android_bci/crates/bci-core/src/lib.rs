@@ -53,6 +53,7 @@ mod json;
 #[allow(unsafe_code)]
 mod mmap;
 pub mod npz;
+pub mod olmo2;
 pub mod pack_io;
 pub mod replay;
 pub mod search_policy;

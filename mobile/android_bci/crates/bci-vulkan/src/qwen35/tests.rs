@@ -346,3 +346,56 @@ fn exported_tokenization_and_individual_edge_scores() -> Result<()> {
     assert_eq!(validation_counts().0, 0);
     Ok(())
 }
+
+#[test]
+fn olmo2_mha_commits_only_the_chain_and_skips_siblings() -> Result<()> {
+    // Identical zero queries imply an arithmetic mean per head. A sibling
+    // has a large value to make any accidental cross-branch read obvious.
+    const D: usize = 2048;
+    let mut qkv = vec![0f32; 4 * 3 * D];
+    for (row, value) in [1., 3., 99., 5.].into_iter().enumerate() {
+        for j in 0..D {
+            qkv[row * 3 * D + 2 * D + j] = value + (j / 128) as f32;
+        }
+    }
+    for cfg in test_modes() {
+        let mut ctx = VkContext::new(&cfg, "olmo2")?;
+        let gpu = &ctx.gpu;
+        let full = gpu.upload(&qkv)?;
+        let tail = gpu.upload(&qkv[6 * D..])?;
+        let nodes = gpu.upload(&[0, NONE, 0, 0, 0, 0, 1, 0, 0, 1, 2, 0, 0, 1, 2, 0])?;
+        let forks = gpu.upload(&[0, NONE, 2, 0, 0, NONE, 2, 0])?;
+        let cache = gpu.floats((2 * 16 * 2 * D) as u64)?;
+        let first = gpu.host((4 * D / 2) as u64)?;
+        let second = gpu.host(D as u64)?;
+        let mut b = ctx.record()?;
+        b.dispatch(
+            k("olmo2", 3),
+            bind![&full, None, None, &first, &nodes],
+            &[15, 0],
+            [16, 4, 1],
+        )?;
+        b.dispatch(
+            k("olmo2", 4),
+            bind![&full, None, None, None, None, None, &cache],
+            &[15, 0],
+            [32, 2, 1],
+        )?;
+        b.dispatch(
+            k("olmo2", 3),
+            bind![&tail, None, None, &second, &forks, None, &cache],
+            &[15, 2],
+            [16, 2, 1],
+        )?;
+        b.submit()?;
+        let rows = first.read::<u16>(4 * D, 0)?;
+        assert_eq!(&rows[2 * D..], second.read::<u16>(2 * D, 0)?);
+        for j in 0..D {
+            assert_eq!(
+                f16::from_bits(rows[3 * D + j]).to_f32(),
+                3. + (j / 128) as f32
+            );
+        }
+    }
+    Ok(())
+}

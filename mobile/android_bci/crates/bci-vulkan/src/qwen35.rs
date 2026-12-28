@@ -221,6 +221,9 @@ struct Head {
 }
 enum Product<'a> {
     Linear(u32),
+    // Keep the K-ordered FMA kernel even if cooperative matrices are
+    // available. A cached single row and a wide trie must round alike.
+    Ordered,
     SwiGlu,
     Vocabulary(&'a Head, u32),
 }
@@ -228,6 +231,7 @@ impl Product<'_> {
     fn run(&self, b: &mut Batch<'_>, w: &Tensor, x: &Buffer, y: &Buffer, count: u32) -> Result<()> {
         let (op, splits, first, head) = match *self {
             Self::Linear(s) => (1, s, 0, None),
+            Self::Ordered => (1, 1, 0, None),
             Self::SwiGlu => (2, 1, 0, None),
             Self::Vocabulary(h, start) => (3, 1, start, Some(h)),
         };
@@ -418,6 +422,13 @@ pub struct VulkanQwen35Backend {
     token_scores: Vec<Vec<f64>>,
 }
 impl VulkanQwen35Backend {
+    /// Exact model inputs for validation, including the unscored prompt.
+    pub fn token_ids(&self, text: &str, format: Qwen35Format, include_suffix: bool) -> Vec<u32> {
+        self.model
+            .tokenizer
+            .sequence(text, format, include_suffix)
+            .ids
+    }
     /// Scored edges of the last stateless batch, in input candidate and token order.
     pub fn token_scores(&self) -> &[Vec<f64>] {
         &self.token_scores
@@ -436,7 +447,19 @@ impl VulkanQwen35Backend {
         tokenizer: QwenTokenizer,
         weights: Weights,
     ) -> Result<Self> {
-        let rope = ctx.gpu.upload(&rope())?;
+        let rope = if m.is_olmo2() {
+            let mut table = vec![0.; 256 * 128];
+            for pos in 0..256 {
+                for j in 0..64 {
+                    let angle = pos as f64 * 500000_f64.powf(-(j as f64) / 64.);
+                    table[pos * 128 + j] = angle.cos() as f32;
+                    table[pos * 128 + j + 64] = angle.sin() as f32;
+                }
+            }
+            ctx.gpu.upload(&table)?
+        } else {
+            ctx.gpu.upload(&rope())?
+        };
         let output = if m.has_separate_lm_head() {
             "lm_head"
         } else {
@@ -459,8 +482,14 @@ impl VulkanQwen35Backend {
                 }
             }
         }
-        for op in 0..=9 {
-            ctx.prewarm(attention_kernel(&m, op))?;
+        if m.is_olmo2() {
+            for op in 0..=4 {
+                ctx.prewarm(k("olmo2", op))?;
+            }
+        } else {
+            for op in 0..=9 {
+                ctx.prewarm(attention_kernel(&m, op))?;
+            }
         }
         ctx.save_cache();
         Ok(Self {

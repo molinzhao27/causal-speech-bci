@@ -574,6 +574,8 @@ fn vocab_scores(vocab: Matrix<'_>, x: &Tensor, trie: &Trie) -> Result<Vec<f32>> 
     Ok(logp)
 }
 
+mod olmo2;
+
 struct Model {
     m: Qwen35Manifest,
     tokens: QwenTokenizer,
@@ -596,6 +598,10 @@ impl Model {
             let key = format!("{i}.");
             let layer = cache.as_deref_mut().map(|c| &mut c.layers[i]);
             {
+                if self.m.is_olmo2() {
+                    olmo2::block(trie, w, &key, &mut x, layer);
+                    continue;
+                }
                 let normalized = norm(&x, w.raw(&format!("{key}pre")), &[]);
                 let mut mixed = w.linear(&format!("{key}in"), &normalized);
                 let attn = if kind == "linear_attention" {
@@ -855,12 +861,15 @@ impl Qwen35IncrementalSession for Session {
         let mut seqs = tokenize(tokenizer, candidates, format, suffix && !punct)?;
         if punct {
             let question = tokenizer.question_suffix(format);
-            let (period, start) = tokenizer.sequence("", format, true);
-            let period = &period[start..];
+            let period = tokenizer.suffix(format);
             // Both completions enter the same trie and gather the same
             // final residual when the suffix is a single token.
             for i in 0..candidates.len() {
                 let (mut alternative, start) = seqs[i].clone();
+                if alternative.len() == start && self.model.m.is_olmo2() {
+                    seqs.push((alternative, start));
+                    continue;
+                }
                 seqs[i].0.extend_from_slice(period);
                 alternative.extend_from_slice(&question);
                 seqs.push((alternative, start));
@@ -947,6 +956,16 @@ pub struct CpuQwen35Backend {
 }
 
 impl CpuQwen35Backend {
+    /// Exact model inputs for validation, including the unscored prompt.
+    pub fn token_ids(&self, text: &str, format: Qwen35Format, include_suffix: bool) -> Vec<u32> {
+        self.model
+            .tokens
+            .sequence(text, format, include_suffix)
+            .0
+            .into_iter()
+            .map(|id| id as u32)
+            .collect()
+    }
     /// Scored edges of the last batch, in input candidate and token order.
     pub fn token_scores(&self) -> &[Vec<f64>] {
         &self.token_scores

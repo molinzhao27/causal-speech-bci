@@ -61,6 +61,8 @@ fn validation_lock_covers_self_test_and_all_models_before_output_open() {
         "--sirloin absent --corpus absent",
         "--fettuccine absent --corpus absent",
         "--qwen35 absent --corpus absent",
+        "--olmo2 absent --corpus absent --incremental-olmo2",
+        "--sirloin absent --studio-pack absent --olmo2 absent --live-olmo2",
         "--qwen35 absent --corpus absent --incremental-qwen",
         "--sirloin absent --studio-pack absent --qwen35 absent --live-qwen",
         "--sirloin absent --studio-pack absent --qwen35 absent --user-lexicon absent --truecase --pass2-union-beam 8 --cross-turn-context 2",

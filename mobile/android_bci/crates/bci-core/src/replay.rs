@@ -412,6 +412,11 @@ pub fn qwen_with_token_scores<T: Qwen35Backend + ?Sized>(
         check.write(&mut report)?;
     }
     report["probability_sha256"] = json!(format!("{:x}", hash.finalize()));
+    if lm.manifest().is_olmo2() {
+        report["model_family"] = json!("olmo2");
+        report["model_name"] = json!(lm.manifest().model_name);
+        report["weight_sha256"] = json!(lm.manifest().weight_sha256);
+    }
     report["schema"] = json!(lm.manifest().schema);
     report["weight_bytes"] = json!(lm.weight_bytes());
     times.write(&mut report)?;

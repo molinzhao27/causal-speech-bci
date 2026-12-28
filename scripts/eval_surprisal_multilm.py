@@ -422,16 +422,55 @@ def _cleanup_hf_tmp_model(model_id: str) -> None:
             shutil.rmtree(cand, ignore_errors=True)
 
 
+def stratified_indices(lengths: Sequence[int], sample_size: int = 256, seed: int = 42) -> list[int]:
+    """One random draw per equal-frequency length stratum, with randomized ties."""
+    if sample_size < 256:
+        raise ValueError("Parity requires a sample of at least 256 when available")
+    if not len(lengths):
+        return []
+    rng = np.random.default_rng(seed)
+    order = rng.permutation(len(lengths))
+    order = order[np.argsort(np.asarray(lengths)[order], kind="stable")]
+    return [int(rng.choice(group)) for group in np.array_split(order, min(sample_size, len(order)))]
+
+
+def verify_stratified_parity(
+    model: Any, sequences: Sequence[tuple[list[int], int]], device: Any, *,
+    batch_size: int = 128, sample_size: int = 256, seed: int = 42,
+    atol: float = 0.1, rtol: float = 0.0, reference_scores: Sequence[float] | None = None,
+) -> float:
+    """Compare summed log probabilities with singleton or cached scores, in nats."""
+    if not (0 <= atol < math.inf and 0 <= rtol < math.inf) or batch_size < 1:
+        raise ValueError("Invalid parity tolerances or batch size")
+    if reference_scores is not None and len(reference_scores) != len(sequences):
+        raise ValueError("Parity references must cover the input sequences")
+    valid = [i for i, (ids, start) in enumerate(sequences) if len(ids) > start]
+    if not valid:
+        raise ValueError("No nonempty texts for parity verification")
+    indices = [valid[i] for i in stratified_indices([len(sequences[i][0]) for i in valid], sample_size, seed)]
+    sample = [sequences[i] for i in indices]
+    expected = (score_sequences_exact_batches(model, sample, device, batch_size=1)
+                if reference_scores is None else [reference_scores[i] for i in indices])
+    # Avoid singleton batches, including the final remainder of each length bucket.
+    counts = Counter(len(ids) for ids, _ in sample)
+    extra = {}
+    for item in sample:
+        length = len(item[0])
+        if counts[length] % max(2, batch_size) == 1:
+            extra[length] = item
+    padded = sample + list(extra.values())
+    actual = score_sequences_exact_batches(model, padded, device, batch_size=max(2, batch_size))[:len(sample)]
+    worst = 0.0
+    for a, b in zip(actual, expected, strict=True):
+        diff = abs(a - b)
+        if not math.isfinite(diff) or diff > atol + rtol * abs(b):
+            raise ValueError(f"LM parity failed: absolute difference {diff:.6g} nats")
+        worst = max(worst, diff)
+    return float(worst)
+
+
 def verify_batch_parity(model: Any, sequences: Sequence[tuple[list[int], int]], device: Any) -> float:
-    """Verify equal-length batched scoring matches batch_size=1 on a small sample."""
-    sample = [s for s in sequences if len(s[0]) > s[1]][:8]
-    if len(sample) < 2:
-        return 0.0
-    # Duplicate first sequence into a batch of 2 for exact same-length comparison
-    pair = [sample[0], sample[0]]
-    single = score_sequences_exact_batches(model, [sample[0]], device, batch_size=1)[0]
-    batched = score_sequences_exact_batches(model, pair, device, batch_size=2)[0]
-    return abs(single - batched)
+    return verify_stratified_parity(model, sequences, device)
 
 
 def _compatible_model_id(cached_id: str, target_id: str) -> bool:
@@ -657,6 +696,8 @@ def score_hf_model_on_wave4(
     batch_size: int = 128,
     cleanup_tmp_cache: bool = True,
     seed_cache_dirs: Sequence[Path] = (),
+    parity_atol: float = 0.1,
+    parity_rtol: float = 0.0,
 ) -> dict[str, Any]:
     """Load one HF CausalLM/VLM in BF16, score all missing unique texts & words, save JSON cache."""
     import torch
@@ -679,6 +720,7 @@ def score_hf_model_on_wave4(
             "batch_parity_diff": float(seed_meta.get("batch_parity_diff", 0.0)),
             "elapsed_sec": 0.0,
             "reused_from_seed": True,
+            "parity": {"n": 0, "source": "cache_only"},
             "text_scores": {t: round(float(existing_text_scores[t]), 5) for t in unique_texts},
             "word_scores": {w: round(float(existing_word_scores[w]), 5) for w in unique_words},
         }
@@ -721,25 +763,19 @@ def score_hf_model_on_wave4(
         for w in missing_words
     ]
 
-    parity_sample = text_seqs if text_seqs else [
-        encode_candidate_sequence(tokenizer, t, sent_prefix, formatted=True) for t in unique_texts[:8]
-    ]
-    parity_diff = verify_batch_parity(model, parity_sample, device)
-
-    # Verify cross-run parity on up to 8 seed texts if reusing seed scores
-    seed_parity_max_diff: float | None = None
-    overlap_texts = [t for t in unique_texts if t in existing_text_scores][:8]
+    eff_batch_size = min(batch_size, 16) if device_str == "auto" else batch_size
+    parity_opts = dict(batch_size=eff_batch_size, atol=parity_atol, rtol=parity_rtol)
+    overlap_texts = [t for t in unique_texts if t in existing_text_scores]
+    ov_seqs = [encode_candidate_sequence(tokenizer, t, sent_prefix, formatted=True) for t in overlap_texts]
+    parity_sample = text_seqs + ov_seqs or word_seqs
+    parity_diff = verify_stratified_parity(model, parity_sample, device, **parity_opts)
+    seed_parity_max_diff = None
     if overlap_texts:
-        ov_seqs = [encode_candidate_sequence(tokenizer, t, sent_prefix, formatted=True) for t in overlap_texts]
-        ov_lps = score_sequences_exact_batches(model, ov_seqs, device, batch_size=min(8, batch_size))
-        seed_parity_max_diff = max(
-            abs(lp - existing_text_scores[t]) for t, lp in zip(overlap_texts, ov_lps, strict=True)
+        seed_parity_max_diff = verify_stratified_parity(
+            model, ov_seqs, device, reference_scores=[existing_text_scores[t] for t in overlap_texts], **parity_opts
         )
-        print(f"[score] {model_key}: seed overlap parity max_diff={seed_parity_max_diff:.4f} over {len(overlap_texts)} texts", flush=True)
-
     print(f"[score] {model_key}: loaded in {time.time()-t0:.1f}s, prefix={sent_prefix}, batch_parity_diff={parity_diff:.2e}", flush=True)
 
-    eff_batch_size = min(batch_size, 16) if device_str == "auto" else batch_size
     t1 = time.time()
     text_lps = score_sequences_exact_batches(model, text_seqs, device, batch_size=eff_batch_size) if text_seqs else []
     word_lps = score_sequences_exact_batches(model, word_seqs, device, batch_size=eff_batch_size) if word_seqs else []
@@ -762,6 +798,8 @@ def score_hf_model_on_wave4(
         "word_prefix_ids": list(word_prefix),
         "batch_parity_diff": float(parity_diff),
         "seed_parity_max_diff": seed_parity_max_diff,
+        "parity": dict(parity_opts, seed=42, n=min(256, sum(len(ids) > start for ids, start in parity_sample)),
+                       seed_overlap_n=min(256, len(ov_seqs))),
         "elapsed_sec": round(elapsed, 2),
         "text_scores": {t: round(merged_texts[t], 5) for t in unique_texts},
         "word_scores": {w: round(merged_words[w], 5) for w in unique_words},
@@ -1195,6 +1233,8 @@ def run_score_stage(
     phase0_work: Path | None = None,
     extra_texts_json: Path | None = None,
     seed_cache_dirs: Sequence[Path] = (),
+    parity_atol: float = 0.1,
+    parity_rtol: float = 0.0,
 ) -> dict[str, dict[str, Any]]:
     unique_texts, unique_words = collect_scoring_targets(
         wave4, phase0_work=phase0_work, extra_texts_json=extra_texts_json
@@ -1220,7 +1260,7 @@ def run_score_stage(
                     cache_path,
                     device_str=device,
                     batch_size=batch_size,
-                    seed_cache_dirs=seed_cache_dirs,
+                    seed_cache_dirs=seed_cache_dirs, parity_atol=parity_atol, parity_rtol=parity_rtol,
                 )
                 succeeded = True
                 break
@@ -1910,6 +1950,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--device", default="cuda:0")
     p.add_argument("--batch-size", type=int, default=128)
+    p.add_argument("--parity-atol", type=float, default=0.1)
+    p.add_argument("--parity-rtol", type=float, default=0.0)
     return p
 
 
@@ -1931,7 +1973,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             batch_size=args.batch_size,
             phase0_work=args.phase0_work,
             extra_texts_json=args.extra_texts_json,
-            seed_cache_dirs=args.seed_cache_dir,
+            seed_cache_dirs=args.seed_cache_dir, parity_atol=args.parity_atol, parity_rtol=args.parity_rtol,
         )
 
     # Always load ALL cached LM JSONs (preserving previously scored models so waves merge cleanly!)

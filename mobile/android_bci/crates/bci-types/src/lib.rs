@@ -299,8 +299,16 @@ pub struct Qwen35Manifest {
 }
 
 impl Qwen35Manifest {
+    pub const OLMO2: &'static str = "allenai/OLMo-2-0425-1B";
+    pub fn is_olmo2(&self) -> bool {
+        self.model_name == Self::OLMO2
+    }
+
     /// GQA query heads: 8 for tiny/0.8B/2B, 16 for 4B/9B.
     pub fn num_attention_heads(&self) -> u32 {
+        if self.is_olmo2() {
+            return 16;
+        }
         if self.hidden >= 2560 {
             16
         } else {
@@ -310,6 +318,9 @@ impl Qwen35Manifest {
 
     /// GQA key/value heads: 2 for tiny/0.8B/2B, 4 for 4B/9B.
     pub fn num_key_value_heads(&self) -> u32 {
+        if self.is_olmo2() {
+            return 16;
+        }
         if self.hidden >= 2560 {
             4
         } else {
@@ -319,12 +330,18 @@ impl Qwen35Manifest {
 
     /// Gated DeltaNet key/query heads: 16 across official 0.8B, 2B, 4B, and 9B.
     pub fn linear_num_key_heads(&self) -> u32 {
+        if self.is_olmo2() {
+            return 0;
+        }
         16
     }
 
     /// Gated DeltaNet value heads: 16 for tiny/0.8B/2B, 32 for 4B/9B.
     /// When value heads > key heads (4B/9B), each Q/K head is shared by `v_heads / k_heads` (= 2) V heads after conv.
     pub fn linear_num_value_heads(&self) -> u32 {
+        if self.is_olmo2() {
+            return 0;
+        }
         if self.hidden >= 2560 {
             32
         } else {
@@ -333,6 +350,9 @@ impl Qwen35Manifest {
     }
 
     pub fn head_dim(&self) -> u32 {
+        if self.is_olmo2() {
+            return 128;
+        }
         256
     }
 
@@ -343,16 +363,25 @@ impl Qwen35Manifest {
 
     /// Linear-attention fused input projection rows (Q+K+V+Z: 8192 for 0.8B/2B, 12288 for 4B/9B).
     pub fn linear_in_dim(&self) -> u32 {
+        if self.is_olmo2() {
+            return 0;
+        }
         self.linear_qkv_dim() + self.attn_out_dim()
     }
 
     /// Full-attention fused input projection rows (Q+gate+K+V: 5120 for 0.8B/2B, 10240 for 4B/9B).
     pub fn gqa_in_dim(&self) -> u32 {
+        if self.is_olmo2() {
+            return 6144;
+        }
         (self.num_attention_heads() * 2 + self.num_key_value_heads() * 2) * self.head_dim()
     }
 
     /// Attention output projection input width (2048 for 0.8B/2B, 4096 for 4B/9B).
     pub fn attn_out_dim(&self) -> u32 {
+        if self.is_olmo2() {
+            return 2048;
+        }
         self.linear_num_value_heads() * 128
     }
 
@@ -363,6 +392,9 @@ impl Qwen35Manifest {
 
     /// DeltaNet gate vector length (2 * linear_num_value_heads + 128: 160 or 192).
     pub fn linear_gate_len(&self) -> u32 {
+        if self.is_olmo2() {
+            return 0;
+        }
         self.linear_num_value_heads() * 2 + 128
     }
 

@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import hashlib
 import math
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from string import ascii_letters
 
 import numpy as np
 import torch
@@ -115,9 +117,19 @@ class ProjectedDecoder:
             return_dict=True,
         ).last_hidden_state
 
-    def next_logprobs(self, ids, self_cache, *, step1=False):
+    def next_logprobs(self, ids, self_cache, *, step1=False, wait_token_id=None):
         state = self.decode(ids, self_cache)
-        return self._allowed_log_softmax(self.whisper.proj_out(state[:, -1]), step1=step1)
+        logits = self.whisper.proj_out(state[:, -1])
+        if wait_token_id is None:
+            return self._allowed_log_softmax(logits, step1=step1)
+        # WAIT is normally above EOS in Whisper's reserved control vocabulary.
+        allowed = logits.float().clone()
+        allowed[:, self.eos + 1:] = -torch.inf
+        allowed[:, self.forbidden] = -torch.inf
+        if step1:
+            allowed[:, self.initial] = -torch.inf
+        allowed[:, wait_token_id] = logits[:, wait_token_id].float()
+        return allowed.log_softmax(-1)
 
     @torch.no_grad()
     def sequence_scores(self, paths: Sequence[TokenPath], prompt, *, batch_size=16) -> list[float]:
@@ -145,16 +157,227 @@ class ProjectedDecoder:
         return ensemble_beam([self], [1.0], prompt, width=width, max_tokens=max_tokens, length_penalty=length_penalty)
 
 
+def _reference_lm():
+    # This optional experiment uses the same sentPeriod implementation as
+    # offline scoring, including its independent period tokenization seam.
+    try:
+        import eval_surprisal_multilm as reference
+    except ModuleNotFoundError:
+        from scripts import eval_surprisal_multilm as reference
+    return reference
+
+
+class IncrementalOLMoScorer:
+    """Prefix-token interface. Tests can supply a deterministic score(ids, start)."""
+
+    def __init__(self, tokenizer, score=None):
+        self.tokenizer = tokenizer
+        self.score = score
+        self.reference = _reference_lm()
+        self.prefix = tuple(self.reference.build_lm_prefix_ids(tokenizer, "allenai/OLMo-2-0425-1B"))
+
+    def encode(self, words, final):
+        text = " ".join(words)
+        if final:
+            ids, _ = self.reference.encode_candidate_sequence(self.tokenizer, text, self.prefix)
+            return tuple(ids)
+        body = self.reference.format_sent_period(text).removesuffix(".")
+        return self.prefix + tuple(self.tokenizer.encode(body, add_special_tokens=False))
+
+    def score_batch(self, requests):
+        """Requests are (complete ID path, retained prefix length, is EOS)."""
+        return [self.score(ids, len(self.prefix)) for ids, _, _ in requests]
+
+    def retain(self, paths):
+        """Discard pruned branches, if the implementation has a cache."""
+
+
+class OLMo2IncrementalScorer(IncrementalOLMoScorer):
+    """One-token KV edges keyed by immutable ID prefixes, shared across siblings.
+
+    Store neither full per-beam history copies nor vocabulary-sized logits.
+    Each depth batches unique contexts with the same past length, so no padding
+    or attention masks are needed. A node predicts all its requested children.
+    """
+
+    def __init__(self, model, tokenizer, *, batch_size=32):
+        super().__init__(tokenizer)
+        if model.config.model_type != "olmo2" or batch_size < 1:
+            raise ValueError("Expected an OLMo-2 model and positive batch size")
+        self.model = model.eval()
+        self.device = model.get_input_embeddings().weight.device
+        self.batch_size = batch_size
+        self.kv = {}
+        self.scores = {self.prefix: 0.0}
+        self.eos_checks = 0
+        self.max_eos_delta = 0.0
+
+    def retain(self, paths):
+        keep = {p[:i] for p in [self.prefix, *paths] for i in range(1, len(p) + 1)}
+        # An unbound KV view otherwise pins its entire discarded sibling batch.
+        self.kv = {k: v.contiguous() for k, v in self.kv.items() if k in keep}
+        self.scores = {k: v for k, v in self.scores.items() if k in keep}
+
+    @torch.inference_mode()
+    def _advance(self, contexts, children):
+        depth = len(contexts[0])
+        cache = DynamicCache()
+        if depth > 1:
+            # [layer, K/V, batch, heads, time, head_dim]
+            past = torch.stack([self.kv[p[:i]] for p in contexts for i in range(1, depth)], dim=2)
+            past = past.unflatten(2, (len(contexts), depth - 1)).transpose(3, 4)
+            for layer, (k, v) in enumerate(past.unbind()):
+                cache.update(k, v, layer)
+        ids = torch.tensor([[p[-1]] for p in contexts], device=self.device)
+        out = self.model(input_ids=ids, past_key_values=cache, use_cache=True)
+        cache = out.past_key_values
+        # Cache APIs differ between Transformers 4 and 5.
+        layers = ((layer.keys, layer.values) for layer in cache.layers) if hasattr(cache, "layers") else cache
+        edges = torch.stack([torch.stack((k[:, :, -1], v[:, :, -1])) for k, v in layers])
+        for p, edge in zip(contexts, edges.unbind(2), strict=True):
+            self.kv[p] = edge
+        targets = [(i, p + (t,)) for i, p in enumerate(contexts) for t in children[p]]
+        if targets:
+            logp = out.logits[:, -1].float().log_softmax(-1)
+            rows, cols = zip(*[(i, path[-1]) for i, path in targets], strict=True)
+            values = logp[list(rows), list(cols)].tolist()
+            for (_, path), lp in zip(targets, values, strict=True):
+                self.scores[path] = self.scores[path[:-1]] + lp
+
+    def incremental_scores(self, requests):
+        by_depth = defaultdict(dict)
+        for path, common, _ in requests:
+            # Resume at the retained ancestor. The first call also primes
+            # multi-token BOS/context prefixes without charging them to the LM.
+            if path[:common] not in self.scores:
+                common = len(self.prefix)
+            # The cache for a scored token contains its preceding context.
+            # Only the initial BOS/newline may still need priming.
+            for i in range(1, len(self.prefix)):
+                if path[:i] not in self.kv:
+                    by_depth[i].setdefault(path[:i], {})
+            for i in range(common, len(path)):
+                if path[:i + 1] not in self.scores:
+                    by_depth[i].setdefault(path[:i], {})[path[i]] = None
+        for depth in sorted(by_depth):
+            children = by_depth[depth]
+            paths = list(children)
+            for start in range(0, len(paths), self.batch_size):
+                self._advance(paths[start:start+self.batch_size], children)
+        return [self.scores[path] for path, _, _ in requests]
+
+    def score_batch(self, requests):
+        values = self.incremental_scores(requests)
+        # Cached single-token and full-sequence kernels can round differently
+        # (especially bf16). Reconcile *before* pruning EOS, never afterwards.
+        final = [i for i, (_, _, eos) in enumerate(requests) if eos]
+        if final:
+            exact = self.reference.score_sequences_exact_batches(
+                self.model, [(list(requests[i][0]), len(self.prefix)) for i in final],
+                self.device, batch_size=self.batch_size,
+            )
+            for i, score in zip(final, exact, strict=True):
+                if not math.isfinite(values[i]):
+                    raise ValueError("Nonfinite incremental OLMo score")
+                self.eos_checks += 1
+                self.max_eos_delta = max(self.max_eos_delta, abs(values[i] - score))
+                values[i] = score
+        return values
+
+
+@dataclass(frozen=True)
+class WordBoundaryState:
+    tokens: TokenPath
+    text: str
+    words: tuple[str, ...]
+    olmo_token_ids: TokenPath
+    olmo_lp: float
+    total: float = 0.0
+
+
+class WordBoundaryLMScorer:
+    """Bridge Whisper BPE to a separately tokenized completed-word prefix."""
+
+    def __init__(self, whisper_tokenizer, lm, *, wait_token_id=None):
+        self.tokenizer = whisper_tokenizer
+        self.lm = lm
+        self.wait_token_id = wait_token_id
+
+    def initial(self):
+        self.lm.retain([])
+        return WordBoundaryState((), "", (), self.lm.prefix, 0.0)
+
+    def retain(self, states):
+        self.lm.retain([s.olmo_token_ids for s in states])
+
+    def extend_batch(self, extensions, eos):
+        states, lookups, requests, encoded = [], [], {}, {}
+        for parent, token in extensions:
+            if token == self.wait_token_id:
+                states.append(parent)
+                lookups.append(None)
+                continue
+            final = token == eos
+            tokens = parent.tokens if final else parent.tokens + (token,)
+            text = parent.text if final else self.tokenizer.decode(list(tokens), skip_special_tokens=True)
+            words = tuple(normalize(text).split())
+            if not final and text and text[-1] in ascii_letters + "'-":
+                words = words[:-1]
+            if not final and words == parent.words:
+                states.append(replace(parent, tokens=tokens, text=text))
+                lookups.append(None)
+                continue
+            key = (words, final)
+            if key not in encoded:
+                encoded[key] = self.lm.encode(words, final)
+            ids = encoded[key]
+            old = parent.olmo_token_ids
+            common = next((i for i, (a, b) in enumerate(zip(ids, old)) if a != b), min(len(ids), len(old)))
+            # All requests for the same path have the same absolute score.
+            # Prefer the longest already-cached prefix among their parents.
+            request = (ids, final)
+            requests[request] = max(common, requests.get(request, 0))
+            lookups.append(request)
+            states.append(WordBoundaryState(tokens, text, words, ids, 0.0))
+        scores = self.lm.score_batch([(ids, n, final) for (ids, final), n in requests.items()])
+        scores = dict(zip(requests, scores, strict=True))
+        return [s if key is None else replace(s, olmo_lp=scores[key])
+                for s, key in zip(states, lookups, strict=True)]
+
+
+def _shortlist(pooled, eos, wait, k, final_step):
+    controls = [eos] if wait is None or final_step else [eos, wait]
+    scores = pooled[:, controls]
+    tokens = pooled.new_tensor(controls, dtype=torch.long).expand(len(pooled), -1)
+    if not final_step:
+        lexical = pooled[:, :eos]
+        if wait is not None and wait < eos:
+            lexical = lexical.clone()
+            lexical[:, wait] = -torch.inf
+        values, ids = lexical.topk(min(k, eos), dim=1)
+        scores = torch.cat((scores, values), dim=1)
+        tokens = torch.cat((tokens, ids), dim=1)
+    return [(i, t, v) for i, (ts, vs) in enumerate(zip(tokens.tolist(), scores.tolist(), strict=True))
+            for t, v in zip(ts, vs, strict=True) if math.isfinite(v)]
+
+
 @torch.no_grad()
 def ensemble_beam(
-    decoders, weights, prompt, *, width=32, max_tokens=MAX_TOKENS, length_penalty=0.2, background=None, gamma_step=0.0
+    decoders, weights, prompt, *, width=32, max_tokens=MAX_TOKENS, length_penalty=0.2,
+    background=None, gamma_step=0.0, gamma_bg=None, lm_scorer=None, lambda_lm=1.0,
+    beta_word=0.0, shortlist_mult=4,
 ) -> list[BeamPath]:
     """Fuse allowed log probabilities on the same prefix *before* top-k pruning.
 
     Retain separate live and finished beams. The upper bound for early stopping
     requires nonpositive increments, so it is disabled for background subtraction.
-    Width one follows greedy's actual stop decision, including unfinished tails.
+    Without an LM, width one follows greedy's actual stop decision, including
+    unfinished tails. LM search returns EOS-finished paths with fused logprob.
     """
+    if gamma_bg is not None:
+        if gamma_step and gamma_step != gamma_bg:
+            raise ValueError("Conflicting background weights")
+        gamma_step = gamma_bg
     if (
         not prompt
         or not decoders
@@ -190,13 +413,25 @@ def ensemble_beam(
 
     caches = [DynamicCache() for _ in terms]
     live = [()]
-    totals = torch.zeros(1, device=device, dtype=torch.float64)
+    if lm_scorer is not None:
+        if shortlist_mult < 1 or not math.isfinite(lambda_lm) or not math.isfinite(beta_word):
+            raise ValueError("Invalid LM shortlist or weights")
+        wait = lm_scorer.wait_token_id
+        if wait is not None and (wait == eos or not 0 <= wait < first.whisper.config.vocab_size):
+            raise ValueError("Invalid WAIT ID")
+        states = [lm_scorer.initial()]
+    else:
+        wait = None
+    totals = torch.zeros(1, device=device, dtype=torch.float32 if device.type == "mps" else torch.float64)
     ids = torch.tensor([list(prompt)], dtype=torch.long, device=device)
     finished = []
     for step in range(1, limit + 1):
         pooled = None
         for (view, w), cache in zip(terms, caches, strict=True):
-            lp = view.next_logprobs(ids, cache, step1=(step == 1))
+            if wait is not None and isinstance(view, ProjectedDecoder):
+                lp = view.next_logprobs(ids, cache, step1=(step == 1), wait_token_id=wait)
+            else:
+                lp = view.next_logprobs(ids, cache, step1=(step == 1))
             if w < 0:
                 # Do not subtract -inf from a suppressed -inf.
                 lp = lp.masked_fill(~torch.isfinite(lp), 0.0)
@@ -204,6 +439,36 @@ def ensemble_beam(
                 pooled = lp.mul(w)
             else:
                 pooled.add_(lp, alpha=w)
+        if lm_scorer is not None:
+            # Keep these totals in Python doubles even on MPS. EOS competes
+            # separately, exactly as in the acoustic beam. No monotonicity bound.
+            candidates = _shortlist(pooled, eos, wait, width * shortlist_mult, step == limit)
+            children = lm_scorer.extend_batch([(states[i], t) for i, t, _ in candidates], eos)
+            ranked = []
+            for (i, t, lp), child in zip(candidates, children, strict=True):
+                parent = states[i]
+                score = (parent.total + lp + lambda_lm * (child.olmo_lp - parent.olmo_lp)
+                         - beta_word * (len(child.words) - len(parent.words)))
+                if not math.isfinite(score):
+                    raise ValueError("Nonfinite LM fusion score")
+                if t == eos:
+                    finished.append(BeamPath(child.tokens, score, score / step**length_penalty))
+                else:
+                    ranked.append((i, t, replace(child, total=score)))
+            finished.sort(key=lambda p: -p.rank)
+            del finished[width:]
+            ranked.sort(key=lambda r: -r[2].total)
+            chosen = ranked[:width]
+            if not chosen:
+                lm_scorer.retain([])
+                break
+            states = [s for _, _, s in chosen]
+            lm_scorer.retain(states)
+            parents = ids.new_tensor([i for i, _, _ in chosen])
+            ids = ids.new_tensor([[t] for _, t, _ in chosen])
+            for cache in caches:
+                cache.reorder_cache(parents)
+            continue
         if width == 1:
             token = int(pooled[0].argmax())
             totals += pooled[0, token]

@@ -6,9 +6,24 @@ The [Jetpack Compose app](android_app/README.md) and the `bci_replay_rs` command
 
 - **SIRLOIN and Studio** process 16-bin (320 ms) arrivals, with a wake gate, pause holds, window rollover and optional bidirectional Pass-2 revision.
 - **FETTUCCINE** decodes whole validation trials with optional daily input adapters or a fitted latent model.
-- **Qwen3.5 and ILME** rescore turn candidates. Incremental KV and DeltaNet prefix caching and live Beam-3 scoring are opt-in.
+- **Qwen3.5 and OLMo-2** rescore turn candidates with ILME. Both support incremental and live Beam-3 scoring. OLMo-2 caches only KV, token scores and the boundary residual.
 
 **BIT-test stays locked.** Use `--val-only` for every export and replay, including self-tests. Keep model files immutable while mapped. Keep weights, recordings, probes and reports outside the source tree. Host replay measures agreement on prepared inputs. Tablet latency, battery use and clinical performance require separate evaluation.
+
+## OLMo-2 validation replay
+
+The Rust CPU and Vulkan LM constructors detect `olmo2_manifest.json` in a directory or a named descriptor set. Use the existing schema-2 **linear** W8 or W4E8 directory with the matching tokenizer and weights. The shared LM interface retains the Qwen names for compatibility. The CLI accepts `--olmo2 PACK`, `--incremental-olmo2` and `--live-olmo2` in the corresponding LM slots. In Studio, use `sentPeriod` without a terminal suffix on partials. The standalone JSON corpus takes `split` set to `val`, the pack's `val_index_sha256`, `format` set to `sentPeriod`, and a flat `candidates` list grouped in turns of 16.
+
+From this directory, after building the release CLI, replay the local Apple validation fixture on CPU with
+
+```bash
+python3 verification/olmo2_parity.py --val-only --prepare
+target/release/bci_replay_rs --val-only --backend cpu --threads 4 \
+  --olmo2 ../iphone_causal_bci/.inputs/OLMo2-1B-W8-linear \
+  --incremental-olmo2 --corpus target/olmo/val51.json --out target/olmo/example.json
+```
+
+Set `BCI_OLMO2_INPUTS` to the absolute Apple `.inputs` path to include both real packs and the Swift tokenizer fixtures in the workspace tests. See the [M4 benchmark](../../results/paper1/wer2_compact_lm/olmo2_rust_vulkan_report.md) for the four-run comparison.
 
 ## Build and test
 

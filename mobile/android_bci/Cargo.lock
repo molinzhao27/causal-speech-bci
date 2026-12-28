@@ -59,6 +59,7 @@ name = "bci-cpu"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "bci-core",
  "bci-types",
  "flate2",
  "half",
@@ -99,6 +100,7 @@ version = "0.1.0"
 dependencies = [
  "ash",
  "base64",
+ "bci-core",
  "bci-types",
  "flate2",
  "half",

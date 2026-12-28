@@ -225,7 +225,7 @@ def test_archived_smoke(tmp_path):
     work = causal.phase.OUT / "_phase0_work"
     if not (work / "matched/shard-0.jsonl").exists():
         pytest.skip("Local archived calibration shards unavailable")
-    causal.main(["--stage", "combine-archived", "--val-only", "--out-dir", str(tmp_path)])
+    causal.main(["--stage", "combine-archived", "--val-only", "--allow-missing-w8", "--out-dir", str(tmp_path)])
     ledger = json.loads((tmp_path / "reproducibility_ledger.jsonl").read_text())
     assert set(ledger["results"]) == {"C32", "C32+R32", "C32+R32+M32"}
     assert ledger["models"] == causal.ARCHIVED
@@ -265,7 +265,14 @@ def test_synthetic_fresh_combine_verify_with_all_caches(tmp_path, monkeypatch):
     wave = tmp_path / "wave.json"
     wave.write_text("{}")
     trials = [dict(day=d, bins=32, text=["one"]) for d in (0, 39)]
-    monkeypatch.setattr(causal.phase, "wave4", lambda _: dict(ledger=dict(trials=trials)))
+    monkeypatch.setattr(
+        causal.phase,
+        "wave4",
+        lambda _: dict(
+            capacity=dict(packs=dict(w8=dict(tokenizerSHA256="fixture"))),
+            ledger=dict(trials=trials),
+        ),
+    )
     monkeypatch.setattr(causal.phase, "NUM_VAL", 2)
     monkeypatch.setattr(causal, "check_cohort", lambda m, w: None)
     ids = list(range(15))
@@ -325,6 +332,12 @@ def test_synthetic_fresh_combine_verify_with_all_caches(tmp_path, monkeypatch):
             ),
         )
         models[key] = dict(filename=path.name, sha256=causal.phase.file_sha256(path))
+    w8 = tmp_path / "w8.jsonl"
+    w8.write_text('{"key": "one", "lp": -1.0}\n{"key": "two", "lp": -2.0}\n', encoding="utf-8")
+    causal.phase.write_json(
+        tmp_path / "w8_check.json",
+        dict(weight_sha256=causal.phase.W8_SHA, count=2, format="sentPeriod", checks={"max": 0.0}, tokenizer_sha256="fixture"),
+    )
     causal.phase.write_json(directory / "manifest.json", dict(val_only=True, models=models))
     args = [
         "--val-only",
@@ -332,6 +345,8 @@ def test_synthetic_fresh_combine_verify_with_all_caches(tmp_path, monkeypatch):
         str(wave),
         "--out-dir",
         str(tmp_path),
+        "--w8-cache",
+        str(w8),
         "--cross-family",
         "--cross-family-models",
         ",".join(models),

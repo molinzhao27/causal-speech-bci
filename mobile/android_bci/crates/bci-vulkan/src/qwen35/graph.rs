@@ -43,7 +43,7 @@ impl Product<'_> {
 pub(super) struct PrefixCache {
     delta_state: Option<Buffer>,
     compact: Option<Compact>,
-    delta_conv: Buffer,
+    delta_conv: Option<Buffer>,
     gqa_kv: Buffer,
     last_residual: Buffer,
     full_layers: u32,
@@ -66,12 +66,13 @@ impl PrefixCache {
         let factor_stride = u64::from(delta) * u64::from(heads) * 65 * 4;
         let kv_stride = u64::from(full_layers * 2 * m.num_key_value_heads() * m.head_dim());
         let max_bytes = u64::from(MAX_PREFIX) * factor_stride * 4;
-        let layout =
-            if layout == CacheLayout::Factors && max_bytes > gpu.caps.max_storage_buffer_range {
-                CacheLayout::Compact
-            } else {
-                layout
-            };
+        let layout = if delta == 0 {
+            CacheLayout::Factors
+        } else if layout == CacheLayout::Factors && max_bytes > gpu.caps.max_storage_buffer_range {
+            CacheLayout::Compact
+        } else {
+            layout
+        };
         let (delta_state, compact, factor_layers) = match layout {
             CacheLayout::Factors => (None, None, delta),
             CacheLayout::Dense => (
@@ -100,7 +101,9 @@ impl PrefixCache {
         Ok(Self {
             delta_state,
             compact,
-            delta_conv: gpu.floats(MAX_NODES * 2 * heads + delta * 3 * m.linear_qkv_dim())?,
+            delta_conv: (delta != 0)
+                .then(|| gpu.floats(MAX_NODES * 2 * heads + delta * 3 * m.linear_qkv_dim()))
+                .transpose()?,
             gqa_kv: gpu.floats(64 * kv_stride)?,
             last_residual: gpu.floats(m.hidden)?,
             full_layers,
@@ -448,7 +451,11 @@ impl Engine {
             .max(m.intermediate.div_ceil(2));
         // Q/K are shared in the input projection but expanded in the
         // recurrence. Its temporary factors therefore use three V widths.
-        let factor_width = (3 * m.attn_out_dim()).max(splits * hidden);
+        let factor_width = if m.is_olmo2() {
+            hidden
+        } else {
+            (3 * m.attn_out_dim()).max(splits * hidden)
+        };
         let scratch_rows = if cache.as_ref().is_some_and(|c| c.compact.is_some()) {
             count.max(prefix)
         } else {
@@ -522,65 +529,91 @@ impl Engine {
             let partials = ws
                 .factors
                 .device(gpu, 4 * u64::from(scratch_rows) * u64::from(factor_width))?;
-            let params = match cache {
-                Some(c) => c.delta_conv.clone(),
-                None => ws.params.device(
-                    gpu,
-                    8 * u64::from(m.linear_num_value_heads()) * u64::from(n),
-                )?,
-            };
             let output = ws.attention.device(
                 gpu,
                 2 * u64::from(m.attn_out_dim()) * u64::from(scratch_rows),
             )?;
-            let transition = (cache.is_some_and(|c| c.factor_layers == 0)
-                && prefix != 0
-                && prefix <= DENSE_FACTOR_LIMIT
-                && prefix + advance > DENSE_FACTOR_LIMIT)
-                .then(|| gpu.allocate(dense_bytes(m), Memory::Device))
-                .transpose()?;
-            let attention = Attention {
-                m,
-                nodes: &nodes,
-                mixed: &work,
-                output: &output,
-                factors: &partials,
-                params: &params,
-                transition: transition.as_ref(),
-                cache,
-                prefix,
-                advance,
-                count,
-            };
             embed(&mut b, &w["vocab"], &nodes, &a.x, &trie.nodes)?;
-            let (mut delta, mut full) = (0, 0);
-            for (layer, kind) in m.layer_types.iter().enumerate() {
-                let part = |key: &str| &w[&format!("{layer}.{key}")];
-                let residual = if layer == 0 { 0 } else { splits };
-                a.normalize(
-                    &mut b,
-                    part("pre").single(),
-                    Some(&partials),
-                    residual,
-                    None,
-                )?;
-                if kind == "linear_attention" {
-                    attention.delta(&mut b, delta, &a, part)?;
-                    delta += 1;
-                } else {
-                    Product::Linear(1).run(&mut b, part("in"), &a.norm, &work, count)?;
-                    attention.gqa(&mut b, full, part("qk").single(), &self.rope)?;
-                    full += 1;
+            if m.is_olmo2() {
+                let graph = OlmoGraph {
+                    a: &a,
+                    nodes: &nodes,
+                    work: &work,
+                    output: &output,
+                    branch: &partials,
+                    rope: &self.rope,
+                    cache,
+                    prefix,
+                    advance,
+                };
+                graph.run(&mut b, w)?;
+            } else {
+                let gpu = b.gpu();
+                let params = match cache {
+                    Some(c) => c
+                        .delta_conv
+                        .clone()
+                        .ok_or_else(|| backend("Missing DeltaNet history"))?,
+                    None => ws.params.device(
+                        gpu,
+                        8 * u64::from(m.linear_num_value_heads()) * u64::from(n),
+                    )?,
+                };
+                let transition = (cache.is_some_and(|c| c.factor_layers == 0)
+                    && prefix != 0
+                    && prefix <= DENSE_FACTOR_LIMIT
+                    && prefix + advance > DENSE_FACTOR_LIMIT)
+                    .then(|| gpu.allocate(dense_bytes(m), Memory::Device))
+                    .transpose()?;
+                let attention = Attention {
+                    m,
+                    nodes: &nodes,
+                    mixed: &work,
+                    output: &output,
+                    factors: &partials,
+                    params: &params,
+                    transition: transition.as_ref(),
+                    cache,
+                    prefix,
+                    advance,
+                    count,
+                };
+
+                let (mut delta, mut full) = (0, 0);
+                for (layer, kind) in m.layer_types.iter().enumerate() {
+                    let part = |key: &str| &w[&format!("{layer}.{key}")];
+                    let residual = if layer == 0 { 0 } else { splits };
+                    a.normalize(
+                        &mut b,
+                        part("pre").single(),
+                        Some(&partials),
+                        residual,
+                        None,
+                    )?;
+                    if kind == "linear_attention" {
+                        attention.delta(&mut b, delta, &a, part)?;
+                        delta += 1;
+                    } else {
+                        Product::Linear(1).run(&mut b, part("in"), &a.norm, &work, count)?;
+                        attention.gqa(&mut b, full, part("qk").single(), &self.rope)?;
+                        full += 1;
+                    }
+                    Product::Linear(splits).run(&mut b, part("out"), &output, &partials, count)?;
+                    a.normalize(&mut b, part("post").single(), Some(&partials), splits, None)?;
+                    Product::SwiGlu.run(&mut b, part("ff"), &a.norm, &work, count)?;
+                    Product::Linear(splits).run(&mut b, part("down"), &work, &partials, count)?;
+                    b.split()?;
                 }
-                Product::Linear(splits).run(&mut b, part("out"), &output, &partials, count)?;
-                a.normalize(&mut b, part("post").single(), Some(&partials), splits, None)?;
-                Product::SwiGlu.run(&mut b, part("ff"), &a.norm, &work, count)?;
-                Product::Linear(splits).run(&mut b, part("down"), &work, &partials, count)?;
-                b.split()?;
             }
             factors = Some(partials);
         }
 
+        // OLMo has already added the normalized last branch in FP32.
+        let pending = if m.is_olmo2() || count == 0 {
+            0
+        } else {
+            splits
+        };
         if let Some(c) = cache {
             // Preserve the OLD boundary prediction before advancing the saved
             // residual. The latter folds in the last layer's split-K partials.
@@ -596,13 +629,13 @@ impl Engine {
                 b.dispatch(
                     k("qwen35_projection", 7),
                     bind![None, &a.x, &c.last_residual, None, factors.as_ref()],
-                    &[hidden, advance - 1, splits, count],
+                    &[hidden, advance - 1, pending, count],
                     [hidden / 32, 1, 1],
                 )?;
             }
         }
         if let Some(h) = &head {
-            let residual = if count == 0 { 0 } else { splits };
+            let residual = pending;
             a.normalize(
                 &mut b,
                 w["norm"].single(),
@@ -640,5 +673,81 @@ impl Engine {
             return Err(backend("Nonfinite Qwen token likelihood"));
         }
         Ok((scores, elapsed))
+    }
+}
+
+/// OLMo reuses the linear W8/W4 projections, vocabulary reduction and
+/// boundary storage. Only the active path's K and V survive a commit.
+struct OlmoGraph<'a> {
+    a: &'a Activations,
+    nodes: &'a Buffer,
+    work: &'a Buffer,
+    output: &'a Buffer,
+    branch: &'a Buffer,
+    rope: &'a Buffer,
+    cache: Option<&'a PrefixCache>,
+    prefix: u32,
+    advance: u32,
+}
+impl OlmoGraph<'_> {
+    fn run(&self, b: &mut Batch<'_>, w: &Weights) -> Result<()> {
+        let a = self.a;
+        let n = a.count;
+        let kv = self.cache.map(|c| &c.gqa_kv);
+        b.dispatch(
+            k("olmo2", 0),
+            bind![&a.x, None, None, &a.norm],
+            &[],
+            [n, 1, 1],
+        )?;
+        for layer in 0..16 {
+            let part = |key: &str| &w[&format!("{layer}.{key}")];
+            let args = [layer, self.prefix];
+            Product::Ordered.run(b, part("in"), &a.norm, self.work, n)?;
+            b.dispatch(
+                k("olmo2", 2),
+                bind![
+                    self.work,
+                    None,
+                    part("qk").single(),
+                    None,
+                    self.nodes,
+                    self.rope
+                ],
+                &args,
+                [2, n, 1],
+            )?;
+            b.dispatch(
+                k("olmo2", 3),
+                bind![self.work, None, None, self.output, self.nodes, None, kv],
+                &args,
+                [16, n, 1],
+            )?;
+            if self.advance != 0 {
+                b.dispatch(
+                    k("olmo2", 4),
+                    bind![self.work, None, None, None, None, None, kv],
+                    &args,
+                    [32, self.advance, 1],
+                )?;
+            }
+            for (matrix, post) in [("out", "post_attention"), ("down", "post_feedforward")] {
+                let input = if matrix == "out" {
+                    self.output
+                } else {
+                    Product::SwiGlu.run(b, part("ff"), &a.norm, self.work, n)?;
+                    self.work
+                };
+                Product::Ordered.run(b, part(matrix), input, self.branch, n)?;
+                b.dispatch(
+                    k("olmo2", 1),
+                    bind![&a.x, self.branch, part(post).single(), &a.norm],
+                    &[],
+                    [n, 1, 1],
+                )?;
+            }
+            b.split()?;
+        }
+        Ok(())
     }
 }

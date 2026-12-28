@@ -742,6 +742,20 @@ pub(crate) fn qwen(
     ctx: &mut VkContext,
     files: &Files<'_>,
 ) -> Result<(Qwen35Manifest, QwenTokenizer, Weights)> {
+    if bci_core::olmo2::detected(files.0) {
+        let m = bci_core::olmo2::manifest(&files.manifest(bci_core::olmo2::MANIFEST)?)?;
+        let meta = files.read("olmo2_tokenizer.json", 4 * MIB, Some(&m.tokenizer_sha256))?;
+        let tokens = QwenTokenizer::parse(&meta, m.vocabulary)?;
+        let weights = Weights::load(
+            ctx,
+            files.open("olmo2_weights.bin")?,
+            &m.tensors,
+            m.weight_bytes,
+            &m.weight_sha256,
+            Layout::Linear,
+        )?;
+        return Ok((m, tokens, weights));
+    }
     let r = files.manifest("qwen35_manifest.json")?;
     let schema = get(&r, "schema")?;
     let layout = match schema {
@@ -797,7 +811,8 @@ pub(crate) fn qwen(
         val_index_sha256,
         refine: get(&r, "refine")?,
     };
-    let tiny = (m.hidden, m.intermediate, m.vocabulary, m.num_layers) == (64, 128, 320, 2);
+    let tiny = !m.is_olmo2()
+        && (m.hidden, m.intermediate, m.vocabulary, m.num_layers) == (64, 128, 320, 2);
     let full = matches!(
         (
             m.model_name.as_str(),

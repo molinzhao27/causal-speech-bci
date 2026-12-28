@@ -13,7 +13,7 @@ shader directory. Exclude `common_*` from the entry list. Build `coopmat` only
 when the compiler supports `GL_KHR_cooperative_matrix`. Compile `gemv_gemm`
 again as `gemv_gemm_half_in` with `BCI_FP16_INPUT=1` and as
 `gemv_gemm_half_out` with `BCI_FP16_OUTPUT=1`. Each entry gets all eight
-variants. With cooperative matrix support this gives 14 × 8 modules.
+variants. With cooperative matrix support this gives 15 × 8 modules.
 
 | Variant index | Name | Preprocessor definitions, each set to 1 |
 | --- | --- | --- |
@@ -385,6 +385,27 @@ transformer slices to at most 128 rows. Slice projections at multiples of
 32 rows using a budget of 2^30 scalar products per heavy dispatch. A
 64-row gather with a 16,384 × 2048 shard uses J=0 and J=32 for the two
 dispatches, both with N=64.
+
+### olmo2
+
+One virtual warp per workgroup. Bindings 0–6 are FP32 residual or mixed
+QKV, FP32 branch, FP32 gain, packed half output, uint4 nodes, FP32 RoPE
+table and FP32 KV. Push words 0 and 1 carry layer and cached length.
+The RoPE table has 256 rows of 64 cosines followed by 64 sines.
+KV uses [position, layer, K/V, head, coordinate] with 16 layers, 16 heads
+and 128 coordinates. Only the first advancing chain is committed.
+
+| OP | Grid X × Y | Operation |
+| --- | --- | --- |
+| 0 | nodes × 1 | Pack the embedding without normalization |
+| 1 | nodes × 1 | Add a post-normalized branch and pack the new residual |
+| 2 | 2 × nodes | Normalize Q and K separately over 2048 channels, then rotate half-pairs |
+| 3 | 16 × nodes | Traverse ancestors followed by cached KV in reverse time |
+| 4 | 32 × advance | Copy K and V into the prefix |
+
+Use ordered `qwen35_projection` products, including alternating gate/up
+rows, with a separate W8 output head. Final gather and boundary save have
+zero pending residual splits. OLMo-2 allocates no DeltaNet state.
 
 ### qwen35_attention
 

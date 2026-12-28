@@ -211,6 +211,23 @@ def make_training_example(
     )
 
 
+def compress_trial(spikes, intervals_ms, scale):
+    """Compress a training trial before any fixed-duration jitter, crop, margin or flush.
+
+    Output prefix k uses exactly the first floor(k * n / m) source bins.
+    Round word ends up so a prefix cannot acquire a word before it ends.
+    """
+    n = len(spikes)
+    m = max(1, round(n * scale))
+    if m == n:
+        return spikes, intervals_ms, False
+    edges = torch.arange(m + 1, device=spikes.device) * n // m
+    spikes = torch.segment_reduce(spikes, "mean", lengths=edges.diff())
+    if intervals_ms:
+        intervals_ms = [(a * m // n, min(20 * m, -(-b * m // n))) for a, b in intervals_ms]
+    return spikes, intervals_ms, True
+
+
 def prepare_full_view(spikes, intervals_ms, *, capacity, preonset_cap, flush_bins, jitter_max=0, rng=None, mapping=None):
     """Trim annotated silence and translate neural bins and alignment intervals together."""
     length = len(spikes)
@@ -338,6 +355,7 @@ class ConversationalMixture:
 
     def example(self, i, **opts):
         opts["crop_ctc"] = True
+        scale = opts.pop("time_scale", 1.)
         rng, capacity = opts["rng"], opts["capacity"]
         day = self.train.days[i]
         x, ref, tokens = self.train.spikes(i), self.refs[i], self.tokens[i]
@@ -388,8 +406,13 @@ class ConversationalMixture:
                             return self.composite(data, joined, ids, joined_spans, shifted, kd, clean, opts)
         if self.source is not None:
             x, ref, tokens, spans, times = self.source(i, rng)
+        # Only standard trials are eligible. Preserve inserted silence durations
+        # and the native source coordinates of synthetic multi-turn examples.
+        x, times, compressed = compress_trial(x, times, scale)
         mapping = {}
         ex = make_dual_view_example(x, ref, tokens, spans, times, mapping=mapping, **opts)
+        ex["speed_augmented"] = compressed
+        ex["time_rescaled"] |= compressed
         start, end = ex["active_bins"]
         shift = mapping["offset"] - mapping["translation"]
         # Rescaled speech lacks a one-to-one native-bin match.
@@ -2110,7 +2133,11 @@ def predict_full_val(model, tokenizer, split: fd.CacheSplit, indices: list[int],
                 day=int(split.days[i]),
             )
     _gather_decodes(rows, world_size)
-    return [r for r in rows if r is not None]
+    decoded_rows = [r for r in rows if r is not None]
+    unique_trial_ids = {row["trial_id"] for row in decoded_rows}
+    if len(unique_trial_ids) != len(indices) or unique_trial_ids != set(indices):
+        raise AssertionError(f"Incomplete validation coverage: {len(unique_trial_ids)} unique trials, expected {len(indices)}")
+    return decoded_rows
 
 
 @torch.no_grad()
@@ -2130,12 +2157,13 @@ def evaluate_val_prefixes(
     quantum_bins: int = QUANTUM_BINS,
     capacity: int | None = None,
     conversational: bool = False,
+    internal_cal: bool = False,
     max_day: int = 33,
     rank=0, world_size=1,
 ) -> dict:
     """Measure live held-out pre-speech hallucination, prefix over-gen, and complete-word recall."""
     model.eval()
-    if conversational and (val_split.group.name != "/val" or any(
+    if conversational and (val_split.group.name != ("/train" if internal_cal else "/val") or any(
         not 0 <= val_split.days[i] <= max_day for i in val_ids
     )):
         raise ValueError("Conversation validation requires historical val trials")
@@ -2387,10 +2415,16 @@ def read_last(path: Path) -> dict:
     return torch.load(path, map_location="cpu", weights_only=True, mmap=True)
 
 
+# Runtime and selection summaries change while training and must not change run identity.
+RUN_PROGRESS = {"versions", "world_size", "eligible_conv_epochs", "best_from_parent_fallback",
+                "best_ckpt_wer", "best_ckpt_epoch", "best_wer_ckpt_wer", "best_wer_ckpt_epoch"}
+
+
 def write_sync_meta(out: Path, state: dict, *, last_md5: str | None = None) -> tuple[int, int]:
     epoch, step = last_generation(state)
     run_info = fd.read_run_info(out)
-    run_info.pop("versions", None)
+    for key in RUN_PROGRESS:
+        run_info.pop(key, None)
     run_id = hashlib.sha256(json.dumps(run_info, sort_keys=True).encode()).hexdigest()
     meta = dict(
         epoch=epoch, global_step=step, best_val_wer=(state.get("best") or {}).get("wer"),
@@ -2474,10 +2508,10 @@ def restore_rclone_checkpoint(out: Path, dest: str, rclone_bin: str) -> bool:
             raise RuntimeError(f"Drive LAST.pt generation {downloaded} is older than its metadata {remote}")
         if local is not None and downloaded <= local:
             return False
-        for name in ("run.json", "BEST.pt", "log.jsonl", "sync_meta.json"):
+        for name in ("run.json", "BEST.pt", "BEST_WER.pt", "log.jsonl", "sync_meta.json"):
             if name in files:
                 download_checkpoint_file(rclone_bin, dest, staging / name)
-        for name in ("run.json", "BEST.pt", "log.jsonl", "sync_meta.json", "LAST.pt"):
+        for name in ("run.json", "BEST.pt", "BEST_WER.pt", "log.jsonl", "sync_meta.json", "LAST.pt"):
             if (staging / name).exists():
                 (staging / name).replace(out / name)
     print(f"Restored Drive LAST.pt at epoch {downloaded[0]}, step {downloaded[1]}", file=sys.stderr)
@@ -2525,7 +2559,7 @@ def sync_to_rclone(
         names.append("run.json")
     names.extend((f"EVAL{local[0]}.pt", "LAST.pt", "sync_meta.json"))
     if include_best:
-        names.append("BEST.pt")
+        names.extend(("BEST.pt", "BEST_WER.pt"))
     names.extend(("FINAL_EMA.pt", "log.jsonl", "summary.json"))
     targets = [(name, "copyto", 300) for name in names]
     if include_best:
@@ -2573,7 +2607,7 @@ class AsyncCausalRcloneSyncer:
         self._closed = False
         self._seq = 0
         self._remote_verified = False
-        self._run_json_uploaded = False
+        self._last_run_json = None
         self._retry_best = False
         self._last_succeeded = False
         self._fatal_error: BaseException | None = None
@@ -2608,8 +2642,9 @@ class AsyncCausalRcloneSyncer:
         if eval_epoch is not None and (out / f"EVAL{eval_epoch}.pt").is_file():
             stage_immutable_file(out / f"EVAL{eval_epoch}.pt", snap_dir / f"EVAL{eval_epoch}.pt")
         if eff_best:
-            if (out / "BEST.pt").is_file():
-                stage_immutable_file(out / "BEST.pt", snap_dir / "BEST.pt")
+            for name in ("BEST.pt", "BEST_WER.pt"):
+                if (out / name).is_file():
+                    stage_immutable_file(out / name, snap_dir / name)
             if (out / "decodes").is_dir():
                 stage_immutable_tree(out / "decodes", snap_dir / "decodes")
         if include_backbone and (out / "backbone").is_dir():
@@ -2621,8 +2656,9 @@ class AsyncCausalRcloneSyncer:
                 prev = self._pending
                 if prev["include_best"] and not eff_best:
                     eff_best = True
-                    if (prev["snap_dir"] / "BEST.pt").is_file():
-                        stage_immutable_file(prev["snap_dir"] / "BEST.pt", snap_dir / "BEST.pt")
+                    for name in ("BEST.pt", "BEST_WER.pt"):
+                        if (prev["snap_dir"] / name).is_file():
+                            stage_immutable_file(prev["snap_dir"] / name, snap_dir / name)
                     if (prev["snap_dir"] / "decodes").is_dir():
                         stage_immutable_tree(prev["snap_dir"] / "decodes", snap_dir / "decodes")
                 if prev["include_backbone"] and not include_backbone:
@@ -2655,7 +2691,9 @@ class AsyncCausalRcloneSyncer:
 
             snap_dir: Path = job["snap_dir"]
             try:
-                has_run_json = (snap_dir / "run.json").is_file()
+                run_path = snap_dir / "run.json"
+                # Atomic run.json replacements mark each checkpoint, even on a WER tie.
+                run_stamp = (run_path.stat().st_mtime_ns, run_path.read_bytes()) if run_path.is_file() else None
                 ok = sync_to_rclone(
                     snap_dir,
                     self.rclone_dest,
@@ -2663,15 +2701,14 @@ class AsyncCausalRcloneSyncer:
                     include_backbone=job["include_backbone"],
                     allow_older_remote_overwrite=self.allow_older_remote_overwrite,
                     skip_remote_check=self._remote_verified,
-                    include_run_json=not self._run_json_uploaded,
+                    include_run_json=run_stamp != self._last_run_json,
                     include_best=job["include_best"],
                 )
                 with self._cv:
                     self._last_succeeded = bool(ok)
                     if ok:
                         self._remote_verified = True
-                        if has_run_json:
-                            self._run_json_uploaded = True
+                        self._last_run_json = run_stamp
                     elif job["include_best"]:
                         self._retry_best = True
             except BaseException as exc:
@@ -2792,6 +2829,11 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--alignments", type=Path, required=True, help="Historical alignment cache (<out>.npz or <out>.json)")
     p.add_argument("--out", type=Path, required=True)
     fd.split_arguments(p, select_days=True)
+    p.add_argument("--holdout-cal-split", action="store_true", help="Exclude Phase 0 calibration prompts from T15 training")
+    p.add_argument("--block-split-manifest", type=Path, help="Frozen Wave 7 /train split. Requires --all-days and --select-on-internal-cal")
+    p.add_argument("--select-on-internal-cal", action="store_true", help="Use held-out /train IDs for checkpoint selection")
+    p.add_argument("--cal-cohort", type=Path, default=ROOT / "results/paper1/wer2_phase0/_phase0_work/cohort.json",
+                   help="Frozen Phase 0 split (only training IDs and labels are used)")
     p.add_argument("--hf-model", default="openai/whisper-base.en")
     p.add_argument("--lookahead-bins", default="0", choices=("0", "16", "32", "64", "none"))
     p.add_argument("--chunk-bins", type=int, default=16)
@@ -2868,7 +2910,12 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--causal-input-center-tau-bins", type=float, default=0.)
     p.add_argument("--unet-max-downsample-levels", type=int, choices=range(5), default=4)
     p.add_argument("--lora-ffn-rank", type=int)
-    p.add_argument("--day-balanced-sampling", type=float, default=0.)
+    p.add_argument("--day-balanced-sampling", "--day-balance-alpha", type=float, default=0.,
+                   help="Per-trial sampling weight proportional to day count ** -alpha")
+    p.add_argument("--time-rescale-prob", type=float, default=0.,
+                   help="Probability of compressing a standard neural training trial before cropping")
+    p.add_argument("--time-rescale-min", type=float, default=.75, help="Minimum duration multiplier (0, 1]")
+    p.add_argument("--time-rescale-max", type=float, default=.95, help="Maximum duration multiplier (0, 1]")
     p.add_argument("--day-weight-decay", type=float, default=-1.)
     p.add_argument("--day-anchor-l2", type=float, default=0.)
     p.add_argument("--word-warp-range", default="0.80,1.25")
@@ -2968,6 +3015,69 @@ def run(args: argparse.Namespace) -> dict:
             dist.destroy_process_group()
 
 
+def internal_cal_split(train, cohort_path):
+    """Reproduce Phase 0 without consulting validation prompts in the trainer."""
+    import eval_wer2_phase0 as phase
+
+    if train.dataset != "brandman_2024_text" or train.in_channels != 512 or train.group.name != "/train":
+        raise ValueError("Internal calibration requires T15 /train")
+    refs = [normalize(t) for t in train.group["sentence"].asstr()[:]]
+    if len(refs) == 8072 or len(train.dates) == 45:
+        # Phase 0 blocked overlapping validation prompts. Recover its *frozen*
+        # /train IDs rather than rerunning an unblocked split on the real cohort.
+        meta = json.loads(cohort_path.read_text())
+        cal = meta["calibration"]
+        held = set(cal)
+        inner = [i for i in range(len(refs)) if i not in held]
+        if (train.signature() != meta["manifest"]["train_index_sha256"]
+                or meta.get("split_sha256") != phase.T15_CAL_SPLIT_SHA256
+                or phase.fingerprint((inner, cal)) != phase.T15_CAL_SPLIT_SHA256
+                or any(meta["cal_labels"][str(i)] != refs[i] for i in cal)):
+            raise ValueError("Frozen Phase 0 calibration does not match T15 training data")
+    else:
+        # Small offline fixtures have no frozen validation exclusion list.
+        inner, cal = phase.prompt_split(refs, train.days)
+    if ({refs[i] for i in inner}.intersection(refs[i] for i in cal)
+            or set(train.days[inner]) != set(train.days)):
+        raise ValueError("Prompt overlap or missing training day after calibration holdout")
+    return inner, cal, dict(holdout_cal_split=True, n_inner_train=len(inner), n_internal_cal=len(cal),
+                            internal_cal_sha256=phase.fingerprint((inner, cal)))
+
+
+def train_only_alignments(path, train):
+    """Validate the historical archive, opening only its /train arrays for internal selection."""
+    npz, sidecar = align_mod.resolve_alignment_paths(path)
+    meta = json.loads(sidecar.read_text())
+    manifest = fd.manifest(train, train, all_days=True)
+    # Retain the original index identifier for checkpoint compatibility. No val data is loaded.
+    manifest["val_index_sha256"] = meta["manifest"]["val_index_sha256"]
+    digest = align_mod.file_sha256(npz)
+    source_digest = meta.get("ctc_checkpoint_sha256")
+    if (meta.get("scope") != "past_only_from_scratch" or meta.get("init") not in (None, "none")
+            or meta.get("manifest") != manifest or meta.get("pretrain_max_day") != max(manifest["past"])
+            or meta.get("npz_sha256") != digest
+            or any(prefix in str(npz) or digest.startswith(prefix) for prefix in align_mod.LEAKED_ALIGNMENT_PREFIXES)
+            or not isinstance(source_digest, str) or len(source_digest) != 64
+            or set(source_digest) - set("0123456789abcdef")):
+        raise ValueError("Invalid training alignment provenance")
+    with np.load(npz, allow_pickle=False) as archive:
+        ids = archive["train/trial_ids"]
+        intervals = archive["train/word_intervals_ms"]
+        offsets = archive["train/word_intervals_offsets"]
+        valid = archive["train/word_intervals_valid"]
+        if (sorted(ids.tolist()) != list(range(len(train.days)))
+                or not np.array_equal(archive["train/days"], train.days[ids])
+                or not np.array_equal(archive["train/n_bins"], np.diff(train.offsets)[ids])
+                or len(offsets) != len(ids) + 1 or offsets[0] != 0 or offsets[-1] != len(intervals)
+                or np.any(np.diff(offsets) < 0) or len(valid) != len(ids)
+                or any(normalize(s) != normalize(train.reference(int(i)))
+                       for i, s in zip(ids, archive["train/sentences"].tolist(), strict=True))):
+            raise ValueError("Train alignment rows do not match T15 cache")
+        times = {int(i): [tuple(map(int, row)) for row in intervals[offsets[j]:offsets[j + 1]]]
+                 if valid[j] else None for j, i in enumerate(ids)}
+    return manifest, {"train": times}, meta
+
+
 def _run(args, device, global_rank, world_size):
     is_main = global_rank == 0
 
@@ -2975,6 +3085,14 @@ def _run(args, device, global_rank, world_size):
         if world_size > 1:
             dist.barrier()
 
+    if args.block_split_manifest and not args.select_on_internal_cal:
+        raise ValueError("--block-split-manifest requires --select-on-internal-cal")
+    if args.select_on_internal_cal and not (args.holdout_cal_split or args.block_split_manifest):
+        raise ValueError("--select-on-internal-cal requires --holdout-cal-split or --block-split-manifest")
+    if (args.holdout_cal_split or args.block_split_manifest) and (not args.all_days or args.extra_train_h5):
+        raise ValueError("Calibration holdout requires T15 --all-days --val-only without extra training data")
+    if not (0 <= args.time_rescale_prob <= 1 and 0 < args.time_rescale_min <= args.time_rescale_max <= 1):
+        raise ValueError("Expected --time-rescale-prob in [0,1] and 0 < time-rescale-min <= time-rescale-max <= 1")
     if args.all_days and (args.split != "val" or args.allow_test):
         raise ValueError("All-days training requires --val-only")
     if args.split == "test" and not args.allow_test:
@@ -3149,7 +3267,7 @@ def _run(args, device, global_rank, world_size):
     with ExitStack() as files:
         cache = files.enter_context(h5py.File(args.cache, "r"))
         train = fd.CacheSplit(cache, "train", allow_test=False)
-        val = fd.CacheSplit(cache, "val", allow_test=False)
+        val = train if args.select_on_internal_cal else fd.CacheSplit(cache, "val", allow_test=False)
         if args.dataset_preset and train.in_channels != {"t12": 256, "t15": 512}[args.dataset_preset]:
             raise ValueError("Dataset preset disagrees with cache channels")
         historical_cutoff = align_mod.HISTORICAL_MAX_DAY.get((train.dataset, int(train.in_channels)))
@@ -3163,21 +3281,45 @@ def _run(args, device, global_rank, world_size):
             train.preload()
             val.preload()
 
-        split = align_mod.build_manifest(
-            train,
-            val,
-            pretrain_max_day=args.pretrain_max_day,
-            heldout_dates=args.heldout_dates.split(",") if args.heldout_dates is not None else None,
-            all_days=args.all_days,
-        )
-        if pilot and not args.all_days and split["past"] != list(range(args.pretrain_max_day + 1)):
-            raise ValueError("Pilot training requires the complete historical day range")
-        # Hard-verify alignment cache provenance (scope, manifest, exact npz_sha256, rejects f4c4b15b8510*).
-        alignments, align_meta = align_mod.load_and_verify_alignments(
-            args.alignments, split, split_objs={"train": train, "val": val}
-        )
+        frozen = None
+        if args.block_split_manifest:
+            import build_wave7_block_split as wave7
+
+            frozen = wave7.load_manifest(args.block_split_manifest, train)
+            split = wave7.training_manifest(train, frozen)
+            alignments, align_meta = align_mod.load_and_verify_alignments(
+                args.alignments, split, split_objs={"train": train}
+            )
+        elif args.select_on_internal_cal:
+            split, alignments, align_meta = train_only_alignments(args.alignments, train)
+        else:
+            split = align_mod.build_manifest(
+                train,
+                val,
+                pretrain_max_day=args.pretrain_max_day,
+                heldout_dates=args.heldout_dates.split(",") if args.heldout_dates is not None else None,
+                all_days=args.all_days,
+            )
+            if pilot and not args.all_days and split["past"] != list(range(args.pretrain_max_day + 1)):
+                raise ValueError("Pilot training requires the complete historical day range")
+            # Hard-verify alignment cache provenance (scope, manifest, exact npz_sha256, rejects f4c4b15b8510*).
+            alignments, align_meta = align_mod.load_and_verify_alignments(
+                args.alignments, split, split_objs={"train": train, "val": val}
+            )
         train_ids = train.indices(split["past"])
         val_ids = val.indices(split["past"])
+        holdout = {}
+        if frozen is not None:
+            train_ids = frozen["inner_train_ids"]
+            val_ids = frozen["cal_select_ids"]
+            holdout = {k: split[k] for k in ("block_split_sha256", "train_ids_sha256", "selection_split",
+                                              "n_inner_train", "n_cal_select", "n_cal_confirm", "holdout_cal_split")}
+            holdout["aligner_ckpt_sha256"] = align_meta["aligner_ckpt_sha256"]
+        elif args.holdout_cal_split:
+            train_ids, cal_ids, holdout = internal_cal_split(train, args.cal_cohort)
+            split.update(holdout)
+            if args.select_on_internal_cal:
+                val_ids = cal_ids
 
         extra_days = []
         if args.extra_train_h5:
@@ -3197,6 +3339,7 @@ def _run(args, device, global_rank, world_size):
             "async_rclone_sync", "rclone_sync_every", "save_last_every_epoch",
         )
         ignored_settings = {
+            "holdout_cal_split", "select_on_internal_cal", "cal_cohort", "block_split_manifest",
             *v3_defaults, *cw.V2D_DEFAULTS, *word_options, "label_smoothing", "adapter_widths", "length_bucket_mult", "bucket_token_norm",
             "bucket_ctc_norm", "kd_top_k", "kd_dec_hidden_weight", "kd_logit_mode", "kd_trim_teacher_flush",
             "kd_every_n", "lr_lora", "lr_day", "freeze_day_stage1", "lr_min", "weight_decay", "init_from_teacher",
@@ -3204,6 +3347,8 @@ def _run(args, device, global_rank, world_size):
             "conv_recall_floor", "conv_recall_tolerance", "warmup_epochs", "conv_max_wer_regression", "save_eval_snapshots", "resume", "out", "cache", "alignments", "device", "rclone_dest", "rclone_bin", "prefix_eval_max_trials",
             "allow_older_remote_overwrite", *runtime_only_keys, *cw.ARCHITECTURE_DEFAULTS, *V2_SETTINGS, *CONV_SETTINGS,
         }
+        if not args.time_rescale_prob:
+            ignored_settings.update(("time_rescale_prob", "time_rescale_min", "time_rescale_max"))
         if args.audio_rehearsal_cache is None:
             ignored_settings.update(k for k in vars(args) if k.startswith("audio_rehearsal_"))
         else:
@@ -3298,6 +3443,10 @@ def _run(args, device, global_rank, world_size):
             augmentations="causal_fettuccine_table11_no_word",
             versions=dict(torch=torch.__version__, transformers=transformers.__version__),
         )
+        if holdout:
+            run_info.update(holdout, select_on_internal_cal=args.select_on_internal_cal)
+        run_info.update(world_size=world_size, best_ckpt_wer=None, best_ckpt_epoch=None,
+                        best_wer_ckpt_wer=None, best_wer_ckpt_epoch=None)
         if extra_days:
             run_info["extra_day_ids"] = extra_days
         if custom_widths:
@@ -3319,8 +3468,9 @@ def _run(args, device, global_rank, world_size):
         resuming = args.resume and (out / "run.json").exists()
         barrier()  # All ranks must agree before the first run.json is published.
         if resuming:
-            saved_info = {k: v for k, v in fd.read_run_info(out).items() if k not in ("versions", "eligible_conv_epochs", "best_from_parent_fallback")}
-            curr_info = {k: v for k, v in run_info.items() if k not in ("versions", "eligible_conv_epochs", "best_from_parent_fallback")}
+            original_info = fd.read_run_info(out)
+            saved_info = {k: v for k, v in original_info.items() if k not in RUN_PROGRESS}
+            curr_info = {k: v for k, v in run_info.items() if k not in RUN_PROGRESS}
             if args.teacher_ckpt:
                 config["teacher_sha256"] = saved_info.get("config", {}).get("teacher_sha256")
             if (
@@ -3362,6 +3512,8 @@ def _run(args, device, global_rank, world_size):
                 }
             if saved_info != curr_info:
                 raise ValueError("Resume settings, alignments, or cache split differ from the original run")
+            # Keep the immutable settings (including original microbatch) on every metadata refresh.
+            run_info = dict(original_info, world_size=world_size)
         elif is_main:
             if any(out.iterdir()) and not (pilot and args.resume and {p.name for p in out.iterdir()} == {"backbone"}):
                 raise ValueError("Use a new output directory or --resume (with existing run.json)")
@@ -3518,6 +3670,8 @@ def _run(args, device, global_rank, world_size):
         history, best = [], None
         if args.resume and (out / "LAST.pt").exists():
             state = torch.load(out / "LAST.pt", map_location="cpu", weights_only=True)
+            if holdout and state.get("manifest") != split:
+                raise ValueError("LAST.pt calibration split mismatch")
             cw.restore(model, state["model"])
             if config and state.get("config") != config:
                 raise ValueError("LAST.pt configuration differs from run.json")
@@ -3595,10 +3749,11 @@ def _run(args, device, global_rank, world_size):
 
         def prefix_metrics():
             return evaluate_val_prefixes(
-                model, tokenizer, val, val_ids, alignments["val"], micro_batch=eval_bs,
+                model, tokenizer, val, val_ids, alignments["train" if args.select_on_internal_cal else "val"],
+                micro_batch=eval_bs,
                 device=device, max_tokens=args.max_tokens, stop_mode=args.stop_token,
                 word_end_margin_ms=args.word_end_margin_ms, max_trials=args.prefix_eval_max_trials,
-                conversational=conv, max_day=max(split["past"]),
+                conversational=conv, internal_cal=args.select_on_internal_cal, max_day=max(split["past"]),
                 quantum_bins=args.chunk_bins if full_view else QUANTUM_BINS, capacity=val_kwargs["capacity"],
                 **distributed_eval,
             )
@@ -3625,6 +3780,35 @@ def _run(args, device, global_rank, world_size):
         if conv:
             best_conv_rank = (True, best["val_prefix"]["conv_score"], -best["wer"])
 
+        # Recover the minimum eligible WER from LAST history, independent of
+        # conversational ranking and any newer, partially published run.json.
+        eligible = [r for r in history if "val" in r and r.get("conv_eligible", True)]
+        previous = min(eligible, key=lambda r: r["val"]["wer"], default=None)
+        best_wer = previous["val"]["wer"] if previous else None
+        best_wer_epoch = previous["epoch"] if previous else None
+        wer_path = out / "BEST_WER.pt"
+        if is_main and previous:
+            saved = read_last(wer_path) if wer_path.is_file() else {}
+            if saved.get("epoch") != best_wer_epoch or saved.get("manifest") != split:
+                if best["epoch"] == best_wer_epoch:
+                    export_weights(wer_path, best["model"], best_wer_epoch, split, config)
+                elif (out / f"EVAL{best_wer_epoch}.pt").exists():
+                    stage_immutable_file(out / f"EVAL{best_wer_epoch}.pt", wer_path)
+                elif saved:
+                    raise ValueError("BEST_WER.pt disagrees with resumed history and cannot be recovered")
+                else:
+                    # Earlier Conv-FT versions did not always retain the WER winner.
+                    best_wer = best_wer_epoch = None
+            del saved
+
+        def write_selection():
+            run_info.update(best_ckpt_wer=best["wer"] if best else None,
+                            best_ckpt_epoch=best["epoch"] if best else None,
+                            best_wer_ckpt_wer=best_wer, best_wer_ckpt_epoch=best_wer_epoch)
+            fd.write_json(out / "run.json", run_info)
+
+        if is_main and best:
+            write_selection()
         if is_main:
             for stale_snap in out.glob(".rclone_snap_*"):
                 shutil.rmtree(stale_snap, ignore_errors=True)
@@ -3640,7 +3824,6 @@ def _run(args, device, global_rank, world_size):
         synced = False
         best_synced = False
         remote_checked_sync = False
-        run_json_synced = False
         eos_id = int(model.whisper.config.eos_token_id)
         audio = AudioRehearsal(audio_cache, tokenizer, eos_id, args) if audio_cache is not None else None
         stem_aligner = StemAligner(device) if (audio is not None and args.stem_align_weight > 0.0) else None
@@ -3661,16 +3844,26 @@ def _run(args, device, global_rank, world_size):
             model.augment.jitter_steps = min(int(model.augment.jitter_steps), int(final_flush_pad_bins))
 
         def _build_unpinned_example(i, rng, options):
-            if full_view:
-                ex = mixture.example(i, **options) if mixture else make_dual_view_example(*source(i, rng), **options)
+            scale = 1.
+            if args.time_rescale_prob and rng.random() < args.time_rescale_prob:
+                scale = rng.uniform(args.time_rescale_min, args.time_rescale_max)
+            if mixture:
+                ex = mixture.example(i, time_scale=scale, **options)
             else:
-                ex = make_training_example(
-                    *source(i, rng), eos_id=eos_id, wait_token_id=int(cw.WHISPER_WAIT_ID),
-                    stop_mode=args.stop_token, word_end_margin_ms=args.word_end_margin_ms, rng=rng,
-                    crop_prob=args.crop_prob, prespeech_crop_prob=args.prespeech_crop_prob,
-                    quantum_bins=QUANTUM_BINS, final_flush_pad_bins=final_flush_pad_bins,
-                    encode_ctc_fn=cw.encode_ctc_text,
-                )
+                x, ref, tokens, spans, times = source(i, rng)
+                x, times, compressed = compress_trial(x, times, scale)
+                if full_view:
+                    ex = make_dual_view_example(x, ref, tokens, spans, times, **options)
+                else:
+                    ex = make_training_example(
+                        x, ref, tokens, spans, times, eos_id=eos_id, wait_token_id=int(cw.WHISPER_WAIT_ID),
+                        stop_mode=args.stop_token, word_end_margin_ms=args.word_end_margin_ms, rng=rng,
+                        crop_prob=args.crop_prob, prespeech_crop_prob=args.prespeech_crop_prob,
+                        quantum_bins=QUANTUM_BINS, final_flush_pad_bins=final_flush_pad_bins,
+                        encode_ctc_fn=cw.encode_ctc_text,
+                    )
+                ex["speed_augmented"] = compressed
+                ex["time_rescaled"] = compressed or ex.get("time_rescaled", False)
             if use_days:
                 ex["day_id"] = int(train.days[i])
             if need_phonemes:
@@ -3830,19 +4023,21 @@ def _run(args, device, global_rank, world_size):
                             model, prompt, audio_rng, device, stem_aligner=stem_aligner, ddp=ddp,
                         ))
 
-                crop_count = silent_count = total_seen = rescaled_count = 0
+                crop_count = silent_count = total_seen = rescaled_count = speed_count = 0
                 with fd.prefetch_iter(lambda: training_batches(epoch), args.prefetch_batches) as batches:
                     for examples, decoder_batches, staged_ctc, bucket_denoms in batches:
                         rehearse = audio is not None and audio_rng.random() < args.audio_rehearsal_prob
                         silent_count += sum(ex["is_silent"] for ex in examples)
                         total_seen += len(examples)
+                        rescaled_count += sum(ex["time_rescaled"] for ex in examples)
+                        if args.time_rescale_prob:
+                            speed_count += sum(ex.get("speed_augmented", False) for ex in examples)
                         if full_view:
                             step_idx = len(raw_batch_stats)
                             active_kd = (step_idx % args.kd_every_n == 0)
                             step_teacher = teacher if active_kd else None
                             step_kd_scale = float(args.kd_every_n) if (active_kd and teacher is not None) else 1.0
                             crop_count += sum(bool(ex["crop_target"]) for ex in examples)
-                            rescaled_count += sum(ex["time_rescaled"] for ex in examples)
                             raw_batch_stats.append(train_dual_view_batch(
                                 model, optimizer, examples, prompt, args.micro_batch_size, device,
                                 crop_weight=args.dual_view_crop_weight, lambda_ctc=args.lambda_ctc,
@@ -3917,11 +4112,14 @@ def _run(args, device, global_rank, world_size):
                     if stem_aligner is not None:
                         record["stem_align_loss"] = float(np.mean([b["stem_align_loss"] for b in batch_stats]))
                     record["effective_lexical_tokens"] = sum(b["effective_lexical_tokens"] for b in batch_stats)
+                if full_view or args.time_rescale_prob:
                     record["time_rescaled_trials"] = rescaled_count
+                if args.time_rescale_prob:
+                    record["speed_augmented_trials"] = speed_count
 
                 if parent_val_wer is not None:
                     record["parent_val_wer"] = parent_val_wer
-                improved = False
+                improved = wer_improved = False
                 did_eval = (epoch + 1) % args.eval_every == 0 or epoch + 1 == args.max_epochs
                 if did_eval:
                     barrier()
@@ -3931,8 +4129,6 @@ def _run(args, device, global_rank, world_size):
                         )
                         record["val"] = fd.metrics(rows)
                         record["val_prefix"] = prefix_metrics()
-                        if is_main and args.save_eval_snapshots:
-                            export_weights(out / f"EVAL{epoch}.pt", cw.learned_state(model), epoch, split, config)
                         improved = best is None or record["val"]["wer"] < best["wer"]
                         if conv:
                             gates = (parent_val_wer + args.conv_max_wer_regression, parent_prefix,
@@ -3943,20 +4139,30 @@ def _run(args, device, global_rank, world_size):
                             if improved:
                                 best_conv_rank = rank
                             eligible_epochs += int(rank[0])
+                        wer_improved = record.get("conv_eligible", True) and (
+                            best_wer is None or record["val"]["wer"] < best_wer
+                        )
+                        need_weights = improved or (is_main and (args.save_eval_snapshots or wer_improved))
+                        weights = cw.learned_state(model) if need_weights else None
+                        if is_main and args.save_eval_snapshots:
+                            export_weights(out / f"EVAL{epoch}.pt", weights, epoch, split, config)
+                        if wer_improved:
+                            best_wer, best_wer_epoch = record["val"]["wer"], epoch
+                            if is_main:
+                                export_weights(wer_path, weights, epoch, split, config)
                         if improved:
                             best = dict(
-                                epoch=epoch, wer=record["val"]["wer"], model=cw.learned_state(model),
+                                epoch=epoch, wer=record["val"]["wer"], model=weights,
                                 rows=rows, val_prefix=record["val_prefix"],
                             )
                             if pilot:
                                 best["val_input"] = CAUSAL_VAL_INPUT
+                        del weights
 
                 if conv:
                     selection = dict(eligible_conv_epochs=eligible_epochs, best_from_parent_fallback=best["epoch"] == -1)
                     record.update(parent_prefix=parent_prefix, **selection)
                     run_info.update(selection)
-                    if is_main:
-                        fd.write_json(out / "run.json", run_info)
                 history.append(record)
                 if not is_main:
                     barrier()
@@ -3968,7 +4174,7 @@ def _run(args, device, global_rank, world_size):
                     if args.rclone_sync_every > 0:
                         should_sync = (
                             (not synced)
-                            or improved
+                            or improved or wer_improved
                             or ((epoch + 1) % args.rclone_sync_every == 0)
                             or (epoch + 1 == args.max_epochs)
                         )
@@ -3984,6 +4190,8 @@ def _run(args, device, global_rank, world_size):
                 )
                 if should_save_last:
                     last = dict(model=cw.learned_state(model), optimizer=optimizer.state_dict(), best=best, history=history)
+                    if holdout:
+                        last["manifest"] = split
                     if config:
                         last["config"] = config
                     if ema is not None:
@@ -3993,9 +4201,10 @@ def _run(args, device, global_rank, world_size):
                     export_best(out, best, split, config)
                 write_log(out, history)
                 if should_save_last:
+                    write_selection()
                     write_sync_meta(out, last)
                 if args.rclone_dest and should_sync:
-                    need_best = improved or (not best_synced)
+                    need_best = improved or wer_improved or (not best_synced)
                     ev_ep = epoch if (did_eval and args.save_eval_snapshots) else None
                     if rclone_syncer is not None:
                         rclone_syncer.submit(out, include_best=need_best, eval_epoch=ev_ep)
@@ -4009,12 +4218,11 @@ def _run(args, device, global_rank, world_size):
                             args.rclone_bin,
                             allow_older_remote_overwrite=args.allow_older_remote_overwrite,
                             skip_remote_check=remote_checked_sync,
-                            include_run_json=not run_json_synced,
+                            include_run_json=True,
                             include_best=need_best,
                         )
                         if synced:
                             remote_checked_sync = True
-                            run_json_synced = True
                             if need_best and (out / "BEST.pt").is_file():
                                 best_synced = True
                 print(json.dumps(record), flush=True)
@@ -4053,6 +4261,7 @@ def _run(args, device, global_rank, world_size):
                     ctc_head=sum(p.numel() for p in model.ctc_head.parameters()) if hasattr(model, "ctc_head") else 0,
                 ),
                 best_epoch=best["epoch"],
+                **({"select_on_internal_cal": args.select_on_internal_cal, **holdout} if holdout else {}),
                 val=fd.metrics(best["rows"]),
                 val_prefix=best.get("val_prefix"),
                 epochs=len(history),

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bci-core.workspace = true
 bci-types.workspace = true
 ash.workspace = true
 base64.workspace = true

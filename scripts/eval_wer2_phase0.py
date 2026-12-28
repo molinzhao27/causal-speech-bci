@@ -70,6 +70,7 @@ OUT = PAPER / "wer2_phase0"
 BASE = ("C32", "F8")
 VIEWS = {"C": 0.75, "F": 0.25}
 NUM_VAL = 713
+T15_CAL_SPLIT_SHA256 = "6d8b197180b9d1d7b022d34a5be83824288c7382fb32bdfaf80ccbfe2ebba972"
 SEED = 42713
 CHECKPOINTS = {
     "C": "sirloin_v3_stationary_s2conv_t15aug_14ep_small_soup3",
@@ -866,8 +867,12 @@ def prepare_assets(args):
     destination.mkdir(exist_ok=True)
     for path in [*medium.glob("*.json"), *medium.glob("*.txt"), medium_weight]:
         local = destination / path.name
-        if not local.exists():
-            local.symlink_to(path.resolve())
+        target = path.resolve(strict=True)
+        try:
+            local.symlink_to(target)
+        except FileExistsError:
+            if not local.is_symlink() or local.resolve() != target:
+                raise ValueError(f"Conflicting Phase 0 asset at {local}") from None
     return destination
 
 

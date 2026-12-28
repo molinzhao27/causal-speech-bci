@@ -384,11 +384,21 @@ impl Qwen35Tokenizer {
 
     /// Ordered alternatives of QWEN35_REGEX including whitespace lookahead.
     pub fn split_nfc(text: &str) -> Words {
-        let cp = pack_nfc(text);
+        Self::split_pieces(text, false)
+    }
+
+    /// cl100k treats combining marks separately and groups up to three digits.
+    pub fn split_pieces(text: &str, cl100k: bool) -> Words {
+        let cp = if cl100k {
+            text.chars().collect()
+        } else {
+            pack_nfc(text)
+        };
+        let is_letter = if cl100k { letter } else { letter_or_mark };
         let n = cp.len();
         let punctuation = |i| {
             cp.get(i)
-                .is_some_and(|&c: &char| !c.is_whitespace() && !letter_or_mark(c) && !number(c))
+                .is_some_and(|&c: &char| !c.is_whitespace() && !is_letter(c) && !number(c))
         };
         let mut pieces = Vec::new();
         let mut i = 0;
@@ -396,15 +406,18 @@ impl Qwen35Tokenizer {
             let start = i;
             if let Some(len) = contraction(&cp[i..]) {
                 i += len;
-            } else if letter_or_mark(cp[i])
-                || (!newline(cp[i]) && !number(cp[i]) && i + 1 < n && letter_or_mark(cp[i + 1]))
+            } else if is_letter(cp[i])
+                || (!newline(cp[i]) && !number(cp[i]) && i + 1 < n && is_letter(cp[i + 1]))
             {
                 i += 1;
-                while i < n && letter_or_mark(cp[i]) {
+                while i < n && is_letter(cp[i]) {
                     i += 1;
                 }
             } else if number(cp[i]) {
                 i += 1;
+                while cl100k && i < n && i - start < 3 && number(cp[i]) {
+                    i += 1;
+                }
             } else if punctuation(i) || (cp[i] == ' ' && punctuation(i + 1)) {
                 if cp[i] == ' ' {
                     i += 1;
