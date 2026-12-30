@@ -272,9 +272,23 @@ def test_both_checkpoint_clis_and_frozen_aero_nll(tmp_path, monkeypatch):
     pytest.importorskip("peft")
     from nbest_decode import model_class
     from test_aero_diffusion import write_aero_snapshot
-    from test_probes_foils import tiny_tokenizer
+    from tokenizers import Tokenizer, models, pre_tokenizers
+    from transformers import PreTrainedTokenizerFast, Qwen2AudioForConditionalGeneration
     from bit_experiments import stage1, stage2, t12_data
-    from transformers import Qwen2AudioForConditionalGeneration
+
+    def tiny_tokenizer(words, path=None):
+        vocab = {w: i for i, w in enumerate(sorted(set(words))[:78])}
+        vocab["[UNK]"], vocab["<|endoftext|>"], vocab["<|im_end|>"] = 79, 80, 81
+        tok = Tokenizer(models.WordLevel(vocab, unk_token="[UNK]"))
+        tok.pre_tokenizer = pre_tokenizers.Whitespace()
+        fast = PreTrainedTokenizerFast(
+            tokenizer_object=tok, unk_token="[UNK]", eos_token="<|im_end|>",
+            bos_token="<|endoftext|>", pad_token="<|endoftext|>",
+        )
+        fast.add_special_tokens({"additional_special_tokens": ["<|im_end|>", "<|endoftext|>"]})
+        if path is not None:
+            fast.save_pretrained(path)
+        return fast
 
     snap = tmp_path / "hf/Aero-1-Audio"
     write_aero_snapshot(snap)

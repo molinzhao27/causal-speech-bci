@@ -1,7 +1,7 @@
 [project]
-name = "bit-experiments"
+name = "causal-speech-bci"
 version = "0.1.0"
-description = "Experiments on BIT (Brain-to-Text): SSL pretraining, phoneme-free alignment, and LLM swaps"
+description = "Strictly causal streaming neural-to-text speech BCI decoding and on-device iOS/Android Speech BCI Studio"
 requires-python = ">=3.10"
 dependencies = [
     "numpy",
